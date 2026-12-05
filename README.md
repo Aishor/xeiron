@@ -46,7 +46,7 @@ XEIRON stores the transformer weights of large image models in far fewer bits an
 - at 4 and 6 bits it is **1.5–2× faster than GGUF** at similar bits, and also faster than the unquantized model run the same way;
 - in quality against GGUF at similar bits it is ahead in 2 of 8 comparisons, behind in 1 and tied in the rest.
 
-> **Version 1.0.0: the first release.** XEIRON is built by **a single developer**, Axel L. Rocholl Gullón: there is no company, team or lab behind it. It is a first version: expect bugs, it has been tried on few machines, and formats and instructions may change. If you try it, whether it works or fails, [open an issue](https://github.com/Aishor/xeiron/issues); replies may take a while.
+> **Version 1.0.0: the first release.** XEIRON is built by **a single developer**: there is no company, team or lab behind it. It is a first version: expect bugs, it has been tried on few machines, and formats and instructions may change.
 
 - **XEIRON** is the architecture: the quantization scheme, the bit allocation and the inference engine (Triton kernels and int8 GEMM on tensor cores).
 - **`.xeiron`** is the file format that holds the quantized weights.
@@ -349,7 +349,7 @@ XEIRON guarda los pesos del transformer de modelos de imagen grandes en muchos m
 - a 4 y 6 bits es **entre 1,5 y 2 veces más rápido que GGUF** con bits parecidos, y también más rápido que el modelo sin cuantizar ejecutado de la misma forma;
 - en calidad frente a GGUF con bits parecidos gana en 2 de 8 comparaciones, pierde en 1 y empata en el resto.
 
-> **Versión 1.0.0: el primer lanzamiento.** XEIRON lo desarrolla **una sola persona**, Axel L. Rocholl Gullón: no hay empresa, equipo ni laboratorio detrás. Es una primera versión: puede haber errores, solo se ha probado en pocas máquinas y los formatos o instrucciones pueden cambiar. Si lo pruebas, tanto si te funciona como si falla, [abre una incidencia](https://github.com/Aishor/xeiron/issues); las respuestas pueden tardar.
+> **Versión 1.0.0: el primer lanzamiento.** XEIRON lo desarrolla **una sola persona**: no hay empresa, equipo ni laboratorio detrás. Es una primera versión: puede haber errores, solo se ha probado en pocas máquinas y los formatos o instrucciones pueden cambiar.
 
 - **XEIRON** es la arquitectura: el esquema de cuantización, el reparto de bits y el motor de inferencia (kernels Triton y GEMM int8 en tensor cores).
 - **`.xeiron`** es el formato de fichero que contiene los pesos cuantizados.
@@ -613,4 +613,4 @@ Para licencia comercial, integración en software cerrado o consultoría: xeiron
 
 ---
 
-XEIRON · Axel L. Rocholl Gullón
+XEIRON
