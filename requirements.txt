@@ -1,0 +1,28 @@
+# XEIRON: dependencias (torch y torchvision no van aqui: setup.bat los instala segun tu CUDA, y ComfyUI ya trae el suyo)
+numpy
+pillow
+safetensors
+psutil
+tqdm
+huggingface_hub
+cryptography
+
+# Motor de inferencia (Z-Image-Turbo, Krea-2-Turbo)
+triton-windows; sys_platform == "win32"
+triton; sys_platform != "win32"
+diffusers
+transformers
+accelerate
+sentencepiece
+
+# Informes del tribunal (generate_html_report.py): metricas de fidelidad
+lpips
+opencv-python
+scipy
+scikit-image
+matplotlib
+nvidia-ml-py
+markdown-pdf
+
+# Lectura de modelos GGUF (referencia de comparacion del tribunal)
+gguf

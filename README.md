@@ -1,0 +1,616 @@
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="assets/xeiron_transparente_tinta_clara.svg">
+<img src="assets/xeiron_transparente_tinta_oscura.svg" alt="XEIRON" width="420">
+</picture>
+</p>
+
+<p align="center"><a href="#english">English</a> · <a href="#espanol">Español</a></p>
+
+<a id="english"></a>
+
+## English
+
+**Large image models, smaller weights, rebuilt on the GPU while they compute.**
+
+Paper: [PDF](paper/xeiron-paper-v1-en.pdf) · Weights: [Z-Image-Turbo](https://huggingface.co/xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/xeiron/krea2-turbo-xeiron) · [Quick start](#quick-start-windows) · [See the evaluation](#see-the-evaluation-without-a-gpu) · [Check it yourself](#check-it-yourself) · [Ko-fi](https://ko-fi.com/xeiron)
+
+#### About 4 bits
+
+![Krea-2-Turbo at about 4 bits: original, XEIRON and GGUF](assets/comparison_krea2_4bit.jpg)
+
+<details>
+<summary><kbd>&nbsp;🔍 <b>Click to see the comparison at about 6 bits</b>&nbsp;</kbd></summary>
+
+![Krea-2-Turbo at about 6 bits: original, XEIRON and GGUF](assets/comparison_krea2_6bit.jpg)
+
+</details>
+
+<details>
+<summary><kbd>&nbsp;🔍 <b>Click to see the comparison at about 8 bits</b>&nbsp;</kbd></summary>
+
+![Krea-2-Turbo at about 8 bits: original, XEIRON and GGUF](assets/comparison_krea2_8bit.jpg)
+
+</details>
+
+<sub>
+
+Krea-2-Turbo, 1024×1024, 8 steps, CFG 0, seed 4386, RTX 5090, without kernel fusion. Prompts 8, 17, 52 and 87 of the 100-prompt evaluation list, chosen by hand as examples; the averages over all 100 are in [Results](#results). Click an image to see it larger. The fewer the bits, the more both XEIRON and GGUF drift from the original in pose and detail.
+
+</sub>
+
+XEIRON stores the transformer weights of large image models in far fewer bits and decodes them on the GPU during the matrix product, so a dense copy of the whole transformer is never kept in memory. In the paper's evaluation:
+
+- the weights are about **70 % smaller** at the 4-bit level;
+- a **12.8-billion-parameter** model runs on a **16 GB** card;
+- at 4 and 6 bits it is **1.5–2× faster than GGUF** at similar bits, and also faster than the unquantized model run the same way;
+- in quality against GGUF at similar bits it is ahead in 2 of 8 comparisons, behind in 1 and tied in the rest.
+
+> **Version 1.0.0: the first release.** XEIRON is built by **a single developer**, Axel L. Rocholl Gullón: there is no company, team or lab behind it. It is a first version: expect bugs, it has been tried on few machines, and formats and instructions may change. If you try it, whether it works or fails, [open an issue](https://github.com/Aishor/xeiron/issues); replies may take a while.
+
+- **XEIRON** is the architecture: the quantization scheme, the bit allocation and the inference engine (Triton kernels and int8 GEMM on tensor cores).
+- **`.xeiron`** is the file format that holds the quantized weights.
+
+### How it works
+
+- **Polar quantization on the flat Clifford torus.** Every four neighbouring weights are treated as two 2D points. Each point is stored as an angle and a radius on a low-resolution grid, with a base value and an amplitude shared by a block of weights.
+- **No learned codebook.** The weights are computed from the stored angles and radii.
+- **Adaptive bit allocation.** Bits are not spread evenly: tensors that affect the output more get more of them, based on measured sensitivity.
+- **Decoding on the GPU.** Blocks are rebuilt when the computation needs them.
+
+These are third-party models compressed after training, not models trained from scratch. This repository contains the inference side only; the tool that builds `.xeiron` files is not included.
+
+### Results
+
+100 prompts, 1024×1024, 8 steps, CFG 0, seed 4386, RTX 5090, without kernel fusion. **PSNR measures how close each image is to the one from the original model**, not how good it looks.
+
+#### Z-Image-Turbo
+
+| Variant | Bits/weight | Peak VRAM (GB) | Seconds/image | PSNR (dB) |
+|---|---:|---:|---:|---:|
+| Original (16 bits) | 16 | 13.51 | 2.84 | reference |
+| **XEIRON A4-S** | 4.45 | 5.33 | 2.34 | 20.49 |
+| **XEIRON A4-L** | 4.79 | 5.48 | 2.34 | 21.99 |
+| GGUF Q4_K_M | 5.00 | 5.27 | 4.19 | 22.60 |
+| **XEIRON A6-L** | 6.75 | 6.86 | 2.61 | 27.89 |
+| GGUF Q6_K | 7.00 | 6.83 | 4.07 | 27.64 |
+| **XEIRON A8-S** | 8.22 | 7.90 | 3.04 | 31.21 |
+| GGUF Q8_0 | 9.39 | 8.54 | 3.10 | 31.07 |
+
+Not everything favours XEIRON: here GGUF Q4_K_M scores higher PSNR than A4-S and A4-L (A4-S uses fewer bits). Kernel fusion also speeds up the original model (2.04 s), which then beats XEIRON without fusion, and XEIRON with fusion from A7 upwards.
+
+![Quality against peak VRAM, Z-Image-Turbo](assets/z_image_quality_vram_en.png)
+
+![Seconds per image, Z-Image-Turbo](assets/z_image_seconds_per_image_en.png)
+
+#### Krea-2-Turbo
+
+| Variant | Bits/weight | Peak VRAM (GB) | Seconds/image | PSNR (dB) |
+|---|---:|---:|---:|---:|
+| Original (16 bits) | 16 | 25.53 | 6.30 | reference |
+| **XEIRON A4-S** | 4.48 | 8.91 | 5.21 | 19.86 |
+| GGUF Q4_K_M | 4.67 | 9.01 | 8.44 | 19.80 |
+| **XEIRON A6-L** | 6.77 | 12.16 | 5.84 | 25.65 |
+| GGUF Q6_K | 6.61 | 11.88 | 8.90 | 24.16 |
+| **XEIRON A8-S** | 8.23 | 14.39 | 6.68 | 27.06 |
+| GGUF Q8_0 | 8.55 | 14.38 | 7.09 | 26.58 |
+
+<details>
+<summary><kbd>&nbsp;🔍 <b>Click to see the Krea-2-Turbo plots</b>&nbsp;</kbd></summary>
+
+![Quality against peak VRAM, Krea-2-Turbo](assets/krea2_quality_vram_en.png)
+
+![Seconds per image, Krea-2-Turbo](assets/krea2_seconds_per_image_en.png)
+
+</details>
+
+Full reports, images and per-prompt data are in the `evaluation-5090` folder of each Hugging Face repository. Method and limitations are in the [paper](paper/xeiron-paper-v1-en.pdf).
+
+### Models
+
+| Model | Original model | `.xeiron` files (Hugging Face) | Weight license |
+|---|---|---|---|
+| Z-Image-Turbo | [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) | [xeiron/z-image-turbo-xeiron](https://huggingface.co/xeiron/z-image-turbo-xeiron) | Apache-2.0 |
+| Krea-2-Turbo | [krea/Krea-2-Turbo](https://huggingface.co/krea/Krea-2-Turbo) | [xeiron/krea2-turbo-xeiron](https://huggingface.co/xeiron/krea2-turbo-xeiron) | Krea 2 Community License |
+
+These are modified, unofficial versions, not affiliated with or endorsed by the original authors. Each `.xeiron` contains the **transformer only**: the text encoder, VAE and scheduler come from the original model.
+
+#### Variants
+
+`A<n>` is the integer part of the average bits per weight; `S` and `L` are the lower and upper half of that step. More bits mean a larger file. File sizes in GB:
+
+| Variant | Z-Image-Turbo | Krea-2-Turbo |
+|---|---|---|
+| A4-S | 3.42 | 7.18 |
+| A4-L | 3.69 | 7.73 |
+| A5-S | 4.06 | 8.51 |
+| A5-L | 4.44 | 9.29 |
+| A6-S | 4.82 | 10.07 |
+| A6-L | 5.19 | 10.85 |
+| A7-S | 5.57 | 11.63 |
+| A7-L | 5.95 | 12.41 |
+| A8-S | 6.32 | 13.19 |
+
+File size is not the total VRAM needed: the rest of the pipeline and the activations also use memory.
+
+### Requirements
+
+- NVIDIA GPU. Developed and tested on a 16 GB card.
+- Windows is the main platform (tested with Python 3.14, PyTorch with CUDA 13.0 and Triton). Linux scripts are included but experimental.
+- Disk space: about 33 GB (Z-Image-Turbo) or 62 GB (Krea-2-Turbo) for the full original repository, plus the `.xeiron` files you choose.
+
+### Quick start (Windows)
+
+**1. Install.** This creates `.venv` and installs the dependencies:
+
+```bat
+git clone https://github.com/Aishor/xeiron
+cd xeiron
+setup.bat
+```
+
+**2. Download the original model:**
+
+```bat
+scripts-transformer\z-image-turbo\download\DL-Z-Image-Turbo.bat
+```
+
+For Krea-2-Turbo use `scripts-transformer\krea-2-turbo\download\DL-Krea-2-Turbo.bat`. Its repository is gated: first accept the license on its Hugging Face page and run `.venv\Scripts\hf.exe auth login`.
+
+**3. Download a `.xeiron`.** For example, one variant of Z-Image-Turbo:
+
+```bat
+.venv\Scripts\hf.exe download xeiron/z-image-turbo-xeiron Z-Image-Turbo-A4-S.xeiron --local-dir models-export\z-image-turbo-xeiron
+```
+
+For Krea-2-Turbo the folder is `models-export\krea-2-turbo-xeiron`.
+
+**4. Generate images:**
+
+```bat
+scripts-transformer\z-image-turbo\inference\INF-Z-Image-Turbo.bat
+```
+
+A menu lists the `.xeiron` files you have. To skip it, pass the variant: `INF-Z-Image-Turbo.bat A5-L`. The prompts are read from `models-work/custom_prompts/`; add `--limit 1` to generate only the first one. Images are saved under `outputs/<Model>/INF_001/`.
+
+Optionally, `utils\precompute-embedings.bat` computes the prompt embeddings once so they can be reused. It first deletes the previous `.pt` files in that model's embeddings folder.
+
+#### Linux
+
+Run `./instalar_venv_linux.sh` (creates `.venv-linux`), then use the `.sh` script that sits next to each `.bat`.
+
+### Verify your downloads
+
+Official files are signed. With Python 3.8+ and the `cryptography` package (no GPU or PyTorch needed):
+
+```bat
+python -I scripts\verify-xeiron\verify_xeiron.py models-export\z-image-turbo-xeiron
+```
+
+Official xeiron public key:
+
+```
+eea050f4701fc3b210aecaa292414d1ae1cb8208c4a21ac0086208cdc120b948
+```
+
+Get the verifier from this GitHub repository only. A valid signature proves origin and integrity, not image quality. Details: [`scripts/verify-xeiron/`](scripts/verify-xeiron/) (in Spanish).
+
+### See the evaluation without a GPU
+
+You can read the full evaluation **without a GPU** and without downloading any model. You only need Python and the Hugging Face client:
+
+```
+pip install -U huggingface_hub
+```
+
+#### Z-Image-Turbo
+
+**Quick look (about 12 MB):** the report with its tables, verdict and plots. The image galleries stay empty.
+
+```
+hf download xeiron/z-image-turbo-xeiron --include "evaluation-5090/index.html" --include "evaluation-5090/plots/*" --local-dir xeiron-eval-z-image
+```
+
+**Everything (about 12 GB, around 14,000 files):** all images of every configuration and the difference maps.
+
+```
+hf download xeiron/z-image-turbo-xeiron --include "evaluation-5090/*" --local-dir xeiron-eval-z-image
+```
+
+Then open `xeiron-eval-z-image\evaluation-5090\index.html` in your browser.
+
+#### Krea-2-Turbo
+
+**Quick look (about 12 MB):** the report with its tables, verdict and plots. The image galleries stay empty.
+
+```
+hf download xeiron/krea2-turbo-xeiron --include "evaluation-5090/index.html" --include "evaluation-5090/plots/*" --local-dir xeiron-eval-krea2
+```
+
+**Everything (about 12 GB, around 14,000 files):** all images of every configuration and the difference maps.
+
+```
+hf download xeiron/krea2-turbo-xeiron --include "evaluation-5090/*" --local-dir xeiron-eval-krea2
+```
+
+Then open `xeiron-eval-krea2\evaluation-5090\index.html` in your browser.
+
+The full download has many files and Hugging Face may limit it (error 429). Log in with `hf auth login`, wait a few minutes and run the same command again: it continues where it stopped.
+
+### Check it yourself
+
+You do not have to believe the tables. The **tribunal** is the script that produced them: it generates the same prompts with the same seed using the original model, the GGUF quantizations and the nine XEIRON variants, and measures how close each one is to the original.
+
+Do the install and the original model download from [Quick start](#quick-start-windows) first. Example for Z-Image-Turbo:
+
+**1. All `.xeiron` variants (about 44 GB):**
+
+```bat
+.venv\Scripts\hf.exe download xeiron/z-image-turbo-xeiron --include "*.xeiron" --local-dir models-export\z-image-turbo-xeiron
+```
+
+**2. The GGUF rivals, from [unsloth](https://huggingface.co/unsloth/Z-Image-Turbo-GGUF) (about 17 GB):**
+
+```bat
+.venv\Scripts\hf.exe download unsloth/Z-Image-Turbo-GGUF z-image-turbo-Q4_K_M.gguf z-image-turbo-Q6_K.gguf z-image-turbo-Q8_0.gguf --local-dir models\gguf_z-image-turbo
+```
+
+**3. A short run first, with two prompts:**
+
+```bat
+scripts-transformer\z-image-turbo\compare\tribunal.bat --limit 2
+```
+
+**4. The full run (100 prompts, two passes: without and with kernel fusion; it takes hours):**
+
+```bat
+scripts-transformer\z-image-turbo\compare\tribunal.bat
+```
+
+**5. Build the HTML report:**
+
+```bat
+scripts-transformer\z-image-turbo\reports\tribunal_generate_html.bat
+```
+
+Images and `index.html` end up in `outputs\Z-Image-Turbo\Tribunal_Batch_NN\`.
+
+**Krea-2-Turbo:** the same steps with the `krea-2-turbo` scripts, `xeiron/krea2-turbo-xeiron` into `models-export\krea-2-turbo-xeiron` (about 91 GB) and `krea2_turbo-Q4_K_M.gguf`, `-Q6_K.gguf`, `-Q8_0.gguf` from [vantagewithai](https://huggingface.co/vantagewithai/Krea-2-Turbo-GGUF) (about 32 GB) into `models\gguf-Krea-2-Turbo`. On a 16 GB card its unquantized baseline runs with CPU offload.
+
+Times and VRAM depend on your card; the published tables come from an RTX 5090. Small PSNR differences between machines are expected.
+
+### ComfyUI
+
+This repository also works as a ComfyUI custom node: clone it into `ComfyUI/custom_nodes/` and install the requirements with ComfyUI's Python. Steps and example workflows are in [`Plugin_ComfyUI/README.md`](Plugin_ComfyUI/README.md) (in Spanish).
+
+### Repository layout
+
+| Folder | Contents |
+|---|---|
+| `nucleo/` | `.xeiron` reader, GPU kernels and inference tools |
+| `scripts-transformer/` | per model: download, inference, comparison tribunal and reports |
+| `scripts/` | `.xeiron` verifier |
+| `Plugin_ComfyUI/` | ComfyUI nodes and workflows |
+| `models/`, `models-export/` | where original models and `.xeiron` files go (not versioned) |
+| `models-work/` | prompts and embeddings |
+| `paper/`, `assets/` | the paper (PDF) and the images of this page |
+
+The comparison tribunal generates images with the original model, GGUF quantizations and the `.xeiron` variants using the same prompts and seed, and measures how close each one is to the original.
+
+### Support the project
+
+If XEIRON is useful to you, you can support its development on Ko-fi: [ko-fi.com/xeiron](https://ko-fi.com/xeiron). It helps pay for compute, testing and development.
+
+### License
+
+- **Code:** GNU GPL v3 (see [`LICENSE`](LICENSE)).
+- **`.xeiron` weights:** derivative works, governed by the license of each original model. Read it before using them.
+
+For a commercial license, use in closed software or consulting: xeiron.forge@gmail.com
+
+---
+
+<a id="espanol"></a>
+
+## Español
+
+**Modelos de imagen grandes, con pesos más pequeños, reconstruidos en la GPU mientras calculan.**
+
+Paper: [PDF](paper/xeiron-paper-v1-es.pdf) · Pesos: [Z-Image-Turbo](https://huggingface.co/xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/xeiron/krea2-turbo-xeiron) · [Inicio rápido](#inicio-rápido-windows) · [Ver la evaluación](#ver-la-evaluación-sin-gpu) · [Compruébalo tú mismo](#compruébalo-tú-mismo) · [Ko-fi](https://ko-fi.com/xeiron)
+
+#### Unos 4 bits
+
+![Krea-2-Turbo con unos 4 bits: original, XEIRON y GGUF](assets/comparison_krea2_4bit.jpg)
+
+<details>
+<summary><kbd>&nbsp;🔍 <b>Pulsa para ver la comparación con unos 6 bits</b>&nbsp;</kbd></summary>
+
+![Krea-2-Turbo con unos 6 bits: original, XEIRON y GGUF](assets/comparison_krea2_6bit.jpg)
+
+</details>
+
+<details>
+<summary><kbd>&nbsp;🔍 <b>Pulsa para ver la comparación con unos 8 bits</b>&nbsp;</kbd></summary>
+
+![Krea-2-Turbo con unos 8 bits: original, XEIRON y GGUF](assets/comparison_krea2_8bit.jpg)
+
+</details>
+
+<sub>
+
+Krea-2-Turbo, 1024×1024, 8 pasos, CFG 0, semilla 4386, RTX 5090, sin fusión de kernels. Prompts 8, 17, 52 y 87 de la lista de evaluación de 100, elegidos a mano como ejemplos; las medias de los 100 están en [Resultados](#resultados). Pulsa una imagen para verla más grande. Cuantos menos bits, más se apartan XEIRON y GGUF del original en pose y detalle.
+
+</sub>
+
+XEIRON guarda los pesos del transformer de modelos de imagen grandes en muchos menos bits y los descodifica en la GPU durante el producto de matrices, así que nunca mantiene en memoria una copia densa de todo el transformer. En la evaluación del paper:
+
+- los pesos ocupan cerca de un **70 % menos** en el nivel de 4 bits;
+- un modelo de **12 800 millones de parámetros** funciona en una tarjeta de **16 GB**;
+- a 4 y 6 bits es **entre 1,5 y 2 veces más rápido que GGUF** con bits parecidos, y también más rápido que el modelo sin cuantizar ejecutado de la misma forma;
+- en calidad frente a GGUF con bits parecidos gana en 2 de 8 comparaciones, pierde en 1 y empata en el resto.
+
+> **Versión 1.0.0: el primer lanzamiento.** XEIRON lo desarrolla **una sola persona**, Axel L. Rocholl Gullón: no hay empresa, equipo ni laboratorio detrás. Es una primera versión: puede haber errores, solo se ha probado en pocas máquinas y los formatos o instrucciones pueden cambiar. Si lo pruebas, tanto si te funciona como si falla, [abre una incidencia](https://github.com/Aishor/xeiron/issues); las respuestas pueden tardar.
+
+- **XEIRON** es la arquitectura: el esquema de cuantización, el reparto de bits y el motor de inferencia (kernels Triton y GEMM int8 en tensor cores).
+- **`.xeiron`** es el formato de fichero que contiene los pesos cuantizados.
+
+### Cómo funciona
+
+- **Cuantización polar sobre el toro plano de Clifford.** Cada cuatro pesos vecinos se tratan como dos puntos en 2D. De cada punto se guardan un ángulo y un radio en una rejilla de baja resolución, con un valor base y una amplitud compartidos por un bloque de pesos.
+- **Sin codebook aprendido.** Los pesos se calculan a partir de los ángulos y radios guardados.
+- **Reparto de bits adaptativo.** Los bits no se reparten por igual: los tensores que más afectan a la salida reciben más, según su sensibilidad medida.
+- **Descodificación en la GPU.** Los bloques se reconstruyen cuando el cálculo los necesita.
+
+Son modelos de terceros comprimidos después de su entrenamiento, no modelos entrenados desde cero. Este repositorio contiene solo la parte de inferencia; la herramienta que crea los `.xeiron` no está incluida.
+
+### Resultados
+
+100 prompts, 1024×1024, 8 pasos, CFG 0, semilla 4386, RTX 5090, sin fusión de kernels. **El PSNR mide cuánto se parece cada imagen a la del modelo original**, no lo bonita que es.
+
+#### Z-Image-Turbo
+
+| Variante | Bits/peso | VRAM pico (GB) | Segundos/imagen | PSNR (dB) |
+|---|---:|---:|---:|---:|
+| Original (16 bits) | 16 | 13,51 | 2,84 | referencia |
+| **XEIRON A4-S** | 4,45 | 5,33 | 2,34 | 20,49 |
+| **XEIRON A4-L** | 4,79 | 5,48 | 2,34 | 21,99 |
+| GGUF Q4_K_M | 5,00 | 5,27 | 4,19 | 22,60 |
+| **XEIRON A6-L** | 6,75 | 6,86 | 2,61 | 27,89 |
+| GGUF Q6_K | 7,00 | 6,83 | 4,07 | 27,64 |
+| **XEIRON A8-S** | 8,22 | 7,90 | 3,04 | 31,21 |
+| GGUF Q8_0 | 9,39 | 8,54 | 3,10 | 31,07 |
+
+No todo favorece a XEIRON: aquí GGUF Q4_K_M logra más PSNR que A4-S y A4-L (A4-S usa menos bits). La fusión de kernels también acelera el modelo original (2,04 s), que así supera a XEIRON sin fusión, y a XEIRON con fusión a partir de A7.
+
+![Calidad frente a VRAM pico, Z-Image-Turbo](assets/z_image_quality_vram_es.png)
+
+![Segundos por imagen, Z-Image-Turbo](assets/z_image_seconds_per_image_es.png)
+
+#### Krea-2-Turbo
+
+| Variante | Bits/peso | VRAM pico (GB) | Segundos/imagen | PSNR (dB) |
+|---|---:|---:|---:|---:|
+| Original (16 bits) | 16 | 25,53 | 6,30 | referencia |
+| **XEIRON A4-S** | 4,48 | 8,91 | 5,21 | 19,86 |
+| GGUF Q4_K_M | 4,67 | 9,01 | 8,44 | 19,80 |
+| **XEIRON A6-L** | 6,77 | 12,16 | 5,84 | 25,65 |
+| GGUF Q6_K | 6,61 | 11,88 | 8,90 | 24,16 |
+| **XEIRON A8-S** | 8,23 | 14,39 | 6,68 | 27,06 |
+| GGUF Q8_0 | 8,55 | 14,38 | 7,09 | 26,58 |
+
+<details>
+<summary><kbd>&nbsp;🔍 <b>Pulsa para ver las gráficas de Krea-2-Turbo</b>&nbsp;</kbd></summary>
+
+![Calidad frente a VRAM pico, Krea-2-Turbo](assets/krea2_quality_vram_es.png)
+
+![Segundos por imagen, Krea-2-Turbo](assets/krea2_seconds_per_image_es.png)
+
+</details>
+
+Los informes completos, las imágenes y los datos por prompt están en la carpeta `evaluation-5090` de cada repositorio de Hugging Face. El método y sus límites están en el [paper](paper/xeiron-paper-v1-es.pdf).
+
+### Modelos
+
+| Modelo | Modelo original | Ficheros `.xeiron` (Hugging Face) | Licencia de los pesos |
+|---|---|---|---|
+| Z-Image-Turbo | [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) | [xeiron/z-image-turbo-xeiron](https://huggingface.co/xeiron/z-image-turbo-xeiron) | Apache-2.0 |
+| Krea-2-Turbo | [krea/Krea-2-Turbo](https://huggingface.co/krea/Krea-2-Turbo) | [xeiron/krea2-turbo-xeiron](https://huggingface.co/xeiron/krea2-turbo-xeiron) | Krea 2 Community License |
+
+Son versiones modificadas y no oficiales, sin relación ni respaldo de los autores originales. Cada `.xeiron` contiene **solo el transformer**: el text encoder, el VAE y el scheduler salen del modelo original.
+
+#### Variantes
+
+`A<n>` es la parte entera de los bits medios por peso; `S` y `L`, la mitad baja o alta de ese escalón. Más bits significan un fichero mayor. Tamaño de los ficheros en GB:
+
+| Variante | Z-Image-Turbo | Krea-2-Turbo |
+|---|---|---|
+| A4-S | 3.42 | 7.18 |
+| A4-L | 3.69 | 7.73 |
+| A5-S | 4.06 | 8.51 |
+| A5-L | 4.44 | 9.29 |
+| A6-S | 4.82 | 10.07 |
+| A6-L | 5.19 | 10.85 |
+| A7-S | 5.57 | 11.63 |
+| A7-L | 5.95 | 12.41 |
+| A8-S | 6.32 | 13.19 |
+
+El tamaño del fichero no es toda la VRAM necesaria: el resto del pipeline y las activaciones también ocupan memoria.
+
+### Requisitos
+
+- GPU NVIDIA. Desarrollado y probado en una tarjeta de 16 GB.
+- Windows es la plataforma principal (probado con Python 3.14, PyTorch con CUDA 13.0 y Triton). Los scripts de Linux están incluidos, pero son experimentales.
+- Disco: unos 33 GB (Z-Image-Turbo) o 62 GB (Krea-2-Turbo) para el repositorio original completo, más los `.xeiron` que elijas.
+
+### Inicio rápido (Windows)
+
+**1. Instalar.** Crea `.venv` e instala las dependencias:
+
+```bat
+git clone https://github.com/Aishor/xeiron
+cd xeiron
+setup.bat
+```
+
+**2. Descargar el modelo original:**
+
+```bat
+scripts-transformer\z-image-turbo\download\DL-Z-Image-Turbo.bat
+```
+
+Para Krea-2-Turbo usa `scripts-transformer\krea-2-turbo\download\DL-Krea-2-Turbo.bat`. Su repositorio es de acceso restringido: antes acepta la licencia en su página de Hugging Face y ejecuta `.venv\Scripts\hf.exe auth login`.
+
+**3. Descargar un `.xeiron`.** Por ejemplo, una variante de Z-Image-Turbo:
+
+```bat
+.venv\Scripts\hf.exe download xeiron/z-image-turbo-xeiron Z-Image-Turbo-A4-S.xeiron --local-dir models-export\z-image-turbo-xeiron
+```
+
+Para Krea-2-Turbo la carpeta es `models-export\krea-2-turbo-xeiron`.
+
+**4. Generar imágenes:**
+
+```bat
+scripts-transformer\z-image-turbo\inference\INF-Z-Image-Turbo.bat
+```
+
+Un menú muestra los `.xeiron` que tienes. Para saltarlo, indica la variante: `INF-Z-Image-Turbo.bat A5-L`. Los prompts se leen de `models-work/custom_prompts/`; añade `--limit 1` para generar solo el primero. Las imágenes se guardan en `outputs/<Modelo>/INF_001/`.
+
+De forma opcional, `utils\precompute-embedings.bat` calcula una vez los embeddings de los prompts para reutilizarlos. Antes borra los `.pt` anteriores de la carpeta de embeddings de ese modelo.
+
+#### Linux
+
+Ejecuta `./instalar_venv_linux.sh` (crea `.venv-linux`) y usa el `.sh` que está junto a cada `.bat`.
+
+### Verifica tus descargas
+
+Los ficheros oficiales están firmados. Con Python 3.8 o posterior y el paquete `cryptography` (sin GPU ni PyTorch):
+
+```bat
+python -I scripts\verify-xeiron\verify_xeiron.py models-export\z-image-turbo-xeiron
+```
+
+Clave pública oficial de xeiron:
+
+```
+eea050f4701fc3b210aecaa292414d1ae1cb8208c4a21ac0086208cdc120b948
+```
+
+Descarga el verificador solo desde este repositorio de GitHub. Una firma válida demuestra origen e integridad, no la calidad de imagen. Detalles en [`scripts/verify-xeiron/`](scripts/verify-xeiron/).
+
+### Ver la evaluación sin GPU
+
+Puedes revisar la evaluación completa **sin GPU** y sin descargar ningún modelo. Solo necesitas Python y el cliente de Hugging Face:
+
+```
+pip install -U huggingface_hub
+```
+
+#### Z-Image-Turbo
+
+**Vista rápida (unos 12 MB):** el informe con sus tablas, veredicto y gráficas. Las galerías de imágenes quedan vacías.
+
+```
+hf download xeiron/z-image-turbo-xeiron --include "evaluation-5090/index.html" --include "evaluation-5090/plots/*" --local-dir xeiron-eval-z-image
+```
+
+**Todo (unos 12 GB, cerca de 14 000 ficheros):** todas las imágenes de cada configuración y los mapas de diferencias.
+
+```
+hf download xeiron/z-image-turbo-xeiron --include "evaluation-5090/*" --local-dir xeiron-eval-z-image
+```
+
+Después abre `xeiron-eval-z-image\evaluation-5090\index.html` en el navegador.
+
+#### Krea-2-Turbo
+
+**Vista rápida (unos 12 MB):** el informe con sus tablas, veredicto y gráficas. Las galerías de imágenes quedan vacías.
+
+```
+hf download xeiron/krea2-turbo-xeiron --include "evaluation-5090/index.html" --include "evaluation-5090/plots/*" --local-dir xeiron-eval-krea2
+```
+
+**Todo (unos 12 GB, cerca de 14 000 ficheros):** todas las imágenes de cada configuración y los mapas de diferencias.
+
+```
+hf download xeiron/krea2-turbo-xeiron --include "evaluation-5090/*" --local-dir xeiron-eval-krea2
+```
+
+Después abre `xeiron-eval-krea2\evaluation-5090\index.html` en el navegador.
+
+La descarga completa tiene muchos ficheros y Hugging Face puede limitarla (error 429). Inicia sesión con `hf auth login`, espera unos minutos y repite la misma orden: continúa donde se quedó.
+
+### Compruébalo tú mismo
+
+No tienes que creerte las tablas. El **tribunal** es el script que las produjo: genera los mismos prompts con la misma semilla con el modelo original, las cuantizaciones GGUF y las nueve variantes XEIRON, y mide cuánto se acerca cada una al original.
+
+Antes haz la instalación y la descarga del modelo original del [Inicio rápido](#inicio-rápido-windows). Ejemplo para Z-Image-Turbo:
+
+**1. Todas las variantes `.xeiron` (unos 44 GB):**
+
+```bat
+.venv\Scripts\hf.exe download xeiron/z-image-turbo-xeiron --include "*.xeiron" --local-dir models-export\z-image-turbo-xeiron
+```
+
+**2. Los rivales GGUF, de [unsloth](https://huggingface.co/unsloth/Z-Image-Turbo-GGUF) (unos 17 GB):**
+
+```bat
+.venv\Scripts\hf.exe download unsloth/Z-Image-Turbo-GGUF z-image-turbo-Q4_K_M.gguf z-image-turbo-Q6_K.gguf z-image-turbo-Q8_0.gguf --local-dir models\gguf_z-image-turbo
+```
+
+**3. Primero una pasada corta, con dos prompts:**
+
+```bat
+scripts-transformer\z-image-turbo\compare\tribunal.bat --limit 2
+```
+
+**4. La pasada completa (100 prompts, dos pasadas: sin y con fusión de kernels; tarda horas):**
+
+```bat
+scripts-transformer\z-image-turbo\compare\tribunal.bat
+```
+
+**5. Genera el informe HTML:**
+
+```bat
+scripts-transformer\z-image-turbo\reports\tribunal_generate_html.bat
+```
+
+Las imágenes y `index.html` quedan en `outputs\Z-Image-Turbo\Tribunal_Batch_NN\`.
+
+**Krea-2-Turbo:** los mismos pasos con los scripts de `krea-2-turbo`, `xeiron/krea2-turbo-xeiron` en `models-export\krea-2-turbo-xeiron` (unos 91 GB) y `krea2_turbo-Q4_K_M.gguf`, `-Q6_K.gguf`, `-Q8_0.gguf` de [vantagewithai](https://huggingface.co/vantagewithai/Krea-2-Turbo-GGUF) (unos 32 GB) en `models\gguf-Krea-2-Turbo`. En una tarjeta de 16 GB su referencia sin cuantizar se ejecuta con descarga a CPU.
+
+Los tiempos y la VRAM dependen de tu tarjeta; las tablas publicadas son de una RTX 5090. Es normal que el PSNR varíe un poco entre máquinas.
+
+### ComfyUI
+
+Este repositorio funciona también como nodo personalizado de ComfyUI: clónalo en `ComfyUI/custom_nodes/` e instala las dependencias con el Python de ComfyUI. Los pasos y los workflows de ejemplo están en [`Plugin_ComfyUI/README.md`](Plugin_ComfyUI/README.md).
+
+### Estructura del repositorio
+
+| Carpeta | Contenido |
+|---|---|
+| `nucleo/` | lector `.xeiron`, kernels de GPU y herramientas de inferencia |
+| `scripts-transformer/` | por modelo: descarga, inferencia, tribunal de comparación e informes |
+| `scripts/` | verificador de `.xeiron` |
+| `Plugin_ComfyUI/` | nodos y workflows de ComfyUI |
+| `models/`, `models-export/` | donde van los modelos originales y los `.xeiron` (no se versionan) |
+| `models-work/` | prompts y embeddings |
+| `paper/`, `assets/` | el paper (PDF) y las imágenes de esta página |
+
+El tribunal de comparación genera imágenes con el modelo original, cuantizaciones GGUF y las variantes `.xeiron`, con los mismos prompts y semilla, y mide cuánto se acerca cada una al original.
+
+### Apoya el proyecto
+
+Si XEIRON te resulta útil, puedes apoyar su desarrollo en Ko-fi: [ko-fi.com/xeiron](https://ko-fi.com/xeiron). Ayuda a pagar cómputo, pruebas y desarrollo.
+
+### Licencia
+
+- **Código:** GNU GPL v3 (ver [`LICENSE`](LICENSE)).
+- **Pesos `.xeiron`:** obras derivadas, regidas por la licencia de cada modelo original. Léela antes de usarlos.
+
+Para licencia comercial, integración en software cerrado o consultoría: xeiron.forge@gmail.com
+
+---
+
+XEIRON · Axel L. Rocholl Gullón

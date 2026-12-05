@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xeiron"
+version = "1.0.0"
+description = "Motor de inferencia XEIRON para modelos .xeiron (Z-Image-Turbo, Krea-2-Turbo)"
+readme = "README.md"
+license = "GPL-3.0-only"
+requires-python = ">=3.10"
+dependencies = ["torch", "diffusers", "transformers", "accelerate", "sentencepiece", "safetensors", "numpy", "cryptography", "pillow"]
+
+[tool.setuptools.packages.find]
+include = ["nucleo*"]
