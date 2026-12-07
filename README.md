@@ -13,7 +13,7 @@
 
 **Large image models, smaller weights, rebuilt on the GPU while they compute.**
 
-Paper: [PDF](paper/xeiron-paper-v1-en.pdf) · Weights: [Z-Image-Turbo](https://huggingface.co/xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/xeiron/krea2-turbo-xeiron) · [Quick start](#quick-start-windows) · [See the evaluation](#see-the-evaluation-without-a-gpu) · [Check it yourself](#check-it-yourself) · [Ko-fi](https://ko-fi.com/xeiron)
+**Web: [xeiron.dev](https://xeiron.dev)** · Paper: [PDF](paper/xeiron-paper-v1-en.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Weights: [Z-Image-Turbo](https://huggingface.co/xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/xeiron/krea2-turbo-xeiron) · [Quick start](#quick-start-windows) · [See the evaluation](#see-the-evaluation-without-a-gpu) · [Check it yourself](#check-it-yourself) · [Ko-fi](https://ko-fi.com/xeiron)
 
 #### About 4 bits
 
@@ -197,7 +197,12 @@ Get the verifier from this GitHub repository only. A valid signature proves orig
 
 ### See the evaluation without a GPU
 
-You can read the full evaluation **without a GPU** and without downloading any model. You only need Python and the Hugging Face client:
+**Online, nothing to install:**
+
+- [xeiron.dev](https://xeiron.dev): image viewer comparing the original model, XEIRON and GGUF over the 100 prompts.
+- Full RTX 5090 reports: [Krea-2-Turbo](https://krea.xeiron.dev) · [Z-Image-Turbo](https://zimage.xeiron.dev). Their images are WebP (quality 95); the original PNG files are on Hugging Face.
+
+**Or download it** and read it offline, without a GPU and without downloading any model. You only need Python and the Hugging Face client:
 
 ```
 pip install -U huggingface_hub
@@ -316,7 +321,7 @@ For a commercial license, use in closed software or consulting: xeiron.forge@gma
 
 **Modelos de imagen grandes, con pesos más pequeños, reconstruidos en la GPU mientras calculan.**
 
-Paper: [PDF](paper/xeiron-paper-v1-es.pdf) · Pesos: [Z-Image-Turbo](https://huggingface.co/xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/xeiron/krea2-turbo-xeiron) · [Inicio rápido](#inicio-rápido-windows) · [Ver la evaluación](#ver-la-evaluación-sin-gpu) · [Compruébalo tú mismo](#compruébalo-tú-mismo) · [Ko-fi](https://ko-fi.com/xeiron)
+**Web: [xeiron.dev](https://xeiron.dev/?lang=es)** · Paper: [PDF](paper/xeiron-paper-v1-es.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Pesos: [Z-Image-Turbo](https://huggingface.co/xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/xeiron/krea2-turbo-xeiron) · [Inicio rápido](#inicio-rápido-windows) · [Ver la evaluación](#ver-la-evaluación-sin-gpu) · [Compruébalo tú mismo](#compruébalo-tú-mismo) · [Ko-fi](https://ko-fi.com/xeiron)
 
 #### Unos 4 bits
 
@@ -500,7 +505,12 @@ Descarga el verificador solo desde este repositorio de GitHub. Una firma válida
 
 ### Ver la evaluación sin GPU
 
-Puedes revisar la evaluación completa **sin GPU** y sin descargar ningún modelo. Solo necesitas Python y el cliente de Hugging Face:
+**En línea, sin instalar nada:**
+
+- [xeiron.dev](https://xeiron.dev/?lang=es): visor de imágenes que compara el modelo original, XEIRON y GGUF en los 100 prompts.
+- Informes completos de la RTX 5090: [Krea-2-Turbo](https://krea.xeiron.dev) · [Z-Image-Turbo](https://zimage.xeiron.dev). Sus imágenes son WebP (calidad 95); los PNG originales están en Hugging Face.
+
+**O descárgala** y revísala sin conexión, sin GPU y sin descargar ningún modelo. Solo necesitas Python y el cliente de Hugging Face:
 
 ```
 pip install -U huggingface_hub
