@@ -65,6 +65,7 @@ DEFAULT_BASE_MODEL_DIR = Path(_FORGE_ROOT or ".") / "models" / "Qwen3-4B"
 # `model_type: "qwen3"` en su config.json (misma mecánica de carga exacta,
 # ver nucleo/transformer/tools/validar_krea2_te_xeiron.py).
 _TE_DIRS = [
+    Path(_FORGE_ROOT or ".") / "models-export" / "qwen3-4b-z-image-turbo-textencoder-xeiron",
     Path(_FORGE_ROOT or ".") / "models-export" / "qwen3-4b-xeiron",
     Path(_FORGE_ROOT or ".") / "models-export" / "qwen3_4b",
     Path(_FORGE_ROOT or ".") / "models-export" / "krea2_qwen_te",

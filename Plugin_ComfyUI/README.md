@@ -26,7 +26,7 @@ git clone https://github.com/Aishor/xeiron
 ```
 
 3. Copia los `.xeiron` a `ComfyUI\models\checkpoints\` y carga el text encoder según el modelo (los workflows usan las variantes `A4-S`):
-   - **Z-Image-Turbo:** `Z-Image-Turbo-A4-S.xeiron` y el text encoder `Qwen3-4B-A4-L.xeiron`, con el nodo `XEIRON CLIP Loader`. Este nodo necesita además la carpeta del modelo base `Qwen3-4B` (tokenizer y config) en `models/Qwen3-4B`, o la ruta que indiques en `base_model_path`.
+   - **Z-Image-Turbo:** `Z-Image-Turbo-A4-S.xeiron` y el text encoder `Z-Image-Turbo-TextEncoder-A4-L.xeiron` (repositorio `qwen3-4b-z-image-turbo-textencoder-xeiron`), con el nodo `XEIRON CLIP Loader`. Este nodo necesita además la carpeta del modelo base `Qwen3-4B` (tokenizer y config) en `models/Qwen3-4B`, o la ruta que indiques en `base_model_path`.
    - **Krea-2-Turbo:** `Krea-2-Turbo-A4-S.xeiron`; el text encoder se carga con el `CLIPLoader` de ComfyUI (tipo `krea2`, `krea2_qwen3vl_4b_bf16.safetensors`).
 
    El VAE lo carga ComfyUI con su nodo habitual.
