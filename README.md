@@ -13,6 +13,8 @@
 
 **Large image models, smaller weights, rebuilt on the GPU while they compute.**
 
+It also includes a local LLM server (OpenAI-compatible), an MCP server for AI agents and a monitoring panel: see [what else is in this repository](#what-else-is-in-this-repository).
+
 **Web: [xeiron.dev](https://xeiron.dev)** · Paper: [PDF](paper/xeiron-paper-v1-en.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Weights: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Quick start](#quick-start-windows) · [See the evaluation](#see-the-evaluation-without-a-gpu) · [Check it yourself](#check-it-yourself) · [Ko-fi](https://ko-fi.com/xeiron)
 
 #### About 4 bits
@@ -53,11 +55,18 @@ XEIRON stores the transformer weights of large image models in far fewer bits an
 
 ### What else is in this repository
 
-The core of the project is the quantization of image models (everything above). Around it, the repository also contains:
+Quantizing image models is the core of the project. Around it, the repository contains tools to **use** models on your own machine. Each one has its own page:
 
-- **ComfyUI plugin** to run the `.xeiron` image models: [ComfyUI](#comfyui).
-- **Local LLM server** with an OpenAI-compatible API, plus an **MCP server**, a **local coding agent with memory** and a monitoring panel: [Local server (LLM)](#local-server-llm).
-- **Qwen3-4B and Qwen3-VL-4B** as `.xeiron` text encoders, which can also be run on their own: [Text encoders](#qwen3-4b-and-qwen3-vl-4b-text-encoders).
+| What | What it is for | Start here |
+|---|---|---|
+| **ComfyUI plugin** | run the `.xeiron` image models inside ComfyUI | [ComfyUI](#comfyui) |
+| **Local LLM server** | serve `.xeiron` language models through an OpenAI-compatible API (also Ollama-style and WebSocket), so your editor or chat client can use a model running on your GPU | [Local LLM server](docs/local-llm-server.md) |
+| **MCP server** | let an AI agent such as Claude Code call your local models as tools (13 tools: chat, delegate a task on files, load models, telemetry, agents...) | [MCP, agent and panel](docs/mcp-agent-panel.md) |
+| **Local coding agent** | a small agent on your local model that reads, edits and tests code in one folder, with persistent memory | [MCP, agent and panel](docs/mcp-agent-panel.md#the-local-agent) |
+| **Monitoring panel** | web page with GPU, VRAM, tokens per second and loaded models | [MCP, agent and panel](docs/mcp-agent-panel.md#the-monitoring-panel) |
+| **Text encoders** | Qwen3-4B and Qwen3-VL-4B in `.xeiron`, the language models that feed Z-Image-Turbo and Krea-2-Turbo; they can also be run on their own | [Text encoders](docs/text-encoders.md) |
+
+All of this was tried on one RTX 5070 Ti (16 GB) under Windows; the pages say exactly what was measured and what was not.
 
 ### How it works
 
@@ -296,26 +305,15 @@ Times and VRAM depend on your card; the published tables come from an RTX 5090. 
 
 This repository also works as a ComfyUI custom node: clone it into `ComfyUI/custom_nodes/` and install the requirements with ComfyUI's Python. The Z-Image-Turbo workflow also needs its [text encoder](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron). Steps and example workflows are in [`Plugin_ComfyUI/README.md`](Plugin_ComfyUI/README.md) (in Spanish). Tested so far: a Z-Image-Turbo image generated with the plugin; Krea-2-Turbo and the vision text encoder in ComfyUI are not verified yet.
 
-### Local server (LLM)
+### Local LLM server, MCP and text encoders
 
-`nucleo/transformer/server` serves `.xeiron` models through an OpenAI-compatible API (`/v1`), an Ollama-compatible one (`/api`), a native one (`/xeiron`) and a WebSocket (`/ws/chat`). It listens only on `127.0.0.1` by default; to open it to the network set `XEIRON_HOST=0.0.0.0` **and** `XEIRON_API_KEY`. It loads the `.xeiron` files you put in `models-export/`; the default model is `Qwen3.8-27B-A3-G16`.
+Short version; the full pages explain every option.
 
-`mcp_server/` adds three things on top of the server: an **MCP server** with 13 tools for agents (Claude Code and others), a **local coding agent with persistent memory**, and a **monitoring panel** (GPU, VRAM, tokens per second, models) at `http://127.0.0.1:8765`. `launch_mcp.bat` and `launch_panel.bat`, next to `launch_server.bat`, start them.
+- **Local LLM server.** `scripts-transformer\server\launch_server.bat` serves `.xeiron` language models (default `Qwen3.8-27B-A3-G16`, which must be in `models-export/`) through an OpenAI-compatible API (`/v1`), an Ollama-style one (`/api`), a native one (`/xeiron`) and a WebSocket (`/ws/chat`). It listens only on `127.0.0.1`; to open it to the network set `XEIRON_HOST=0.0.0.0` **and** `XEIRON_API_KEY`. Measured on one RTX 5070 Ti (16 GB), Windows: about 72 tokens/s streaming and 0.93 s to the first token with the 27B model. [Full page](docs/local-llm-server.md).
+- **MCP server, local agent and panel.** `scripts-transformer\server\launch_mcp.bat` exposes 13 tools to agents such as Claude Code, including delegating a task on files to your local model and launching a local coding agent that keeps a persistent memory. `launch_panel.bat` opens a monitoring page at `http://127.0.0.1:8765`. [Full page](docs/mcp-agent-panel.md).
+- **Text encoders.** [Qwen3-4B for Z-Image-Turbo](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron) and [Qwen3-VL-4B for Krea-2-Turbo](https://huggingface.co/Xeiron/qwen3-4b-vl-krea-2-turbo-textencoder-xeiron) are published as `.xeiron` and can be run as language models with `chat_qwen3_4b.bat` and `chat_qwen3_vl_4b.bat` (Qwen3-4B about 235 tokens/s; Qwen3-VL-4B only 1 to 4 tokens/s and not yet supported by the server or ComfyUI). [Full page](docs/text-encoders.md).
 
-```bat
-scripts-transformer\server\launch_server.bat
-```
-
-Tested on one RTX 5070 Ti (16 GB) under Windows: the 27B model runs at about 72 tokens per second when streaming, with the first token at 0.93 s, and the test suite passes (149 passed, 4 skipped). Not tested yet: Cline against this model and installing the `.mcpb` bundle in Claude Desktop. Variables, endpoints and measured limits are in [`scripts-transformer/server/README.md`](scripts-transformer/server/README.md) and [`mcp_server/README.md`](mcp_server/README.md) (both in Spanish).
-
-### Qwen3-4B and Qwen3-VL-4B (text encoders)
-
-The text encoders of both models are published as `.xeiron` files too: [Qwen3-4B for Z-Image-Turbo](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron) (`Z-Image-Turbo-TextEncoder-*`) and [Qwen3-VL-4B with its vision tower for Krea-2-Turbo](https://huggingface.co/Xeiron/qwen3-4b-vl-krea-2-turbo-textencoder-xeiron) (`Krea-2-Turbo-TextEncoder-VL-*`). They can be run as language models to check them. Qwen3-4B decodes with CUDA Graph and INT8 GEMV (about 235 tok/s after warm-up, 3.1 GB peak with A4-L on an RTX 5070 Ti); Qwen3-VL-4B answers a text or describes an image, but with transformers' plain cache (about 1 to 4 tok/s), and the server and ComfyUI do not support it yet. Both read the tokenizer and `config.json` from a base model folder (`XEIRON_BASE`). Use the pinned `transformers==5.14.1`: with another version the Qwen3 fusion switches itself off with a warning and decoding is slower.
-
-```bat
-scripts-transformer\qwen3-4b\chat_qwen3_4b.bat --prompt "Hello"
-scripts-transformer\qwen3-vl-4b\chat_qwen3_vl_4b.bat "Describe the image." photo.png
-```
+Not tested yet: Cline against the 27B model, installing the `.mcpb` bundle in a desktop client, and Krea-2-Turbo or the vision encoder in ComfyUI.
 
 ### Repository layout
 
@@ -325,6 +323,7 @@ scripts-transformer\qwen3-vl-4b\chat_qwen3_vl_4b.bat "Describe the image." photo
 | `scripts-transformer/` | per model: download, inference, comparison tribunal and reports |
 | `scripts/` | `.xeiron` verifier |
 | `mcp_server/` | MCP server, local agent and monitoring panel |
+| `docs/` | pages for the LLM server, MCP/agent/panel and text encoders |
 | `Plugin_ComfyUI/` | ComfyUI nodes and workflows |
 | `models/`, `models-export/` | where original models and `.xeiron` files go (not versioned) |
 | `models-work/` | prompts and embeddings |
@@ -350,6 +349,8 @@ For a commercial license, use in closed software or consulting: xeiron.forge@gma
 ## Español
 
 **Modelos de imagen grandes, con pesos más pequeños, reconstruidos en la GPU mientras calculan.**
+
+Incluye además un servidor local de LLM (compatible con OpenAI), un servidor MCP para agentes de IA y un panel de monitorización: mira [qué más hay en este repositorio](#qué-más-hay-en-este-repositorio).
 
 **Web: [xeiron.dev](https://xeiron.dev/?lang=es)** · Paper: [PDF](paper/xeiron-paper-v1-es.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Pesos: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Inicio rápido](#inicio-rápido-windows) · [Ver la evaluación](#ver-la-evaluación-sin-gpu) · [Compruébalo tú mismo](#compruébalo-tú-mismo) · [Ko-fi](https://ko-fi.com/xeiron)
 
@@ -391,11 +392,18 @@ XEIRON guarda los pesos del transformer de modelos de imagen grandes en muchos m
 
 ### Qué más hay en este repositorio
 
-El núcleo del proyecto es la cuantización de modelos de imagen (todo lo anterior). A su alrededor, el repositorio contiene también:
+Cuantizar modelos de imagen es el núcleo del proyecto. A su alrededor, el repositorio trae herramientas para **usar** modelos en tu propia máquina. Cada una tiene su página:
 
-- **Plugin de ComfyUI** para ejecutar los modelos de imagen `.xeiron`: [ComfyUI](#comfyui).
-- **Servidor local de LLM** con API compatible con OpenAI, más un **servidor MCP**, un **agente local de programación con memoria** y un panel de monitorización: [Servidor local (LLM)](#servidor-local-llm).
-- **Qwen3-4B y Qwen3-VL-4B** como codificadores de texto `.xeiron`, que también se pueden ejecutar por separado: [Codificadores de texto](#qwen3-4b-y-qwen3-vl-4b-codificadores-de-texto).
+| Qué | Para qué sirve | Por dónde empezar |
+|---|---|---|
+| **Plugin de ComfyUI** | ejecutar los modelos de imagen `.xeiron` dentro de ComfyUI | [ComfyUI](#comfyui) |
+| **Servidor local de LLM** | servir modelos de lenguaje `.xeiron` con una API compatible con OpenAI (también estilo Ollama y WebSocket), para que tu editor o tu cliente de chat use un modelo que corre en tu GPU | [Servidor local de LLM](docs/local-llm-server.md#espanol) |
+| **Servidor MCP** | dejar que un agente de IA como Claude Code llame a tus modelos locales como herramientas (13 herramientas: chat, delegar una tarea sobre archivos, cargar modelos, telemetría, agentes...) | [MCP, agente y panel](docs/mcp-agent-panel.md#espanol) |
+| **Agente local de programación** | un agente pequeño sobre tu modelo local que lee, edita y prueba código en una carpeta, con memoria permanente | [MCP, agente y panel](docs/mcp-agent-panel.md#el-agente-local) |
+| **Panel de monitorización** | página web con GPU, VRAM, tokens por segundo y modelos cargados | [MCP, agente y panel](docs/mcp-agent-panel.md#el-panel-de-monitorización) |
+| **Codificadores de texto** | Qwen3-4B y Qwen3-VL-4B en `.xeiron`, los modelos de lenguaje que alimentan a Z-Image-Turbo y Krea-2-Turbo; también se pueden ejecutar por separado | [Codificadores de texto](docs/text-encoders.md#espanol) |
+
+Todo esto se probó en una RTX 5070 Ti (16 GB) con Windows; las páginas dicen exactamente qué se midió y qué no.
 
 ### Cómo funciona
 
@@ -634,26 +642,15 @@ Los tiempos y la VRAM dependen de tu tarjeta; las tablas publicadas son de una R
 
 Este repositorio funciona también como nodo personalizado de ComfyUI: clónalo en `ComfyUI/custom_nodes/` e instala las dependencias con el Python de ComfyUI. El workflow de Z-Image-Turbo necesita además su [codificador de texto](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron). Los pasos y los workflows de ejemplo están en [`Plugin_ComfyUI/README.md`](Plugin_ComfyUI/README.md). Probado hasta ahora: una imagen de Z-Image-Turbo generada con el plugin; Krea-2-Turbo y el codificador con visión en ComfyUI no están verificados todavía.
 
-### Servidor local (LLM)
+### Servidor local de LLM, MCP y codificadores de texto
 
-`nucleo/transformer/server` sirve modelos `.xeiron` con una API compatible con OpenAI (`/v1`), otra compatible con Ollama (`/api`), una nativa (`/xeiron`) y un WebSocket (`/ws/chat`). Por defecto solo escucha en `127.0.0.1`; para abrirlo a la red define `XEIRON_HOST=0.0.0.0` **y** `XEIRON_API_KEY`. Carga los `.xeiron` que pongas en `models-export/`; el modelo por defecto es `Qwen3.8-27B-A3-G16`.
+Versión corta; las páginas completas explican cada opción.
 
-`mcp_server/` añade tres cosas sobre el servidor: un **servidor MCP** con 13 herramientas para agentes (Claude Code y otros), un **agente local de programación con memoria persistente** y un **panel de monitorización** (GPU, VRAM, tokens por segundo, modelos) en `http://127.0.0.1:8765`. `launch_mcp.bat` y `launch_panel.bat`, junto a `launch_server.bat`, los arrancan.
+- **Servidor local de LLM.** `scripts-transformer\server\launch_server.bat` sirve modelos de lenguaje `.xeiron` (por defecto `Qwen3.8-27B-A3-G16`, que debe estar en `models-export/`) con una API compatible con OpenAI (`/v1`), otra estilo Ollama (`/api`), una nativa (`/xeiron`) y un WebSocket (`/ws/chat`). Solo escucha en `127.0.0.1`; para abrirlo a la red define `XEIRON_HOST=0.0.0.0` **y** `XEIRON_API_KEY`. Medido en una RTX 5070 Ti (16 GB), Windows: unos 72 tokens/s en streaming y 0,93 s hasta el primer token con el modelo de 27B. [Página completa](docs/local-llm-server.md#espanol).
+- **Servidor MCP, agente local y panel.** `scripts-transformer\server\launch_mcp.bat` expone 13 herramientas a agentes como Claude Code, entre ellas delegar una tarea sobre archivos en tu modelo local y lanzar un agente local de programación con memoria permanente. `launch_panel.bat` abre una página de monitorización en `http://127.0.0.1:8765`. [Página completa](docs/mcp-agent-panel.md#espanol).
+- **Codificadores de texto.** [Qwen3-4B para Z-Image-Turbo](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron) y [Qwen3-VL-4B para Krea-2-Turbo](https://huggingface.co/Xeiron/qwen3-4b-vl-krea-2-turbo-textencoder-xeiron) se publican como `.xeiron` y se pueden ejecutar como modelos de lenguaje con `chat_qwen3_4b.bat` y `chat_qwen3_vl_4b.bat` (Qwen3-4B unos 235 tokens/s; Qwen3-VL-4B solo de 1 a 4 tokens/s y todavía sin soporte en el servidor ni en ComfyUI). [Página completa](docs/text-encoders.md#espanol).
 
-```bat
-scripts-transformer\server\launch_server.bat
-```
-
-Probado en una RTX 5070 Ti (16 GB) con Windows: el 27B va a unos 72 tokens por segundo en streaming, con el primer token a 0,93 s, y las pruebas pasan (149 correctas, 4 saltadas). Sin probar todavía: Cline contra este modelo y la instalación del paquete `.mcpb` en Claude Desktop. Variables, endpoints y límites medidos están en [`scripts-transformer/server/README.md`](scripts-transformer/server/README.md) y [`mcp_server/README.md`](mcp_server/README.md).
-
-### Qwen3-4B y Qwen3-VL-4B (codificadores de texto)
-
-Los codificadores de texto de ambos modelos también se publican como `.xeiron`: [Qwen3-4B para Z-Image-Turbo](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron) (`Z-Image-Turbo-TextEncoder-*`) y [Qwen3-VL-4B con su torre de visión para Krea-2-Turbo](https://huggingface.co/Xeiron/qwen3-4b-vl-krea-2-turbo-textencoder-xeiron) (`Krea-2-Turbo-TextEncoder-VL-*`). Se pueden ejecutar como modelos de lenguaje para comprobarlos. Qwen3-4B decodifica con CUDA Graph y GEMV INT8 (unos 235 tok/s tras el calentamiento, 3,1 GB de pico con A4-L en una RTX 5070 Ti); Qwen3-VL-4B responde a un texto o describe una imagen, pero con la caché normal de transformers (de 1 a 4 tok/s aproximadamente), y el servidor y ComfyUI todavía no lo soportan. Ambos leen el tokenizador y el `config.json` de una carpeta base (`XEIRON_BASE`). Usa `transformers==5.14.1`, que es la versión fijada: con otra, la fusión de Qwen3 se apaga sola con un aviso y la decodificación va más lenta.
-
-```bat
-scripts-transformer\qwen3-4b\chat_qwen3_4b.bat --prompt "Hola"
-scripts-transformer\qwen3-vl-4b\chat_qwen3_vl_4b.bat "Describe la imagen." foto.png
-```
+Sin probar todavía: Cline contra el modelo de 27B, instalar el paquete `.mcpb` en un cliente de escritorio, y Krea-2-Turbo o el codificador con visión en ComfyUI.
 
 ### Estructura del repositorio
 
@@ -663,6 +660,7 @@ scripts-transformer\qwen3-vl-4b\chat_qwen3_vl_4b.bat "Describe la imagen." foto.
 | `scripts-transformer/` | por modelo: descarga, inferencia, tribunal de comparación e informes |
 | `scripts/` | verificador de `.xeiron` |
 | `mcp_server/` | servidor MCP, agente local y panel de monitorización |
+| `docs/` | páginas del servidor de LLM, MCP/agente/panel y codificadores de texto |
 | `Plugin_ComfyUI/` | nodos y workflows de ComfyUI |
 | `models/`, `models-export/` | donde van los modelos originales y los `.xeiron` (no se versionan) |
 | `models-work/` | prompts y embeddings |

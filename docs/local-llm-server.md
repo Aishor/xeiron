@@ -1,0 +1,175 @@
+<a href="../README.md">← README</a> · [English](#english) · [Español](#espanol)
+
+<a id="english"></a>
+
+# Local LLM server
+
+XEIRON includes a local server that loads `.xeiron` language models on your GPU and exposes them through four interfaces, so the tools you already use (editors, chat front-ends, agents) can talk to them:
+
+| Interface | Path | Use it for |
+|---|---|---|
+| OpenAI-compatible | `/v1` (`/v1/chat/completions`, `/v1/completions`, `/v1/models`) | Cline, Continue, the OpenAI SDKs and anything that lets you set a base URL |
+| Ollama-compatible | `/api` (`/api/chat`, `/api/generate`, `/api/tags`, `/api/show`) | clients that speak the Ollama protocol |
+| XEIRON native | `/xeiron` (models, load, unload, rescan, telemetry) | the panel and the MCP server |
+| WebSocket | `/ws/chat` | streaming chat from your own code |
+
+It supports tool calls (`tools` / `tool_calls`), streaming, cancelling a request from the client, and `stop` sequences. OpenAPI docs are served at `/docs` once the server is running.
+
+## Start it
+
+```bat
+scripts-transformer\server\launch_server.bat
+```
+
+The first start takes about 35 s to load the default model, `Qwen3.8-27B-A3-G16`, which must be in `models-export/`. The log goes to `logs/`. Stop it with `Ctrl+C` in its window.
+
+## Security
+
+- By default it listens **only on `127.0.0.1`**: nobody else on your network can reach it.
+- To open it to the network you must set **both** `XEIRON_HOST=0.0.0.0` **and** `XEIRON_API_KEY`. With a key defined, every route requires `Authorization: Bearer <key>` (`/health`, `/docs` and `/redoc` stay open; the WebSocket also asks for it).
+- Only one server can run on a port at a time: a second start aborts at once.
+
+## Settings (environment variables)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `XEIRON_HOST` / `XEIRON_PORT` | `127.0.0.1` / `8080` | where it listens |
+| `XEIRON_AUTO_LOAD` | `Qwen3.8-27B-A3-G16` | model loaded at start; empty = load on first request |
+| `XEIRON_VARIANT` | `mtp-kv4` | decoding variant (table below) |
+| `XEIRON_CTX` | `81920` | total context (prompt + answer) reserved in the cache |
+| `XEIRON_MTP_K` | `2` | draft tokens per cycle in MTP (0 to 3) |
+| `XEIRON_DEFAULT_MAX_TOKENS` | `8192` | when the client sends no `max_tokens` |
+| `XEIRON_GEMM_INT8` | `1` | INT8 matrix product on tensor cores for prompt processing (not for decoding) |
+| `XEIRON_PREFIX_CACHE` | `1` | reuse the processed prefix between turns (`0` turns it off) |
+| `XEIRON_THINKING` | `0` | `1` turns on Qwen3 `<think>` reasoning (uses more tokens) |
+| `XEIRON_API_KEY` | none | see Security |
+
+Example: `set XEIRON_VARIANT=normal && scripts-transformer\server\launch_server.bat`.
+
+## Decoding variants
+
+| Variant | What it is | When |
+|---|---|---|
+| `normal` | CUDA Graph, one token per step | any model |
+| `mtp` | speculative decoding with the model's own MTP layer | Qwen3.8-27B, short context |
+| `kv4` | attention KV cache in 4 bits (about 4x more context) and **prefix reuse** | Qwen3.8-27B |
+| `mtp-kv4` (default) | both | Qwen3.8-27B, agents and long context |
+
+MTP and KV4 exist only for Qwen3.8-27B; with another model the server warns and uses `normal`.
+
+**Prefix reuse** matters for agents: an agent resends its whole history each turn. The server keeps the state of the already processed prefix, so the next turn only processes what is new (1–2 s instead of about 10 s in the measured agent runs).
+
+## What was measured
+
+All of this on **one RTX 5070 Ti (16 GB), Windows**; other cards and systems will differ.
+
+- `Qwen3.8-27B-A3-G16` in `mtp-kv4` with context 81920: about **72 tokens/s** when streaming, **first token in 0.93 s**, 14.63 GiB loaded and a peak of 15.41 of 15.92 GiB.
+- The test suite passes (149 passed, 4 skipped).
+- A clean install with `setup.bat` works.
+
+**Not tested yet:** Cline against this model, and speeds above the figures above.
+
+## Limits
+
+- One request at a time per model (static CUDA Graph, no batching): others wait in a queue.
+- Text only: images sent by a client are replaced by a notice.
+- `tool_choice` forcing a specific function is not applied; the model decides.
+- On a 16 GB GPU only one large model fits: loading another unloads the previous one.
+- If a client rewrites the beginning of the history (for example when it condenses its context), that turn is processed again from scratch.
+- Context ceiling on 16 GB: 122880 tokens was not viable (the memory overflowed and processing took over ten minutes).
+
+## Using it from other tools
+
+**Cline (VS Code), OpenAI-compatible provider:** base URL `http://127.0.0.1:8080/v1`, any API key (it is only checked if you set `XEIRON_API_KEY`), model `Qwen3.8-27B-A3-G16`, context window `72000` and temperature 0. There is also an Ollama-style route: provider "Ollama", base URL `http://127.0.0.1:8080`.
+
+The model-side details, more limits and the measured figures are in [`scripts-transformer/server/README.md`](../scripts-transformer/server/README.md) (in Spanish).
+
+See also: [MCP server, agent and panel](mcp-agent-panel.md) · [Qwen3-4B and Qwen3-VL-4B](text-encoders.md).
+
+---
+
+<a id="espanol"></a>
+
+# Servidor local de LLM
+
+XEIRON incluye un servidor local que carga modelos de lenguaje `.xeiron` en tu GPU y los expone con cuatro interfaces, para que las herramientas que ya usas (editores, interfaces de chat, agentes) puedan hablar con ellos:
+
+| Interfaz | Ruta | Para qué |
+|---|---|---|
+| Compatible con OpenAI | `/v1` (`/v1/chat/completions`, `/v1/completions`, `/v1/models`) | Cline, Continue, los SDK de OpenAI y todo lo que deje fijar una URL base |
+| Compatible con Ollama | `/api` (`/api/chat`, `/api/generate`, `/api/tags`, `/api/show`) | clientes que hablan el protocolo de Ollama |
+| Nativa de XEIRON | `/xeiron` (modelos, cargar, descargar, reescanear, telemetría) | el panel y el servidor MCP |
+| WebSocket | `/ws/chat` | chat en streaming desde tu propio código |
+
+Admite llamadas a herramientas (`tools` / `tool_calls`), streaming, cancelar una petición desde el cliente y secuencias `stop`. Con el servidor en marcha, la documentación OpenAPI está en `/docs`.
+
+## Arrancarlo
+
+```bat
+scripts-transformer\server\launch_server.bat
+```
+
+El primer arranque tarda unos 35 s en cargar el modelo por defecto, `Qwen3.8-27B-A3-G16`, que debe estar en `models-export/`. El registro va a `logs/`. Se para con `Ctrl+C` en su ventana.
+
+## Seguridad
+
+- Por defecto escucha **solo en `127.0.0.1`**: nadie más de tu red puede llegar a él.
+- Para abrirlo a la red hay que definir **las dos cosas**: `XEIRON_HOST=0.0.0.0` **y** `XEIRON_API_KEY`. Con clave, todas las rutas exigen `Authorization: Bearer <clave>` (`/health`, `/docs` y `/redoc` quedan abiertas; el WebSocket también la pide).
+- Solo puede haber un servidor por puerto: un segundo arranque aborta al instante.
+
+## Ajustes (variables de entorno)
+
+| Variable | Por defecto | Qué hace |
+|---|---|---|
+| `XEIRON_HOST` / `XEIRON_PORT` | `127.0.0.1` / `8080` | dónde escucha |
+| `XEIRON_AUTO_LOAD` | `Qwen3.8-27B-A3-G16` | modelo que carga al arrancar; vacío = lo carga en la primera petición |
+| `XEIRON_VARIANT` | `mtp-kv4` | variante de decodificación (tabla de abajo) |
+| `XEIRON_CTX` | `81920` | contexto total (prompt + respuesta) reservado en la caché |
+| `XEIRON_MTP_K` | `2` | borradores por ciclo en MTP (0 a 3) |
+| `XEIRON_DEFAULT_MAX_TOKENS` | `8192` | si el cliente no manda `max_tokens` |
+| `XEIRON_GEMM_INT8` | `1` | producto de matrices INT8 en los tensor cores al procesar el prompt (no al decodificar) |
+| `XEIRON_PREFIX_CACHE` | `1` | reutiliza el prefijo ya procesado entre turnos (`0` lo apaga) |
+| `XEIRON_THINKING` | `0` | `1` activa el razonamiento `<think>` de Qwen3 (gasta más tokens) |
+| `XEIRON_API_KEY` | ninguna | ver Seguridad |
+
+Ejemplo: `set XEIRON_VARIANT=normal && scripts-transformer\server\launch_server.bat`.
+
+## Variantes de decodificación
+
+| Variante | Qué es | Cuándo |
+|---|---|---|
+| `normal` | CUDA Graph, un token por paso | cualquier modelo |
+| `mtp` | decodificación especulativa con la capa MTP del propio modelo | Qwen3.8-27B, contexto corto |
+| `kv4` | caché KV de atención a 4 bits (unas 4 veces más contexto) y **reutilización de prefijo** | Qwen3.8-27B |
+| `mtp-kv4` (por defecto) | las dos | Qwen3.8-27B, agentes y contexto largo |
+
+MTP y KV4 solo existen para Qwen3.8-27B; con otro modelo el servidor avisa y usa `normal`.
+
+**La reutilización de prefijo** importa para los agentes: un agente reenvía todo su historial en cada turno. El servidor conserva el estado del prefijo ya procesado, así que el turno siguiente solo procesa lo nuevo (1–2 s en lugar de unos 10 s en las pruebas de agente medidas).
+
+## Qué se ha medido
+
+Todo en **una RTX 5070 Ti (16 GB), Windows**; otras tarjetas y sistemas darán otros resultados.
+
+- `Qwen3.8-27B-A3-G16` en `mtp-kv4` con contexto 81920: unos **72 tokens/s** en streaming, **primer token en 0,93 s**, 14,63 GiB cargados y un pico de 15,41 de 15,92 GiB.
+- Las pruebas pasan (149 correctas, 4 saltadas).
+- Una instalación limpia con `setup.bat` funciona.
+
+**Sin probar todavía:** Cline contra este modelo, y velocidades superiores a las de arriba.
+
+## Límites
+
+- Una petición a la vez por modelo (CUDA Graph estático, sin batching): las demás esperan en cola.
+- Solo texto: las imágenes que mande un cliente se sustituyen por un aviso.
+- `tool_choice` que fuerce una función concreta no se aplica; decide el modelo.
+- En una GPU de 16 GB cabe un solo modelo grande: cargar otro descarga el anterior.
+- Si el cliente reescribe el principio del historial (por ejemplo al condensar su contexto), ese turno se recalcula entero.
+- Techo de contexto en 16 GB: con 122880 tokens no fue viable (la memoria desbordó y el procesado tardó más de diez minutos).
+
+## Usarlo desde otras herramientas
+
+**Cline (VS Code), proveedor compatible con OpenAI:** URL base `http://127.0.0.1:8080/v1`, cualquier clave (solo se comprueba si defines `XEIRON_API_KEY`), modelo `Qwen3.8-27B-A3-G16`, ventana de contexto `72000` y temperatura 0. También hay una ruta estilo Ollama: proveedor «Ollama», URL base `http://127.0.0.1:8080`.
+
+Los detalles del modelo, más límites y las cifras medidas están en [`scripts-transformer/server/README.md`](../scripts-transformer/server/README.md).
+
+Ver también: [Servidor MCP, agente y panel](mcp-agent-panel.md) · [Qwen3-4B y Qwen3-VL-4B](text-encoders.md).
