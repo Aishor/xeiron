@@ -13,6 +13,9 @@ _RAIZ = os.path.dirname(os.path.abspath(__file__))
 if _RAIZ not in sys.path:
     sys.path.insert(0, _RAIZ)
 
-from .Plugin_ComfyUI import NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS  # noqa: E402
+if __package__:  # cargado por ComfyUI como paquete; si no (p. ej. pytest en una carpeta con guion) solo deja `nucleo` importable
+    from .Plugin_ComfyUI import NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS  # noqa: E402
+else:
+    NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS = {}, {}
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]

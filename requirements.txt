@@ -11,7 +11,10 @@ cryptography
 triton-windows; sys_platform == "win32"
 triton; sys_platform != "win32"
 diffusers
-transformers
+# Fijado: desde 5.25 Qwen3_5GatedDeltaNet ya no expone chunk_gated_delta_rule (lo necesita decode_mtp.py)
+transformers==5.14.1
+# Qwen3.5/3.8 (GatedDeltaNet): fusion_qwen3_5.py usa los kernels de fla (no hace falta para Qwen3-4B)
+flash-linear-attention==0.6.0
 accelerate
 sentencepiece
 
@@ -26,3 +29,10 @@ markdown-pdf
 
 # Lectura de modelos GGUF (referencia de comparacion del tribunal)
 gguf
+
+# Servidor local (nucleo/transformer/server) y servidor MCP (mcp_server)
+fastapi
+uvicorn[standard]
+websockets
+httpx
+mcp[cli]
