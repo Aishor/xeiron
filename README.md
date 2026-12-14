@@ -302,6 +302,18 @@ Images and `index.html` end up in `outputs\Z-Image-Turbo\Tribunal_Batch_NN\`.
 
 Times and VRAM depend on your card; the published tables come from an RTX 5090. Small PSNR differences between machines are expected.
 
+### Forge your own `.xeiron`
+
+The forge that builds `.xeiron` files from the original models is in this repository, so you can rebuild the published variants or try another bit level. For Z-Image-Turbo and Krea-2-Turbo:
+
+```bat
+scripts-transformer\z-image-turbo\download\DL-Z-Image-Turbo.bat
+scripts-transformer\z-image-turbo\convert\calibrar.bat
+scripts-transformer\z-image-turbo\convert\forge.bat
+```
+
+`calibrar.bat` measures the activations of the original model on 32 calibration prompts; `forge.bat` quantizes the transformer to 4, 6 and 8 bits and writes the files to `models-export/`, each with a per-layer quality certificate. The files come out **unsigned** (the signing key belongs only to the author and the signing tool is not included); they load and run the same, and `scripts/verify-xeiron` still checks their integrity. Calibration needs the dense model and the GPU, and the Krea-2-Turbo one runs with CPU offload, so it is slow. The compiler has been checked on a small synthetic model, but the complete forge of both models with these scripts has not been re-run from this repository yet. Details, recipes and file naming: [The forge](docs/forge.md). Forging the language models and text encoders is not documented yet.
+
 ### ComfyUI
 
 This repository also works as a ComfyUI custom node: clone it into `ComfyUI/custom_nodes/` and install the requirements with ComfyUI's Python. The Z-Image-Turbo workflow also needs its [text encoder](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron). Steps and example workflows are in [`Plugin_ComfyUI/README.md`](Plugin_ComfyUI/README.md) (in Spanish). Tested so far: a Z-Image-Turbo image generated with the plugin; Krea-2-Turbo and the vision text encoder in ComfyUI are not verified yet.
@@ -639,6 +651,18 @@ Las imágenes y `index.html` quedan en `outputs\Z-Image-Turbo\Tribunal_Batch_NN\
 **Krea-2-Turbo:** los mismos pasos con los scripts de `krea-2-turbo`, `xeiron/krea2-turbo-xeiron` en `models-export\krea-2-turbo-xeiron` (unos 91 GB) y `krea2_turbo-Q4_K_M.gguf`, `-Q6_K.gguf`, `-Q8_0.gguf` de [vantagewithai](https://huggingface.co/vantagewithai/Krea-2-Turbo-GGUF) (unos 32 GB) en `models\gguf-Krea-2-Turbo`. En una tarjeta de 16 GB su referencia sin cuantizar se ejecuta con descarga a CPU.
 
 Los tiempos y la VRAM dependen de tu tarjeta; las tablas publicadas son de una RTX 5090. Es normal que el PSNR varíe un poco entre máquinas.
+
+### Forja tus propios `.xeiron`
+
+La forja que crea los `.xeiron` a partir de los modelos originales está en este repositorio, así que puedes reconstruir las variantes publicadas o probar otro nivel de bits. Para Z-Image-Turbo y Krea-2-Turbo:
+
+```bat
+scripts-transformer\z-image-turbo\download\DL-Z-Image-Turbo.bat
+scripts-transformer\z-image-turbo\convert\calibrar.bat
+scripts-transformer\z-image-turbo\convert\forge.bat
+```
+
+`calibrar.bat` mide las activaciones del modelo original con 32 prompts de calibración; `forge.bat` cuantiza el transformer a 4, 6 y 8 bits y escribe los ficheros en `models-export/`, cada uno con un certificado de calidad por capa. Los ficheros salen **sin firmar** (la clave de firma es solo del autor y la herramienta de firma no está incluida); se cargan y funcionan igual, y `scripts/verify-xeiron` sigue comprobando su integridad. La calibración necesita el modelo denso y la GPU, y la de Krea-2-Turbo va con descarga a CPU, así que es lenta. El compilador se ha comprobado con un modelo sintético pequeño, pero la forja completa de los dos modelos con estos scripts todavía no se ha repetido desde este repositorio. Detalles, recetas y nombres de fichero: [La forja](docs/forge.md#espanol). La forja de los modelos de lenguaje y de los codificadores de texto todavía no está documentada.
 
 ### ComfyUI
 
