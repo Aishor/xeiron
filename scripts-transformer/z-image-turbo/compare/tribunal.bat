@@ -12,7 +12,7 @@ setlocal enabledelayedexpansion
 
 if "%INTERNAL_RUN%"=="1" goto :main
 
-for /f "tokens=2 delims==" %%I in ('wmic os get localdatetime /value') do set dt=%%I
+for /f %%I in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMddHHmmss"') do set dt=%%I
 set YY=%dt:~2,2%
 set MM=%dt:~4,2%
 set DD=%dt:~6,2%
