@@ -100,7 +100,7 @@ set "HEIGHT=1024"
 
 :: Entorno virtual
 set "PYTHON_EXEC=%ROOT_DIR%\.venv\Scripts\python.exe"
-:: GEMM XEIRON int8 (Code_Triton/gemm_xeiron.py, _Docs/produccion/GEMM_XEIRON_int8.md): 1 = nuestro kernel en los tensor cores int8,
+:: GEMM XEIRON int8 (Code_Triton/gemm_xeiron.py): 1 = nuestro kernel en los tensor cores int8,
 :: 0 = ruta bf16 de siempre. GX = grupo de la escala de x: 64 (recomendado) o 256. Se puede fijar fuera del .bat.
 if not defined XEIRON_GEMM_INT8 set "XEIRON_GEMM_INT8=1"
 if not defined XEIRON_GEMM_GX set "XEIRON_GEMM_GX=64"

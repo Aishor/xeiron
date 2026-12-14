@@ -12,21 +12,20 @@ Esto permite que Claude Code, y cualquier otro agente compatible con MCP, pueda:
 - **Consultar telemetría** (VRAM, tok/s, temperatura GPU)
 - **Generar imágenes** (vía backend ComfyUI, cuando esté disponible)
 
-> **Diferencial vs. Unsloth Studio:** Unsloth no tiene servidor MCP.
-> XEIRON sí — un agente puede usar nuestros modelos locales como herramientas.
-
 ## Herramientas disponibles
 
 | Herramienta | Descripción |
 |---|---|
 | `xeiron_list_models` | Lista modelos .xeiron con certificado de calidad |
-| `xeiron_chat` | Envía prompt a un modelo LLM local, recibe respuesta |
 | `xeiron_model_info` | Información detallada de un modelo (arch, SQNR por capa) |
+| `xeiron_load_model` / `xeiron_unload_model` | Carga un modelo de lenguaje en VRAM / lo descarga |
+| `xeiron_chat` | Envía un prompt a un modelo LLM local y recibe la respuesta |
+| `xeiron_tarea` | Delega una tarea sobre archivos: pasas rutas y una instrucción, el servidor los lee y devuelve solo la respuesta |
 | `xeiron_telemetry` | Telemetría en vivo del servidor (GPU, VRAM, tok/s) |
-| `xeiron_generate_image` | Genera imagen con modelo de difusión (requiere ComfyUI) |
+| `xeiron_generate_image` | Pide una imagen a ComfyUI con el plugin de XEIRON (si ComfyUI no está en marcha, devuelve un error con instrucciones); no probada vía MCP |
 | `xeiron_agente_lanzar` | Lanza un agente que planifica, busca, edita y prueba solo en una carpeta |
 | `xeiron_agente_continuar` | Sigue un agente terminado con una instrucción nueva |
-| `xeiron_agente_estado` / `_informe` / `_cancelar` | Estado (con el plan), informe con el diff real y parada |
+| `xeiron_agente_estado` / `xeiron_agente_informe` / `xeiron_agente_cancelar` | Estado (con el plan), informe con el diff real y parada |
 
 ### Qué hace el agente
 

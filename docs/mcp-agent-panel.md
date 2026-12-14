@@ -38,7 +38,18 @@ Add this to your MCP client's configuration (for Claude Code, the project's `.mc
 }
 ```
 
-`mcp_server/mcpb/` also holds a bundle manifest for installing it as a desktop extension (`.mcpb`). That route has **not been tested** yet, and its manifest lists only 6 of the 13 tools.
+### Install it as a Claude Desktop extension (`.mcpb`)
+
+`mcp_server/mcpb/xeiron.mcpb` is a one-click bundle for Claude Desktop. It does not contain the models or the server: it is a small launcher that starts the MCP server of **your own clone of this repository**, so you need the repository and its `.venv` first (`setup.bat`).
+
+1. Start the XEIRON server (`scripts-transformer\server\launch_server.bat`) or let the tools start it for you.
+2. In Claude Desktop open **Settings → Extensions → Advanced settings → Install Extension…** and choose `mcp_server\mcpb\xeiron.mcpb` (double-clicking the file may also work).
+3. When asked, set **XEIRON project folder** to the folder where you cloned the repository (the one that contains `mcp_server` and `.venv`) and **XEIRON server URL** to `http://127.0.0.1:8080`.
+4. Enable the extension. The tools appear in the conversation tools menu.
+
+If the launcher cannot find the project it prints a message saying so; the `XEIRON_RAIZ` variable can also point to it. The extension is Windows only.
+
+**This route has not been tested yet**: the steps above follow the standard Claude Desktop extension flow, so a menu name may differ in your version. The bundle's manifest lists only 6 of the 13 tools; that list is informational, and the server itself exposes all 13 (not yet checked from Claude Desktop).
 
 ## The 13 tools
 
@@ -76,7 +87,7 @@ A web page that shows, live: GPU load and temperature, VRAM used, tokens per sec
 
 ## What was tested
 
-On one RTX 5070 Ti (16 GB), Windows: the MCP server and the panel work with the 27B model, and the agent with memory saved a memory that was then found on disk. **Not tested:** installing the `.mcpb` in a desktop client, and Cline against this server.
+On one RTX 5070 Ti (16 GB), Windows: the MCP server and the panel work with the 27B model, and the agent with memory saved a memory that was then found on disk. **Not tested:** installing the `.mcpb` in Claude Desktop, and Cline against this server.
 
 ---
 
@@ -118,7 +129,18 @@ Añade esto a la configuración MCP de tu cliente (en Claude Code, el `.mcp.json
 }
 ```
 
-`mcp_server/mcpb/` guarda además un manifiesto para instalarlo como extensión de escritorio (`.mcpb`). Esa vía **no se ha probado** todavía, y su manifiesto lista solo 6 de las 13 herramientas.
+### Instalarlo como extensión de Claude Desktop (`.mcpb`)
+
+`mcp_server/mcpb/xeiron.mcpb` es un paquete de un clic para Claude Desktop. No contiene los modelos ni el servidor: es un pequeño lanzador que arranca el servidor MCP de **tu propia copia de este repositorio**, así que antes necesitas el repositorio y su `.venv` (`setup.bat`).
+
+1. Arranca el servidor XEIRON (`scripts-transformer\server\launch_server.bat`) o deja que las herramientas lo arranquen.
+2. En Claude Desktop abre **Configuración → Extensiones → Ajustes avanzados → Instalar extensión…** y elige `mcp_server\mcpb\xeiron.mcpb` (hacer doble clic en el fichero también puede funcionar).
+3. Cuando te lo pida, indica en **Carpeta del proyecto XEIRON** la carpeta donde clonaste el repositorio (la que contiene `mcp_server` y `.venv`) y en **URL del servidor XEIRON** `http://127.0.0.1:8080`.
+4. Activa la extensión. Las herramientas aparecen en el menú de herramientas de la conversación.
+
+Si el lanzador no encuentra el proyecto, lo dice con un mensaje; la variable `XEIRON_RAIZ` también puede apuntar a él. La extensión es solo para Windows.
+
+**Esta vía no se ha probado todavía**: los pasos siguen el flujo estándar de extensiones de Claude Desktop, así que el nombre de algún menú puede diferir en tu versión. El manifiesto del paquete lista solo 6 de las 13 herramientas; esa lista es informativa y el servidor expone las 13 (aún sin comprobar desde Claude Desktop).
 
 ## Las 13 herramientas
 

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "xeiron"
 version = "1.0.0"
-description = "Motor de inferencia XEIRON para modelos .xeiron (Z-Image-Turbo, Krea-2-Turbo)"
+description = "XEIRON: cuantizacion polar de modelos grandes, forja, inferencia (Z-Image-Turbo, Krea-2-Turbo), servidor local de LLM y servidor MCP"
 readme = "README.md"
 license = "GPL-3.0-only"
 requires-python = ">=3.10"

@@ -29,7 +29,6 @@ Activacion: por defecto desde 2026-11-27 en generate_qwen_xeiron.cargar_modelo_x
 Opt-out: XEIRON_FUSION_Q35=0 (no se instala), XEIRON_SIN_FUSION=1 o XEIRON_FUSION_LLM=0 (todo),
          XEIRON_FUSION_Q35_{NORM,GDN,ATTN,MLP}=0 por pieza.
 Fuera del caso rapido (T>1, sin estado, CPU, dtype distinto) cada pieza cae al forward original de HF.
-Documentacion y medidas: _Docs/produccion/Fusion_Qwen3_5.md.
 ===============================================================================
 """
 from __future__ import annotations

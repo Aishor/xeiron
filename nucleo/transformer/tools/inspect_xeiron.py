@@ -44,7 +44,7 @@ def inspeccionar_safetensors_plano(path, mostrar_tensores):
     """
     Fallback para los .xeiron que produce compiler.py hoy: safetensors plano con
     claves sufijadas (.spins/.gravity/.center/.lut/.gamma/.meta), NO el binario XEIRON
-    real (ver _Docs/xeiron_specification.md §3 -- el nombre .xeiron es solo la extension
+    real (el nombre .xeiron es solo la extension
     del archivo en este caso, no implica el contenedor binario con magic+TOC).
     """
     from safetensors import safe_open

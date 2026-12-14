@@ -79,7 +79,7 @@ def construir_meta(pipe, model_name: str, prompt: str, negative_prompt: str, ste
     cfg_sched = dict(getattr(sched, "config", {}) or {})
     tr = getattr(pipe, "transformer", None)
     meta = {
-        "generator": "xeiron-fragua (XEIRON)",
+        "generator": "XEIRON",
         "prompt": prompt,
         "negative_prompt": negative_prompt or "",
         "steps": steps,

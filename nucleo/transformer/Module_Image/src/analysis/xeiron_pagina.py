@@ -6,7 +6,7 @@
 
 """Pestaña «Qué es XEIRON» del informe del tribunal.
 
-Contenido: paper (_Docs/papers/XEIRON_Paper_Publicacion.md), atlas público (_Docs/atlas/xeiron_publico.html) y
+Contenido: resumen del paper, atlas público y
 el código real de la forja (nucleo/transformer/tools/compiler.py). Solo en español: el autor no puede validar una
 traducción al inglés, así que no se ofrece (en modo EN se avisa).
 

@@ -10,7 +10,7 @@ reader.py
 XEIRON: Lector de Contenedores Binarios .XEIRON (Toroide de Clifford R^4)
 ===============================================================================
 Lee las versiones 1.x (release publica), 3.0 (XEIRON_BIN_V30) y 3.1 (XEIRON_BIN_V31) del contenedor (cabecera en
-nucleo/common/xeiron_formato.py; especificacion en _Docs/produccion/XEIRON_1.0.0_propuesta.md y XEIRON_formato_v3.1.md).
+nucleo/common/xeiron_formato.py).
 
 Lectura de tensores por mmap (las dos versiones): el tensor se crea sobre la pagina del fichero y se copia UNA vez a su
 destino (antes: read -> bytes -> bytearray -> tensor -> GPU, dos copias de mas). En v3.1 cada tensor empieza en un multiplo de

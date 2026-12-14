@@ -8,7 +8,7 @@
 xeiron_formato.py
 ===============================================================================
 Cabecera del contenedor .xeiron: lectura de las versiones 1.x, 3.0 y 3.1 en un solo sitio (antes cada herramienta repetia
-"16 + 8 + 64 + toc_len"). Especificacion: _Docs/produccion/XEIRON_1.0.0_propuesta.md (1.x) y XEIRON_formato_v3.1.md (previas).
+"16 + 8 + 64 + toc_len").
 
 1.0.0 (release publica): misma disposicion que v3.1 salvo los 16 primeros bytes:
     0   magic[8]   "XEIRON\\0\\0"     8  major u16 | 10 minor u16 | 12 patch u16 | 14 reservado[2]
@@ -118,7 +118,7 @@ def empaquetar_cabecera(toc_len: int, data_offset: int, sha256_hex: str, firma: 
     return MAGIC + struct.pack("<HHH", *version) + b"\x00\x00" + c[16:]
 
 
-# ---- bits medios y nombre de variante (_Docs/produccion/NOMENCLATURA_XEIRON.md) --------------------------------------------
+# ---- bits medios y nombre de variante --------------------------------------------
 def bpw_medio(entries: Dict[str, Dict[str, Any]]) -> float:
     """Bits reales por peso: bytes de todos los tensores (cuantizados, bf16, cabeceras de bloque, anillos, act_scale) x 8 /
     parametros totales. No cuenta el relleno de alineacion ni el TOC. Puede diferir en centesimas del bpw del tribunal, que

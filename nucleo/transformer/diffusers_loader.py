@@ -28,7 +28,7 @@ def _z_image_static_shift(xeiron_path: str) -> float:
     """Shift estatico real del scheduler de Z-Image, leido de scheduler_config.json
     cuando esta disponible -- Turbo (destilado, 8 pasos) usa shift=3.0, Base (no
     destilado, 28-50 pasos + CFG) usa shift=6.0, pese a ser la MISMA arquitectura
-    (521 tensores identicos, ver _Docs/produccion/Z-Image_variantes.md). El .xeiron
+    (521 tensores identicos). El .xeiron
     no trae el scheduler -- se infiere la variante por el nombre del fichero
     ("base"/"turbo") y se lee el valor real de la carpeta HF correspondiente;
     si no esta disponible (modelo no descargado), cae al valor conocido de esa

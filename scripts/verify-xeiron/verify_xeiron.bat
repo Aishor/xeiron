@@ -1,4 +1,9 @@
 @echo off
+rem SPDX-License-Identifier: GPL-3.0-only
+rem Copyright (C) 2026 Axel Rocholl Gullón
+rem
+rem Parte de XEIRON. Software libre bajo GNU GPL v3, sin ninguna garantía (ver LICENSE).
+rem Licencia comercial: xeiron.forge@gmail.com
 rem Checks every .xeiron next to this script (or the files/folders given as arguments). See verify_xeiron.py.
 setlocal
 set "PY="

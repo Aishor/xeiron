@@ -20,7 +20,7 @@ Independencia del modelo:
   - modo_llamadas="texto": para modelos sin llamadas nativas; las herramientas van descritas en
     el prompt de sistema.
 
-Defensas aprendidas del estudio de referencias (_Docs/implantacion/estudio_agente/):
+Defensas aprendidas de otros agentes de programacion:
   - Una llamada que llega con la respuesta cortada por el límite de salida no se ejecuta.
   - Las ediciones exigen coincidencia única; se toleran los espacios finales y una sangría desplazada.
   - Una edición que rompe la sintaxis de un .py o .json que antes era válido se rechaza.

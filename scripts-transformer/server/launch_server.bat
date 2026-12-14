@@ -1,5 +1,10 @@
 @echo off
 chcp 65001 >nul
+rem SPDX-License-Identifier: GPL-3.0-only
+rem Copyright (C) 2026 Axel Rocholl Gullón
+rem
+rem Parte de XEIRON. Software libre bajo GNU GPL v3, sin ninguna garantía (ver LICENSE).
+rem Licencia comercial: xeiron.forge@gmail.com
 setlocal EnableDelayedExpansion
 
 REM -------------------------------------------------------------
@@ -40,7 +45,7 @@ if not defined XEIRON_DEFAULT_MAX_TOKENS set "XEIRON_DEFAULT_MAX_TOKENS=8192"
 REM -- GEMM XEIRON en los tensor cores int8 para el PREFILL (>16 tokens; el decode no cambia): prefill de 2048 tokens ~3.7x
 REM    mas rapido en el 27B, PPL +0.13 %. 0 = apagar y volver a la ruta bf16 --
 if not defined XEIRON_GEMM_INT8 set "XEIRON_GEMM_INT8=1"
-REM -- Fusion de kernels de Qwen3.5 (decode ~+15..85%% segun variante; ver _Docs\produccion\Fusion_Qwen3_5.md). 0 = apagar --
+REM -- Fusion de kernels de Qwen3.5 (decode ~+15..85%% segun variante). 0 = apagar --
 if not defined XEIRON_FUSION_Q35 set "XEIRON_FUSION_Q35=1"
 REM -- Equipo con dos GPU: el servidor solo usa la 5070 Ti (cuda:0); la GTX 1070 del monitor no la soporta torch --
 if not defined CUDA_VISIBLE_DEVICES set "CUDA_VISIBLE_DEVICES=0"

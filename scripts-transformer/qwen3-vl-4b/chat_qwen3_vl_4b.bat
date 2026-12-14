@@ -1,5 +1,10 @@
 @echo off
 chcp 65001 >nul
+rem SPDX-License-Identifier: GPL-3.0-only
+rem Copyright (C) 2026 Axel Rocholl Gullón
+rem
+rem Parte de XEIRON. Software libre bajo GNU GPL v3, sin ninguna garantía (ver LICENSE).
+rem Licencia comercial: xeiron.forge@gmail.com
 setlocal EnableExtensions
 REM -------------------------------------------------------------
 REM  Qwen3-VL-4B en formato .xeiron (codificador de Krea-2-Turbo con torre de vision): responde a un texto o describe una imagen.

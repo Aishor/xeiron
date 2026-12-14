@@ -25,7 +25,7 @@ import numpy as np
 LPIPS_MODEL = None
 INCEPTION_MODEL = None
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-# Raiz del proyecto (xeiron-fragua): nucleo/transformer/Module_Image/src/analysis/<este>.py
+# Raiz del proyecto: nucleo/transformer/Module_Image/src/analysis/<este>.py
 # -> 5 niveles arriba. Sobreescribible con XEIRON_ROOT para ejecutar el reporte fuera del arbol.
 PROJECT_ROOT = Path(os.environ.get("XEIRON_ROOT", Path(__file__).resolve().parents[5]))
 # Este script se invoca como "python generate_html_report.py" (no "-m"), asi que Python solo

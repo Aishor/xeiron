@@ -13,7 +13,6 @@ Expone la inferencia XEIRON como herramientas MCP (Model Context Protocol)
 para que agentes como Claude Code puedan invocar nuestros modelos locales
 como una herramienta más, no solo como un chat.
 
-DIFERENCIAL vs. Unsloth Studio: Unsloth no tiene servidor MCP. Nosotros sí.
 Un agente puede: listar modelos con certificados de calidad, generar texto,
 generar imágenes — todo invocando herramientas locales sin API key externa.
 

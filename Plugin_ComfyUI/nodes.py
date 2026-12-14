@@ -60,7 +60,7 @@ from nucleo.common.reader import XeironReader
 
 
 def aplicar_int8(int8_gemm=True, int8_group=64, int8_max_bits=6):
-    """GEMM XEIRON int8 (nucleo/transformer/Code_Triton/gemm_xeiron.py, _Docs/produccion/GEMM_XEIRON_int8.md). Las variables de entorno XEIRON_GEMM_* se leen al importar;
+    """GEMM XEIRON int8 (nucleo/transformer/Code_Triton/gemm_xeiron.py). Las variables de entorno XEIRON_GEMM_* se leen al importar;
     aqui se fijan en caliente, antes del primer paso (la primera llamada de cada forma compila y elige la tesela). max_bits=6: las capas de 7-8 bits van por bf16
     (con todo en int8 Krea2 6b pierde 1,4 dB y 8b 2,5 dB; ver el documento)."""
     import nucleo.transformer.Code_Triton.dequantizer as dq
