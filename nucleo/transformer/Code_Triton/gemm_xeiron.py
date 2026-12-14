@@ -165,35 +165,45 @@ def _gemm_xeiron_kernel(
             su = tl.load(xsum_ptr + rt_c * NB + b)
             ce = tl.load(centers_ptr + rn_c * NB + b).to(tl.float32)
             acc += su[:, None] * ce[None, :]
+    elif PRE:
+        # W ya en int8 con el mismo orden por planos que xq. UN solo bucle sobre todo K: asi las etapas de carga siguen en vuelo al
+        # pasar de bloque. Antes era un bucle por bloque con otro dentro de 256/BK vueltas y la segmentacion se reiniciaba en cada uno
+        # (medido 2026-12-08, 5070 Ti, to_q/w1/w2 de Z-Image 4b: 3,95 -> 3,4 ms; sin ningun reescalado el bucle plano llega a 316 TOPS).
+        # El reescalado se hace al cerrar cada bloque de 256 (BK divide a 256).
+        parte = tl.zeros((BT, BN), tl.int32)
+        for k in range(0, K, BK):
+            xa = tl.load(xq_ptr + rt_c[:, None] * K + k + kb[None, :])
+            wa = tl.load(wq_ptr + rn_c[None, :] * K + k + kb[:, None])
+            parte = tl.dot(xa, wa, parte, out_dtype=tl.int32)   # out_dtype explicito: Triton 3.5.1 (ComfyUI) lo exige con acumulador int32
+            if (k + BK) % 256 == 0:
+                b = k // 256
+                blk = rn_c * NB + b
+                gr = tl.load(gravity_ptr + blk).to(tl.float32) * (1.0 / 127.0)
+                sx = tl.load(xs_ptr + rt_c * NB + b)
+                acc += parte.to(tl.float32) * (sx[:, None] * gr[None, :])
+                su = tl.load(xsum_ptr + rt_c * NB + b)
+                ce = tl.load(centers_ptr + blk).to(tl.float32)
+                acc += su[:, None] * ce[None, :]
+                parte = tl.zeros((BT, BN), tl.int32)
     else:
         for b in range(0, NB):
             blk = rn_c * NB + b
             gr = tl.load(gravity_ptr + blk).to(tl.float32) * (1.0 / 127.0)
-            if PRE:
-                # W ya en int8 con el mismo orden por planos que xq: GEMM int8 estandar por trozos de BK (con etapas de carga en vuelo)
-                parte = tl.zeros((BT, BN), tl.int32)
-                for kk in range(0, 256, BK):
-                    xa = tl.load(xq_ptr + rt_c[:, None] * K + (b * 256 + kk) + kb[None, :])
-                    wa = tl.load(wq_ptr + blk[None, :] * 256 + kk + kb[:, None])
-                    parte = tl.dot(xa, wa, parte, out_dtype=tl.int32)   # out_dtype explicito: Triton 3.5.1 (ComfyUI) lo exige con acumulador int32
+            fila_x = xq_ptr + rt_c[:, None] * K + b * 256 + q[None, :]
+            w1, w2, w3, w4 = _u8_cuarteto(packed_ptr, sub_ptr, tabla_ptr, blk[:, None], BITS, NSUB, ASYM, CONJUNTA)
+            if GX == 64:
+                fs = xs_ptr + rt_c * (NB * 4) + b * 4
+                acc += tl.dot(tl.load(fila_x), tl.trans(w1), out_dtype=tl.int32).to(tl.float32) * (tl.load(fs)[:, None] * gr[None, :])
+                acc += tl.dot(tl.load(fila_x + 64), tl.trans(w2), out_dtype=tl.int32).to(tl.float32) * (tl.load(fs + 1)[:, None] * gr[None, :])
+                acc += tl.dot(tl.load(fila_x + 128), tl.trans(w3), out_dtype=tl.int32).to(tl.float32) * (tl.load(fs + 2)[:, None] * gr[None, :])
+                acc += tl.dot(tl.load(fila_x + 192), tl.trans(w4), out_dtype=tl.int32).to(tl.float32) * (tl.load(fs + 3)[:, None] * gr[None, :])
+            else:
+                parte = tl.dot(tl.load(fila_x), tl.trans(w1), out_dtype=tl.int32)
+                parte = tl.dot(tl.load(fila_x + 64), tl.trans(w2), parte, out_dtype=tl.int32)
+                parte = tl.dot(tl.load(fila_x + 128), tl.trans(w3), parte, out_dtype=tl.int32)
+                parte = tl.dot(tl.load(fila_x + 192), tl.trans(w4), parte, out_dtype=tl.int32)
                 sx = tl.load(xs_ptr + rt_c * NB + b)
                 acc += parte.to(tl.float32) * (sx[:, None] * gr[None, :])
-            else:
-                fila_x = xq_ptr + rt_c[:, None] * K + b * 256 + q[None, :]
-                w1, w2, w3, w4 = _u8_cuarteto(packed_ptr, sub_ptr, tabla_ptr, blk[:, None], BITS, NSUB, ASYM, CONJUNTA)
-                if GX == 64:
-                    fs = xs_ptr + rt_c * (NB * 4) + b * 4
-                    acc += tl.dot(tl.load(fila_x), tl.trans(w1), out_dtype=tl.int32).to(tl.float32) * (tl.load(fs)[:, None] * gr[None, :])
-                    acc += tl.dot(tl.load(fila_x + 64), tl.trans(w2), out_dtype=tl.int32).to(tl.float32) * (tl.load(fs + 1)[:, None] * gr[None, :])
-                    acc += tl.dot(tl.load(fila_x + 128), tl.trans(w3), out_dtype=tl.int32).to(tl.float32) * (tl.load(fs + 2)[:, None] * gr[None, :])
-                    acc += tl.dot(tl.load(fila_x + 192), tl.trans(w4), out_dtype=tl.int32).to(tl.float32) * (tl.load(fs + 3)[:, None] * gr[None, :])
-                else:
-                    parte = tl.dot(tl.load(fila_x), tl.trans(w1), out_dtype=tl.int32)
-                    parte = tl.dot(tl.load(fila_x + 64), tl.trans(w2), parte, out_dtype=tl.int32)
-                    parte = tl.dot(tl.load(fila_x + 128), tl.trans(w3), parte, out_dtype=tl.int32)
-                    parte = tl.dot(tl.load(fila_x + 192), tl.trans(w4), parte, out_dtype=tl.int32)
-                    sx = tl.load(xs_ptr + rt_c * NB + b)
-                    acc += parte.to(tl.float32) * (sx[:, None] * gr[None, :])
             su = tl.load(xsum_ptr + rt_c * NB + b)
             ce = tl.load(centers_ptr + blk).to(tl.float32)
             acc += su[:, None] * ce[None, :]
@@ -210,7 +220,8 @@ def _gemm_xeiron_kernel(
 _CONFIGS_FUS = ((128, 128, 64, 8, 1), (64, 128, 64, 4, 2), (128, 64, 64, 4, 2), (16, 128, 64, 4, 2), (32, 128, 64, 4, 2),
                 (16, 256, 64, 8, 2), (32, 64, 64, 4, 2))
 # Probado 2026-11-02: anadir teselas 64x128 (4 warps) sube la capa aislada 5-20 % pero el paso real solo 0-5 % y el autoajuste tarda
-# +60 s en la primera imagen: descartado. Reorganizar el reescalado por bloque o hacer 2-4 trozos de K por iteracion tampoco gana.
+# +60 s en la primera imagen: descartado. Con el bucle anidado, reorganizar el reescalado o hacer 2-4 trozos de K por iteracion tampoco
+# ganaba; lo que si gano (2026-12-08) es el bucle plano sobre K de la ruta GX = 256.
 _CONFIGS_PRE = ((128, 128, 128, 8, 3), (128, 128, 64, 4, 4), (128, 128, 64, 8, 4), (128, 256, 64, 8, 3), (256, 128, 64, 8, 3),
                 (128, 128, 128, 8, 2), (16, 128, 64, 4, 3), (32, 128, 64, 4, 3), (16, 256, 64, 8, 3))
 # Teselas mas pequenas SOLO para pocos tokens (T <= 1024: prefill de un LLM / text encoder). Con 512 tokens, 128x128 deja sin llenar las 70 SMs en
@@ -222,6 +233,9 @@ _MAX_T_CORTO = 1024
 _CONFIG_CACHE: Dict[Tuple, Tuple[int, int, int, int]] = {}
 _XBUF: Dict[Tuple, Tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
 _ULTIMA_X: Dict[Tuple, Tuple] = {}
+# Formas vivas del buffer de x (clave = T, K): al llegar al tope se vacia la cache. Los CUDA Graph que capturan estos buffers (tribunal de
+# text encoders, un grafo por tramo de longitud) necesitan que NO se liberen: si no, el replay de un grafo antiguo da illegal memory access.
+_XBUF_MAX = int(os.environ.get("XEIRON_GEMM_XBUF_MAX", "4"))
 # Grupo de la escala de x: 64 (una por plano de 64 dentro del bloque) o 256 (una por bloque).
 _GX = int(os.environ.get("XEIRON_GEMM_GX", "256"))
 # Capas de mas bits que esto se quedan en la ruta bf16: con pesos de 7-8 bits el error del int8 de x pasa a dominar. Medido en Krea2
@@ -250,7 +264,7 @@ def _cuantizar_x(x2d: torch.Tensor, origen: torch.Tensor = None, gx: int = None)
     clave = (T, K, x2d.device, gx)
     buf = _XBUF.get(clave)
     if buf is None:
-        if len(_XBUF) >= 4:               # pocas formas vivas (difusion: K = 3840 y 10240); no acumular las de resoluciones viejas
+        if len(_XBUF) >= _XBUF_MAX:               # pocas formas vivas (difusion: K = 3840 y 10240); no acumular las de resoluciones viejas
             _XBUF.clear()
             _ULTIMA_X.clear()
         buf = (torch.empty(T, K, dtype=torch.int8, device=x2d.device), torch.empty(T, K // gx, dtype=torch.float32, device=x2d.device),
@@ -428,7 +442,7 @@ _CFG_DISCO = None
 
 def _ruta_cfg_disco():
     nombre = torch.cuda.get_device_name().replace(" ", "_").replace("/", "_")
-    return os.path.join(os.path.expanduser("~"), ".cache", "xeiron", f"gemm_cfg_{nombre}_triton{triton.__version__}.json")
+    return os.path.join(os.path.expanduser("~"), ".cache", "xeiron", f"gemm_cfg2_{nombre}_triton{triton.__version__}.json")
 
 
 def _cfg_disco() -> dict:

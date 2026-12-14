@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XEIRON · Panel</title>
+<style>
+:root{--bg:#101010;--surface:#191919;--surface2:#242424;--line:#303030;--ink:#efefef;--muted:#9c9c9c;--s1:#338ced;--s2:#e76624;--good:#0aac23;--warn:#fbb315;--bad:#eb6263;--mono:ui-monospace,Consolas,monospace}
+[data-theme=light]{--bg:#f5f5f5;--surface:#fff;--surface2:#f0f0f0;--line:#e2e2e2;--ink:#191919;--muted:#666;--s1:#257de0;--s2:#f47230;--good:#008a17;--warn:#b97700;--bad:#d12f30}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
+button{font:inherit;cursor:pointer;color:inherit;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:5px 12px}
+button:hover{border-color:var(--s1)}button:disabled{opacity:.4;cursor:default}
+header{padding:10px 24px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);background:var(--surface)}
+.brand{font-size:20px;font-weight:700}.opciones{display:flex;gap:16px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.opciones label{display:flex;gap:6px;align-items:center;cursor:pointer}
+nav{display:flex;gap:4px;padding:0 24px;background:var(--surface);border-bottom:1px solid var(--line);overflow-x:auto}
+nav button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;padding:10px 14px;color:var(--muted)}
+nav button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--s1)}
+main{max-width:1500px;margin:auto;padding:18px 24px}
+.vista[hidden]{display:none}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px;margin-bottom:14px}
+.card,.panel{border:1px solid var(--line);border-radius:12px;background:var(--surface)}.card{padding:12px 16px;min-width:0}
+.label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.7px}
+.value{font-size:24px;font-weight:600;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.value small{font-size:13px;font-weight:400;color:var(--muted)}
+.small{font-size:12px;color:var(--muted)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted);margin-right:8px}
+.ok .dot{background:var(--good)}.busy .dot{background:var(--warn)}.bad .dot{background:var(--bad)}
+.bar{height:6px;border-radius:3px;background:var(--surface2);margin-top:6px;overflow:hidden}.bar>i{display:block;height:100%;background:var(--s1);width:0}
+.notice{margin-bottom:14px;padding:9px 14px;border:1px solid var(--bad);border-radius:9px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:12px;margin-bottom:12px}
+.panel-bar{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+h2{font-size:14px;margin:0;font-weight:600}
+.leyenda{display:flex;gap:14px;font-size:12px;color:var(--muted)}.leyenda i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+.grafica{position:relative;padding:8px 12px}.grafica svg{display:block;width:100%;height:180px;overflow:visible}
+.grafica text{fill:var(--muted);font-size:11px}
+.tip{position:absolute;pointer-events:none;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;white-space:nowrap;z-index:2;display:none}
+.tabla{overflow:auto;max-height:520px}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:7px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:500;font-size:11px;text-transform:uppercase;position:sticky;top:0;background:var(--surface)}
+td.mono{font-family:var(--mono);font-size:12px}td.largo{white-space:normal;min-width:260px}
+.tag{font-size:11px;border-radius:5px;padding:2px 7px;background:var(--surface2)}
+.tag.on::before{content:"● ";color:var(--good)}.tag.err::before{content:"▲ ";color:var(--bad)}.tag.av::before{content:"◆ ";color:var(--warn)}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+pre{margin:0;padding:14px 16px;font:12px/1.45 var(--mono);white-space:pre-wrap;overflow:auto;max-height:560px}
+footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+@media(max-width:560px){.grid2{grid-template-columns:1fr}main{padding:12px}}
+</style>
+</head>
+<body>
+<header>
+ <div class="brand">XEIRON <span class="small">panel</span></div>
+ <div class="opciones">
+  <label><input type="checkbox" id="cfg-activar"> Levantar el panel con el servidor</label>
+  <label><input type="checkbox" id="cfg-navegador"> Abrir el navegador</label>
+  <span id="cfg-nota"></span>
+  <button id="tema">Claro / oscuro</button>
+ </div>
+</header>
+<nav id="pestanas">
+ <button data-v="resumen">Resumen</button><button data-v="peticiones">Rendimiento por petición</button>
+ <button data-v="agentes">Agentes</button><button data-v="modelos">Modelos</button><button data-v="registros">Registros</button>
+</nav>
+<main>
+<div id="aviso" class="notice" hidden></div>
+
+<div class="vista" id="v-resumen">
+ <div class="cards">
+  <div class="card"><div class="label">Servidor</div><div id="c-estado" class="value"><span class="dot"></span><span id="estado">Conectando…</span></div><div id="url" class="small"></div></div>
+  <div class="card"><div class="label">Modelo</div><div id="modelo" class="value" style="font-size:16px">—</div><div id="modelo-sub" class="small">—</div></div>
+  <div class="card"><div class="label">VRAM</div><div id="vram" class="value">—</div><div class="bar"><i id="vram-bar"></i></div></div>
+  <div class="card"><div class="label">GPU</div><div id="gpu" class="value">—</div><div id="gpu-sub" class="small">—</div></div>
+  <div class="card"><div class="label">Generación</div><div id="toks" class="value">—</div><div id="toks-sub" class="small">media de las 10 últimas</div></div>
+  <div class="card"><div class="label">Prefill</div><div id="prefill" class="value">—</div><div class="small">media de las 10 últimas</div></div>
+  <div class="card"><div class="label">Primer token</div><div id="ttft" class="value">—</div><div class="small">media de las 10 últimas</div></div>
+  <div class="card"><div class="label">Tokens desde el arranque</div><div id="tokens" class="value">—</div><div id="tokens-sub" class="small">—</div></div>
+  <div class="card"><div class="label">Caché de prefijo</div><div id="cache" class="value">—</div><div id="cache-sub" class="small">—</div></div>
+  <div class="card"><div class="label">Especulación MTP</div><div id="mtp" class="value">—</div><div id="mtp-sub" class="small">—</div></div>
+  <div class="card"><div class="label">En espera</div><div id="cola" class="value">—</div><div id="cola-sub" class="small">—</div></div>
+ </div>
+ <div class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Petición en curso</h2><span id="activa" class="small">Sin inferencia activa</span></div>
+  <div style="padding:10px 16px"><div class="small" id="ctx-texto">—</div><div class="bar"><i id="ctx-bar"></i></div></div></div>
+ <div class="grid2">
+  <section class="panel"><div class="panel-bar"><h2>Memoria y uso de GPU (%)</h2><div class="leyenda"><span><i style="background:var(--s1)"></i>VRAM</span><span><i style="background:var(--s2)"></i>Utilización</span></div></div><div class="grafica" id="g-gpu"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Generación en vivo (tokens/s)</h2></div><div class="grafica" id="g-toks"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Potencia (W)</h2></div><div class="grafica" id="g-power"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Temperatura (°C)</h2></div><div class="grafica" id="g-temp"></div></section>
+ </div>
+</div>
+
+<div class="vista" id="v-peticiones">
+ <div class="grid2">
+  <section class="panel"><div class="panel-bar"><h2>Velocidad de prefill (tokens/s)</h2></div><div class="grafica" id="b-prefill"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Velocidad de generación (tokens/s)</h2></div><div class="grafica" id="b-decode"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Tiempo hasta el primer token (s)</h2></div><div class="grafica" id="b-ttft"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Tokens del prompt</h2><div class="leyenda"><span><i style="background:var(--s1)"></i>Reutilizados</span><span><i style="background:var(--s2)"></i>Procesados</span></div></div><div class="grafica" id="b-prompt"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Tokens generados</h2></div><div class="grafica" id="b-gen"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>VRAM pico al generar (GiB)</h2></div><div class="grafica" id="b-vram"></div></section>
+ </div>
+ <section class="panel"><div class="panel-bar"><h2>Peticiones</h2><span class="small">las más recientes primero</span></div><div class="tabla" id="sesiones"></div></section>
+</div>
+
+<div class="vista" id="v-agentes">
+ <section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Trabajos del agente</h2><span class="small">pulsa una fila para ver el informe</span></div><div class="tabla" id="agentes"></div></section>
+ <section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2 id="informe-titulo">Informe</h2></div><pre id="informe">Elige un trabajo.</pre></section>
+ <section class="panel"><div class="panel-bar"><h2>Memoria del agente</h2><span class="small" id="mem-uso"></span></div><div class="tabla" id="memoria"></div><pre id="mem-texto" hidden></pre></section>
+</div>
+
+<div class="vista" id="v-modelos">
+ <section class="panel"><div class="panel-bar"><h2>Modelos .xeiron</h2><button id="recargar">Actualizar</button></div><div class="tabla" id="modelos"></div></section>
+</div>
+
+<div class="vista" id="v-registros">
+ <div class="grid2">
+  <section class="panel"><div class="panel-bar"><h2>Logs recientes (/logs)</h2></div><div class="tabla" id="logs"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Salidas recientes (/outputs)</h2></div><div class="tabla" id="salidas"></div></section>
+ </div>
+ <section class="panel"><div class="panel-bar"><h2>Eventos del panel</h2><span class="small">cargas y descargas</span></div><div class="tabla" id="eventos"></div></section>
+</div>
+
+<footer><span>Historial en memoria hasta reiniciar. Todo permanece en esta máquina.</span><span id="act">Conectando…</span></footer>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const num = v => typeof v === "number" && isFinite(v);
+const fmt = (n, d = 0) => num(n) ? n.toLocaleString("es-ES", { minimumFractionDigits: d, maximumFractionDigits: d }) : "—";
+const corto = n => !num(n) ? "—" : n >= 1e6 ? fmt(n / 1e6, 2) + " M" : n >= 1e4 ? fmt(n / 1e3, 1) + " K" : fmt(n);
+const hora = t => t ? new Date(t * 1000).toLocaleTimeString() : "—";
+function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML.replace(/"/g, "&quot;"); }
+document.documentElement.dataset.theme = localStorage.getItem("xeiron.tema") || "dark";
+$("tema").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; localStorage.setItem("xeiron.tema", t); };
+
+async function api(ruta, cuerpo) {
+  const r = await fetch(ruta, cuerpo ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) } : { cache: "no-store" });
+  const v = await r.json(); if (v.error) throw new Error(v.error); return v;
+}
+function aviso(m) { $("aviso").hidden = !m; $("aviso").textContent = m || ""; }
+const tabla = (cabeceras, filas, vacio) => filas.length ? `<table><tr>${cabeceras.map(c => `<th>${c}</th>`).join("")}</tr>${filas.join("")}</table>` : `<div class="empty">${vacio}</div>`;
+
+// ── Gráficas SVG: un solo eje, rejilla discreta y detalle al pasar el ratón ──
+const ALTO = 180, IZQ = 46, ABAJO = 18;
+function techo(v) { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); return [1, 2, 2.5, 5, 10].map(k => k * p).find(x => x >= v); }
+function marco(cont, max) {
+  const w = Math.max(260, cont.clientWidth - 24), h = ALTO - ABAJO;
+  let s = "";
+  for (let i = 0; i <= 4; i++) {
+    const y = 6 + (h - 6) * i / 4, v = max * (4 - i) / 4;
+    s += `<line x1="${IZQ}" x2="${w}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${IZQ - 6}" y="${y + 4}" text-anchor="end">${corto(v) === "—" ? "" : v < 10 && v % 1 ? fmt(v, 1) : corto(Math.round(v))}</text>`;
+  }
+  return { w, h, s, y: v => h - (h - 6) * Math.min(1, (v || 0) / max) };
+}
+function pintar(cont, w, cuerpo, alPasar) {
+  cont.innerHTML = `<svg viewBox="0 0 ${w} ${ALTO}" preserveAspectRatio="none">${cuerpo}</svg><div class="tip"></div>`;
+  const svg = cont.firstChild, tip = cont.lastChild;
+  svg.onmousemove = ev => {
+    const r = svg.getBoundingClientRect(), x = (ev.clientX - r.left) * w / r.width, info = alPasar(x);
+    const guia = svg.querySelector(".guia");
+    if (!info) { tip.style.display = "none"; if (guia) guia.style.display = "none"; return; }
+    tip.innerHTML = info.texto; tip.style.display = "block";
+    const px = info.x * r.width / w + 12;
+    tip.style.left = Math.min(px + 10, cont.clientWidth - tip.offsetWidth - 6) + "px"; tip.style.top = "10px";
+    if (guia) { guia.style.display = ""; guia.setAttribute("x1", info.x); guia.setAttribute("x2", info.x); }
+  };
+  svg.onmouseleave = () => { tip.style.display = "none"; const g = svg.querySelector(".guia"); if (g) g.style.display = "none"; };
+}
+function lineas(id, hist, series, fijo) {
+  const cont = $(id); if (!cont.offsetParent) return;
+  if (hist.length < 2) { cont.innerHTML = '<div class="empty">Recogiendo datos…</div>'; return; }
+  if (cont.matches(":hover")) return;                       // no repintar mientras se está leyendo un punto
+  const max = fijo || techo(Math.max(...hist.flatMap(p => series.map(s => p[s.k] || 0))));
+  const m = marco(cont, max), x = i => IZQ + i / (hist.length - 1) * (m.w - IZQ);
+  let c = m.s;
+  for (const s of series) c += `<path d="${hist.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${m.y(p[s.k]).toFixed(1)}`).join("")}" fill="none" stroke="var(${s.color})" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+  const seg = Math.round(hist[hist.length - 1].t - hist[0].t);
+  c += `<text x="${IZQ}" y="${ALTO - 3}">hace ${seg >= 120 ? Math.round(seg / 60) + " min" : seg + " s"}</text><text x="${m.w}" y="${ALTO - 3}" text-anchor="end">ahora</text><line class="guia" y1="6" y2="${m.h}" stroke="var(--muted)" style="display:none"/>`;
+  pintar(cont, m.w, c, px => {
+    const i = Math.round((px - IZQ) / (m.w - IZQ) * (hist.length - 1)); if (i < 0 || i >= hist.length) return null;
+    return { x: x(i), texto: hora(hist[i].t) + series.map(s => `<br>${s.nombre}: <b>${fmt(hist[i][s.k], s.d || 0)}</b> ${s.u}`).join("") };
+  });
+}
+function barras(id, filas, series) {
+  const cont = $(id); if (!cont.offsetParent) return;
+  if (!filas.length) { cont.innerHTML = '<div class="empty">Sin peticiones todavía.</div>'; return; }
+  if (cont.matches(":hover")) return;
+  const total = f => series.reduce((a, s) => a + (s.v(f) || 0), 0);
+  const m = marco(cont, techo(Math.max(...filas.map(total))));
+  const paso = (m.w - IZQ) / Math.max(filas.length, 12), ancho = Math.max(2, Math.min(24, paso - 2));
+  let c = m.s;
+  filas.forEach((f, i) => {
+    let base = 0;
+    series.forEach((s, j) => {
+      const v = s.v(f) || 0; if (v <= 0) { return; }
+      const y0 = m.y(base), y1 = m.y(base + v), arriba = series.slice(j + 1).every(o => !(o.v(f) > 0));
+      const x = IZQ + i * paso + 1, alto = Math.max(1, y0 - y1 - (base ? 2 : 0)), r = arriba ? Math.min(4, ancho / 2, alto) : 0;
+      c += `<path d="M${x},${y1 + alto}V${y1 + r}q0,${-r} ${r},${-r}H${x + ancho - r}q${r},0 ${r},${r}V${y1 + alto}Z" fill="var(${s.color})"/>`;
+      base += v;
+    });
+  });
+  c += `<text x="${IZQ}" y="${ALTO - 3}">antiguas</text><text x="${m.w}" y="${ALTO - 3}" text-anchor="end">recientes →</text>`;
+  pintar(cont, m.w, c, px => {
+    const i = Math.floor((px - IZQ) / paso); const f = filas[i]; if (!f) return null;
+    return { x: IZQ + i * paso + ancho / 2, texto: hora(f.t) + series.map(s => `<br>${s.nombre}: <b>${fmt(s.v(f), s.d || 0)}</b>`).join("") };
+  });
+}
+
+// ── Resumen en vivo ──
+let ultimoEstado = null;
+async function refrescar() {
+  try {
+    const e = await api("/api/estado"); ultimoEstado = e;
+    const t = e.telemetria || {}, gpu = t.gpu || {}, inf = t.inference || {}, cargados = t.loaded_models || [], mod = (t.models || [])[0] || {};
+    const caido = !!e.error, activo = !!inf.active;
+    $("url").textContent = e.xeiron_url;
+    $("estado").textContent = caido ? "Apagado" : activo ? (inf.active_phase === "prefill" ? "Leyendo prompt" : "Generando") : cargados.length ? "Listo" : "Sin modelo";
+    $("c-estado").className = "value " + (caido ? "bad" : activo ? "busy" : cargados.length ? "ok" : "");
+    aviso(caido ? "El servidor no responde: solo se muestran los datos de la GPU. " + e.error : "");
+    $("modelo").textContent = cargados[0] || "—"; $("modelo").title = cargados[0] || "";
+    $("modelo-sub").textContent = mod.variant ? `${mod.variant} · contexto ${corto(mod.ctx)}` : cargados.length ? "cargado" : "ninguno cargado";
+    $("vram").innerHTML = `${fmt(gpu.vram_used_mb / 1024, 2)} <small>de ${fmt(gpu.vram_total_mb / 1024, 1)} GiB</small>`;
+    $("vram-bar").style.width = Math.min(100, gpu.vram_used_pct || 0) + "%";
+    $("gpu").innerHTML = `${fmt(gpu.gpu_utilization)} <small>% · ${fmt(gpu.temperature_c)} °C</small>`;
+    $("gpu-sub").textContent = [num(gpu.power_w) && `${fmt(gpu.power_w)}${num(gpu.power_limit_w) ? " de " + fmt(gpu.power_limit_w) : ""} W`, num(gpu.clock_sm_mhz) && `${fmt(gpu.clock_sm_mhz)} MHz`, num(gpu.fan_pct) && `ventilador ${gpu.fan_pct} %`].filter(Boolean).join(" · ") || gpu.name || "—";
+    $("toks").innerHTML = `${fmt(activo && inf.active_tok_s ? inf.active_tok_s : inf.avg_tok_s_last_10, 1)} <small>tok/s</small>`;
+    $("toks-sub").textContent = activo && inf.active_tok_s ? "petición en curso" : "media de las 10 últimas";
+    $("prefill").innerHTML = `${fmt(inf.avg_prefill_tok_s_last_10)} <small>tok/s</small>`;
+    $("ttft").innerHTML = `${fmt(num(inf.avg_ttft_ms_last_10) ? inf.avg_ttft_ms_last_10 / 1000 : null, 2)} <small>s</small>`;
+    $("tokens").textContent = corto(inf.total_generated_tokens);
+    $("tokens-sub").textContent = `generados · ${corto(inf.total_prompt_tokens)} de prompt · ${fmt(inf.total_sessions)} peticiones`;
+    const reus = inf.total_prompt_tokens ? 100 * inf.total_reused_tokens / inf.total_prompt_tokens : null;
+    $("cache").innerHTML = `${fmt(reus)} <small>% reutilizado</small>`;
+    $("cache-sub").textContent = mod.prefix ? `${mod.prefix.reused_requests} de ${mod.prefix.requests} peticiones` : "solo con kv4";
+    $("mtp").innerHTML = mod.mtp ? `${fmt(mod.mtp.tokens_per_cycle, 2)} <small>tok/ciclo</small>` : "—";
+    $("mtp-sub").textContent = mod.mtp ? `${corto(mod.mtp.accepted)} borradores aceptados` : "sin datos";
+    const enCola = t.queued ? Object.values(t.queued).reduce((a, b) => a + b, 0) : null;
+    $("cola").textContent = fmt(enCola);
+    $("cola-sub").textContent = enCola === null ? (caido ? "sin datos" : "reinicia el servidor para verlo") : enCola ? "peticiones esperando turno" : "nadie esperando";
+    if (activo) {
+      $("activa").textContent = `${inf.active_phase === "prefill" ? "prefill" : "generando"} · ${fmt(inf.active_elapsed_s, 1)} s`;
+      const usado = (inf.active_prompt_tokens || 0) + (inf.active_tokens || 0);
+      $("ctx-texto").textContent = `Prompt ${fmt(inf.active_prompt_tokens)} tokens (${fmt(inf.active_reused_tokens)} reutilizados) · generados ${fmt(inf.active_tokens)}` + (mod.ctx ? ` · contexto usado ${fmt(100 * usado / mod.ctx)} %` : "");
+      $("ctx-bar").style.width = mod.ctx ? Math.min(100, 100 * usado / mod.ctx) + "%" : "0";
+    } else { $("activa").textContent = "Sin inferencia activa"; $("ctx-texto").textContent = mod.ctx ? `Contexto disponible: ${fmt(mod.ctx)} tokens` : "—"; $("ctx-bar").style.width = "0"; }
+    const h = e.historial;
+    lineas("g-gpu", h, [{ k: "vram_pct", color: "--s1", nombre: "VRAM", u: "%" }, { k: "gpu_util", color: "--s2", nombre: "Utilización", u: "%" }], 100);
+    lineas("g-toks", h, [{ k: "tok_s", color: "--s1", nombre: "Generación", u: "tok/s", d: 1 }]);
+    lineas("g-power", h, [{ k: "power", color: "--s1", nombre: "Potencia", u: "W" }]);
+    lineas("g-temp", h, [{ k: "temp", color: "--s1", nombre: "Temperatura", u: "°C" }], 100);
+    $("eventos").innerHTML = tabla(["Hora", "Acción", "Modelo", "Estado"], e.eventos.map(v => `<tr><td>${hora(v.t)}</td><td class="mono">${esc(v.accion)}</td><td>${esc(v.modelo)}</td><td><span class="tag ${v.ok ? "on" : "err"}">${v.ok ? "ok" : "error"}</span> ${esc(v.detalle)}</td></tr>`), "Sin eventos todavía.");
+    $("act").textContent = "En vivo · " + new Date().toLocaleTimeString();
+  } catch (err) { aviso(err.message); $("act").textContent = "Desconectado · reintentando"; }
+}
+
+// ── Peticiones ──
+async function peticiones() {
+  let lista = [];
+  try { lista = (await api("/api/sesiones")).sessions || []; } catch (err) { $("sesiones").innerHTML = `<div class="empty">${esc(err.message)}</div>`; return; }
+  const ult = lista.slice(-60), una = (nombre, v, d) => [{ nombre, v, d, color: "--s1" }];
+  barras("b-prefill", ult, una("Prefill (tok/s)", f => f.prefill_tok_s));
+  barras("b-decode", ult, una("Generación (tok/s)", f => f.tok_per_sec, 1));
+  barras("b-ttft", ult, una("Primer token (s)", f => f.ttft_ms / 1000, 2));
+  barras("b-prompt", ult, [{ nombre: "Reutilizados", v: f => f.reused_tokens || 0, color: "--s1" }, { nombre: "Procesados", v: f => f.prompt_tokens - (f.reused_tokens || 0), color: "--s2" }]);
+  barras("b-gen", ult, una("Generados", f => f.generated_tokens));
+  barras("b-vram", ult, una("VRAM pico (GiB)", f => f.vram_peak_mb / 1024, 2));
+  $("sesiones").innerHTML = tabla(["Hora", "Modelo", "Prompt", "Reutil.", "Generados", "Prefill tok/s", "Gen. tok/s", "1er token", "Total", "Fin"],
+    lista.slice().reverse().map(s => `<tr><td>${hora(s.t)}</td><td>${esc(s.model_id)}</td><td>${fmt(s.prompt_tokens)}</td><td>${fmt(s.reused_tokens)}</td><td>${fmt(s.generated_tokens)}</td><td>${fmt(s.prefill_tok_s)}</td><td>${fmt(s.tok_per_sec, 1)}</td><td>${fmt(s.ttft_ms / 1000, 2)} s</td><td>${fmt(s.total_time_s, 1)} s</td><td><span class="tag ${s.finish_reason === "length" ? "av" : "on"}">${esc(s.finish_reason || "—")}</span></td></tr>`), "Sin peticiones todavía.");
+}
+
+// ── Agentes ──
+let agenteVisto = null;
+async function agentes() {
+  try {
+    const lista = (await api("/api/agentes")).agentes;
+    const clase = e => e === "terminado" ? "on" : e === "error" || e === "bloqueado" ? "err" : "av";
+    $("agentes").innerHTML = tabla(["Inicio", "Estado", "Paso", "Modo", "Tokens", "Tarea"],
+      lista.map(a => `<tr data-id="${esc(a.id)}" style="cursor:pointer"><td>${esc(a.inicio)}</td><td><span class="tag ${clase(a.estado)}">${esc(a.estado)}</span></td><td>${a.paso}/${a.max_pasos}</td><td>${esc(a.modo)}</td><td>${corto(a.tokens_entrada)} → ${corto(a.tokens_salida)}</td><td class="largo">${esc((a.tarea || "").slice(0, 160))}</td></tr>`), "El agente todavía no ha hecho ningún trabajo.");
+    document.querySelectorAll("[data-id]").forEach(f => f.onclick = () => verAgente(f.dataset.id));
+    if (agenteVisto && lista.some(a => a.id === agenteVisto && a.estado === "en_curso")) verAgente(agenteVisto);
+  } catch (err) { $("agentes").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+  memoria();
+}
+async function memoria() {
+  try {
+    const m = await api("/api/memoria");
+    if (!m.activa) { $("memoria").innerHTML = `<div class="empty">La memoria del agente está desactivada (XEIRON_AGENTE_MEMORIA=off).</div>`; $("mem-uso").textContent = ""; return; }
+    $("mem-uso").textContent = `índice ${fmt(m.indice_usado)} de ${fmt(m.indice_max)} caracteres · ${m.carpeta}`;
+    const tipo = t => t === "error" ? "err" : t === "convencion" ? "on" : "av";
+    $("memoria").innerHTML = tabla(["Nombre", "Tipo", "Fecha", "Descripción", ""],
+      m.recuerdos.map(r => `<tr data-r="${esc(r.archivo.replace(/\.md$/, ""))}" style="cursor:pointer"><td class="mono">${esc(r.nombre)}</td><td><span class="tag ${tipo(r.tipo)}">${esc(r.tipo)}</span></td><td>${esc((r.fecha || "").slice(0, 10))}</td><td class="largo">${esc(r.descripcion)}</td><td><button data-olvidar="${esc(r.archivo.replace(/\.md$/, ""))}">Olvidar</button></td></tr>`),
+      "El agente todavía no ha guardado nada.");
+    document.querySelectorAll("[data-r]").forEach(f => f.onclick = async ev => {
+      if (ev.target.closest("[data-olvidar]")) return;
+      try { $("mem-texto").textContent = (await api("/api/memoria?nombre=" + encodeURIComponent(f.dataset.r))).texto; $("mem-texto").hidden = false; }
+      catch (err) { $("mem-texto").textContent = err.message; $("mem-texto").hidden = false; }
+    });
+    document.querySelectorAll("[data-olvidar]").forEach(b => b.onclick = async () => {
+      if (!confirm(`¿Borrar el recuerdo "${b.dataset.olvidar}"? No se puede deshacer.`)) return;
+      try { await api("/api/memoria/olvidar", { nombre: b.dataset.olvidar }); $("mem-texto").hidden = true; memoria(); }
+      catch (err) { aviso(err.message); }
+    });
+  } catch (err) { $("memoria").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+}
+async function verAgente(id) {
+  agenteVisto = id;
+  try { $("informe").textContent = (await api("/api/agente?id=" + encodeURIComponent(id))).texto; $("informe-titulo").textContent = "Informe " + id; }
+  catch (err) { $("informe").textContent = err.message; }
+}
+
+// ── Modelos ──
+let cargando = false;
+async function modelos() {
+  try {
+    const lista = (await api("/api/modelos")).models || [];
+    $("modelos").innerHTML = tabla(["Modelo", "Tipo", "Bits", "SQNR", "Tamaño", "Estado", ""],
+      lista.map(m => `<tr><td class="mono">${esc(m.model_id)}</td><td>${esc(m.type)}</td><td>${fmt(m.bits_per_weight, 1)}</td><td>${fmt(m.sqnr_db_avg, 1)} dB ${m.quality_certified ? "📋" : ""}</td><td>${fmt(m.file_size_gb, 2)} GB</td><td><span class="tag ${m.loaded ? "on" : ""}">${m.loaded ? "cargado" : "disponible"}</span></td><td><button data-m="${esc(m.model_id)}" data-a="${m.loaded ? "descargar" : "cargar"}" ${m.type !== "llm" && !m.loaded ? "disabled" : ""}>${m.loaded ? "Descargar" : "Cargar"}</button></td></tr>`), "No hay modelos .xeiron disponibles.");
+    document.querySelectorAll("[data-m]").forEach(b => b.onclick = async () => {
+      if (cargando) return; cargando = true; b.disabled = true; b.textContent = "…";
+      try { await api("/api/" + b.dataset.a, { model_id: b.dataset.m }); } catch (x) { aviso(x.message); }
+      cargando = false; await modelos(); await refrescar();
+    });
+  } catch (err) { $("modelos").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+}
+$("recargar").onclick = modelos;
+
+// ── Registros ──
+async function registros() {
+  try {
+    const f = await api("/api/forge");
+    $("logs").innerHTML = tabla(["Fichero"], f.logs.map(l => `<tr><td class="largo"><span class="mono">${esc(l.nombre)}</span><br><span class="small">${new Date(l.mtime * 1000).toLocaleString()} · ${l.kb} KB</span><pre style="padding:6px 0;max-height:110px">${esc(l.cola.join("\n"))}</pre></td></tr>`), "Sin logs.");
+    $("salidas").innerHTML = tabla(["Fichero", "Fecha", "Tamaño"], f.salidas.map(s => `<tr><td class="mono largo">${esc(s.ruta)}</td><td>${new Date(s.mtime * 1000).toLocaleString()}</td><td>${s.kb} KB</td></tr>`), "Sin salidas.");
+  } catch (err) { $("logs").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+}
+
+// ── Configuración del arranque automático ──
+async function configuracion(cambios) {
+  try {
+    const c = await api("/api/config", cambios);
+    for (const k of ["activar", "navegador"]) { const el = $("cfg-" + k); el.checked = c[k]; el.disabled = c.fijadas_por_entorno.includes(k); }
+    $("cfg-nota").textContent = c.fijadas_por_entorno.length ? "fijado en el .bat" : cambios ? "guardado" : "";
+  } catch (err) { $("cfg-nota").textContent = err.message; }
+}
+for (const k of ["activar", "navegador"]) $("cfg-" + k).onchange = ev => configuracion({ [k]: ev.target.checked });
+
+// ── Pestañas y refresco: solo se pide lo de la vista abierta ──
+const CARGADORES = { resumen: refrescar, peticiones, agentes, modelos: () => cargando || modelos(), registros };
+let vista = location.hash.slice(1) in CARGADORES ? location.hash.slice(1) : "resumen";
+function abrir(v) {
+  vista = v; location.hash = v;
+  document.querySelectorAll(".vista").forEach(d => d.hidden = d.id !== "v-" + v);
+  document.querySelectorAll("#pestanas button").forEach(b => b.setAttribute("aria-selected", b.dataset.v === v));
+  CARGADORES[v]();
+}
+document.querySelectorAll("#pestanas button").forEach(b => b.onclick = () => abrir(b.dataset.v));
+addEventListener("hashchange", () => { const v = location.hash.slice(1); if (v !== vista && v in CARGADORES) abrir(v); });
+let vuelta = 0;
+async function bucle() {
+  vuelta++;
+  await refrescar();
+  if (vista !== "resumen" && vuelta % (vista === "modelos" || vista === "registros" ? 6 : 2) === 0) await CARGADORES[vista]();
+  setTimeout(bucle, 2000);
+}
+configuracion(); abrir(vista); bucle();
+</script>
+</body>
+</html>

@@ -1,0 +1,396 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Axel Rocholl Gullón
+#
+# Parte de XEIRON. Software libre bajo GNU GPL v3, sin ninguna garantía (ver LICENSE).
+# Licencia comercial: xeiron.forge@gmail.com
+
+# mcp_server/panel.py
+# -*- coding: utf-8 -*-
+"""
+Panel de monitorización XEIRON (inspirado en el Monitor de Strata).
+
+Servidor HTTP minimalista (solo stdlib) que:
+  - Sirve la interfaz web `panel_web/panel.html`.
+  - Hace de proxy hacia el servidor XEIRON (telemetría, modelos, carga/descarga),
+    así el navegador no tiene problemas de CORS ni necesita conocer la URL real.
+  - Mantiene un historial en memoria (últimos N puntos) de GPU/VRAM/tok/s para las gráficas.
+  - Registra las llamadas de las herramientas MCP si se las envían a /api/mcp-log (opcional).
+
+Es un proceso independiente del servidor MCP stdio (que NO puede usar stdout/HTTP).
+Uso (lo lanza el operador, ver scripts-transformer/server/launch_panel.bat):
+  python -m mcp_server.panel --port 8765 --xeiron-url http://127.0.0.1:8080
+"""
+from __future__ import annotations
+
+import argparse
+import heapq
+import json
+import os
+import re
+import sys
+import threading
+import time
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib import request as urlrequest
+from urllib.parse import parse_qs, urlsplit
+from urllib.error import URLError, HTTPError
+
+try:
+    from mcp_server import panel_auto
+    from mcp_server import memoria as _memoria
+except ImportError:                          # ejecutado como script suelto
+    import panel_auto
+    import memoria as _memoria
+
+_WEB = Path(__file__).resolve().parent / "panel_web"
+_ID_AGENTE = re.compile(r"[A-Za-z0-9_]{1,40}")
+
+
+def _out(msg: str) -> None:
+    """Salida verbose (ROL §4). Degrada a ASCII si XEIRON_ASCII=1 o stdout no es TTY."""
+    if os.environ.get("XEIRON_ASCII") == "1" or not sys.stdout.isatty():
+        msg = msg.encode("ascii", "replace").decode("ascii")
+    print(msg, flush=True)
+
+
+_RAIZ = Path(__file__).resolve().parent.parent   # raíz de xeiron
+_NO_VENTANA = 0x08000000 if os.name == "nt" else 0   # CREATE_NO_WINDOW
+
+
+def gpu_local() -> dict:
+    """Lectura directa de GPU con nvidia-smi (no depende del servidor XEIRON)."""
+    import subprocess
+    try:
+        q = "name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw"
+        s = subprocess.run(["nvidia-smi", f"--query-gpu={q}", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=5, creationflags=_NO_VENTANA)
+        if s.returncode != 0:
+            return {"error": s.stderr.strip() or "nvidia-smi falló"}
+        n, u, t, ut, te, pw = [x.strip() for x in s.stdout.splitlines()[0].split(",")]
+        f = lambda v: float(v) if v.replace(".", "", 1).isdigit() else None
+        return {"name": n, "vram_used_mb": f(u), "vram_total_mb": f(t),
+                "vram_used_pct": round(100 * float(u) / float(t), 1) if f(u) and f(t) else None,
+                "gpu_utilization": f(ut), "temperature_c": f(te), "power_w": f(pw)}
+    except (OSError, ValueError, IndexError) as e:
+        return {"error": f"nvidia-smi no disponible: {e}"}
+
+
+def modelos_locales() -> list:
+    """Escanea models-export/ buscando .xeiron (y carpetas de modelo) sin pedir nada al servidor."""
+    base = _RAIZ / "models-export"
+    res = []
+    if base.is_dir():
+        for p in sorted(base.iterdir()):
+            try:
+                tam = p.stat().st_size if p.is_file() else sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+            except OSError:
+                tam = 0
+            res.append({"model_id": p.stem if p.is_file() else p.name, "type": "xeiron" if p.suffix == ".xeiron" else "carpeta",
+                        "file_size_gb": tam / 1e9, "ruta": str(p)})
+    return res
+
+
+def logs_recientes(n: int = 12, lineas: int = 25) -> list:
+    """Últimos logs de /logs con su cola de texto (trazabilidad del ecosistema, ROL §2.1)."""
+    base = _RAIZ / "logs"
+    if not base.is_dir():
+        return []
+    ficheros = sorted((f for f in base.iterdir() if f.is_file()), key=lambda f: f.stat().st_mtime, reverse=True)[:n]
+    res = []
+    for f in ficheros:
+        try:
+            with open(f, "rb") as fh:
+                # Los logs hechos con Tee-Object de PowerShell son UTF-16 LE (BOM FF FE): cortar en byte par
+                utf16 = fh.read(2) == b"\xff\xfe"
+                inicio = max(2 if utf16 else 0, f.stat().st_size - 8192)
+                fh.seek(inicio - inicio % 2 if utf16 else inicio)
+                cola = fh.read().decode("utf-16-le" if utf16 else "utf-8", "replace").splitlines()[-lineas:]
+        except OSError:
+            cola = []
+        res.append({"nombre": f.name, "mtime": f.stat().st_mtime, "kb": round(f.stat().st_size / 1024, 1), "cola": cola})
+    return res
+
+
+def salidas_recientes(n: int = 15) -> list:
+    """Últimos ficheros generados en /outputs."""
+    base = _RAIZ / "outputs"
+    if not base.is_dir():
+        return []
+    # scandir: en Windows trae fecha y tamaño con el listado; con rglob + stat eran ~9 s para 29.000 ficheros
+    fich, pendientes = [], [str(base)]
+    while pendientes:
+        try:
+            with os.scandir(pendientes.pop()) as entradas:
+                for e in entradas:
+                    if e.is_dir(follow_symlinks=False):
+                        pendientes.append(e.path)
+                    else:
+                        st = e.stat(follow_symlinks=False)
+                        fich.append((st.st_mtime, e.path, st.st_size))
+        except OSError:
+            pass
+    return [{"ruta": os.path.relpath(p, _RAIZ), "mtime": m, "kb": round(t / 1024, 1)}
+            for m, p, t in heapq.nlargest(n, fich)]
+
+
+def agentes_recientes(n: int = 20) -> list:
+    """Trabajos del agente autónomo, leídos de logs/agente/<id>/estado.json."""
+    base = _RAIZ / "logs" / "agente"
+    if not base.is_dir():
+        return []
+    res = []
+    for d in sorted((x for x in base.iterdir() if x.is_dir()), key=lambda x: x.name, reverse=True)[:n]:
+        try:
+            res.append(json.loads((d / "estado.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    return res
+
+
+def informe_agente(id_trabajo: str) -> str | None:
+    if not _ID_AGENTE.fullmatch(id_trabajo or ""):
+        return None
+    base = _RAIZ / "logs" / "agente" / id_trabajo
+    for nombre in ("informe.md", "pasos.jsonl"):       # en curso todavía no hay informe: se ven los pasos
+        try:
+            return (base / nombre).read_text(encoding="utf-8", errors="replace")[-60000:]
+        except OSError:
+            continue
+    return None
+
+
+def _memoria_agente():
+    """La memoria permanente del agente, o None si está desactivada (XEIRON_AGENTE_MEMORIA=off)."""
+    if os.environ.get("XEIRON_AGENTE_MEMORIA", "").lower() in ("off", "0", "no"):
+        return None
+    try:
+        return _memoria.MemoriaAgente(_memoria.DIR_MEMORIA)
+    except OSError:
+        return None
+
+
+def memoria_estado() -> dict:
+    mem = _memoria_agente()
+    if mem is None:
+        return {"activa": False, "recuerdos": []}
+    try:
+        usado = len((mem.carpeta / _memoria.NOMBRE_INDICE).read_text(encoding="utf-8"))
+    except OSError:
+        usado = 0
+    return {"activa": True, "carpeta": str(mem.carpeta), "recuerdos": mem.listar(),
+            "indice_usado": usado, "indice_max": _memoria.MAX_INDICE_CARACTERES}
+
+
+def memoria_leer(nombre: str) -> str | None:
+    mem = _memoria_agente()
+    try:
+        return mem.leer(nombre) if mem is not None else None
+    except _memoria.ErrorMemoria:
+        return None
+
+
+def memoria_olvidar(nombre: str) -> dict:
+    mem = _memoria_agente()
+    if mem is None:
+        return {"error": "la memoria está desactivada"}
+    try:
+        return {"ok": True, "archivo": mem.olvidar(nombre)}
+    except _memoria.ErrorMemoria as e:
+        return {"error": str(e)}
+
+
+class Estado:
+    """Estado compartido: historial de telemetría y cola de eventos de herramientas MCP."""
+
+    def __init__(self, xeiron_url: str, intervalo: float, max_hist: int):
+        self.xeiron_url = xeiron_url.rstrip("/")
+        self.intervalo = intervalo
+        self.historial = deque(maxlen=max_hist)   # puntos {t, vram_pct, gpu_util, temp, tok_s}
+        self.eventos = deque(maxlen=100)          # llamadas MCP recientes
+        self.ultimo = {}                          # última telemetría cruda
+        self.error = None
+        self.xeiron_ok = False
+        self.lock = threading.Lock()
+
+    def xeiron(self, ruta: str, cuerpo: dict | None = None, timeout: float = 10.0) -> dict:
+        """GET (o POST si hay cuerpo) a XEIRON. Devuelve dict o {'error': ...}."""
+        url = f"{self.xeiron_url}{ruta}"
+        try:
+            if cuerpo is None:
+                req = urlrequest.Request(url)
+            else:
+                req = urlrequest.Request(url, data=json.dumps(cuerpo).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            with urlrequest.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except HTTPError as e:
+            return {"error": f"HTTP {e.code}: {e.reason}"}
+        except (URLError, TimeoutError, OSError) as e:
+            return {"error": f"XEIRON no accesible en {self.xeiron_url}: {e}"}
+        except ValueError as e:
+            return {"error": f"Respuesta no JSON: {e}"}
+
+    def sondear(self) -> None:
+        """Una lectura de telemetría; la añade al historial."""
+        tel = self.xeiron("/xeiron/telemetry", timeout=5.0)
+        with self.lock:
+            self.xeiron_ok = "error" not in tel
+            if not self.xeiron_ok:
+                # Modo independiente: sin XEIRON seguimos monitorizando la GPU localmente
+                self.error = tel["error"]
+                g = gpu_local()
+                if "error" in g:
+                    return
+                tel = {"gpu": g, "inference": {}, "loaded_models": []}
+            else:
+                self.error = None
+            self.ultimo = tel
+            gpu, inf = tel.get("gpu", {}), tel.get("inference", {})
+            self.historial.append({
+                "t": time.time(),
+                "vram_pct": gpu.get("vram_used_pct"),
+                "gpu_util": gpu.get("gpu_utilization"),
+                "temp": gpu.get("temperature_c"),
+                "power": gpu.get("power_w"),
+                "vram_mb": gpu.get("vram_used_mb"),
+                "tok_s": inf.get("active_tok_s") or 0,
+            })
+
+    def bucle_sondeo(self) -> None:
+        """Hilo de sondeo con intervalo fijo (proceso hijo rastreable del panel, ROL §5.2)."""
+        while True:
+            try:
+                self.sondear()
+            except Exception as e:  # nunca matar el hilo
+                with self.lock:
+                    self.error = f"Fallo interno de sondeo: {e}"
+            time.sleep(self.intervalo)
+
+
+class Manejador(BaseHTTPRequestHandler):
+    estado: Estado = None  # se inyecta en main()
+
+    def log_message(self, fmt, *args):  # log verbose propio a stdout
+        _out(f"[panel] {self.address_string()} {fmt % args}")
+
+    def _json(self, datos, codigo=200):
+        cuerpo = json.dumps(datos, ensure_ascii=False).encode("utf-8")
+        self.send_response(codigo)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
+    def _estatico(self, nombre: str, tipo: str):
+        ruta = _WEB / nombre
+        if not ruta.is_file():
+            return self._json({"error": f"no existe {nombre}"}, 404)
+        cuerpo = ruta.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
+    def _leer_json(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            return json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            return {}
+
+    def do_GET(self):
+        e = self.estado
+        ruta = self.path.split("?")[0]
+        if ruta in ("/", "/index.html"):
+            return self._estatico("panel.html", "text/html; charset=utf-8")
+        if ruta == "/api/estado":
+            with e.lock:
+                return self._json({"xeiron_url": e.xeiron_url, "error": e.error, "xeiron_ok": e.xeiron_ok, "telemetria": e.ultimo,
+                                   "historial": list(e.historial), "eventos": list(e.eventos)[::-1],
+                                   "ahora": time.time()})
+        if ruta == "/api/modelos":
+            r = e.xeiron("/xeiron/models")
+            if "error" in r:  # sin XEIRON: inventario local (solo lectura, sin cargar/descargar)
+                return self._json({"models": modelos_locales(), "local": True, "error_xeiron": r["error"]})
+            return self._json(r)
+        if ruta == "/api/sesiones":
+            return self._json(e.xeiron("/xeiron/telemetry/history", timeout=5.0))
+        if ruta == "/api/agentes":
+            return self._json({"agentes": agentes_recientes()})
+        if ruta == "/api/agente":
+            texto = informe_agente((parse_qs(urlsplit(self.path).query).get("id") or [""])[0])
+            return self._json({"texto": texto}) if texto is not None else self._json({"error": "no existe ese agente"}, 404)
+        if ruta == "/api/memoria":
+            nombre = (parse_qs(urlsplit(self.path).query).get("nombre") or [""])[0]
+            if not nombre:
+                return self._json(memoria_estado())
+            texto = memoria_leer(nombre)
+            return self._json({"texto": texto}) if texto is not None else self._json({"error": "no existe ese recuerdo"}, 404)
+        if ruta == "/api/config":
+            return self._json(panel_auto.leer_config())
+        if ruta == "/api/forge":
+            return self._json({"logs": logs_recientes(), "salidas": salidas_recientes(), "raiz": str(_RAIZ)})
+        self._json({"error": "ruta desconocida"}, 404)
+
+    def do_POST(self):
+        e = self.estado
+        ruta = self.path.split("?")[0]
+        # Solo JSON: obliga al navegador a preguntar antes (preflight), así otra web no puede mandar órdenes al panel
+        if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            return self._json({"error": "se requiere Content-Type: application/json"}, 415)
+        datos = self._leer_json()
+        if ruta == "/api/config":
+            return self._json(panel_auto.guardar_config(datos))
+        if ruta in ("/api/cargar", "/api/descargar"):
+            modelo = datos.get("model_id")
+            if not modelo:
+                return self._json({"error": "falta model_id"}, 400)
+            destino = "/xeiron/load" if ruta == "/api/cargar" else "/xeiron/unload"
+            res = e.xeiron(destino, {"model_id": modelo}, timeout=600.0)
+            e.eventos.append({"t": time.time(), "accion": destino, "modelo": modelo,
+                              "ok": "error" not in res, "detalle": res.get("error", "")})
+            return self._json(res, 502 if "error" in res else 200)
+        if ruta == "/api/memoria/olvidar":
+            res = memoria_olvidar(str(datos.get("nombre") or ""))
+            return self._json(res, 400 if "error" in res else 200)
+        if ruta == "/api/mcp-log":  # registro opcional de herramientas MCP invocadas
+            e.eventos.append({"t": time.time(), "accion": datos.get("tool", "?"),
+                              "modelo": datos.get("model", ""), "ok": datos.get("ok", True),
+                              "detalle": datos.get("detail", "")})
+            return self._json({"ok": True})
+        self._json({"error": "ruta desconocida"}, 404)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Panel de monitorización XEIRON")
+    ap.add_argument("--host", default=os.environ.get("PANEL_HOST", "127.0.0.1"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PANEL_PORT", "8765")))
+    ap.add_argument("--xeiron-url", default=os.environ.get("XEIRON_SERVER_URL", "http://127.0.0.1:8080"))
+    ap.add_argument("--intervalo", type=float, default=float(os.environ.get("PANEL_INTERVALO", "2")),
+                    help="segundos entre lecturas de telemetría")
+    ap.add_argument("--historial", type=int, default=int(os.environ.get("PANEL_HISTORIAL", "900")),
+                    help="puntos de historial en memoria")
+    ap.add_argument("--ascii", action="store_true", help="salida de consola solo ASCII")
+    a = ap.parse_args()
+    if a.ascii:
+        os.environ["XEIRON_ASCII"] = "1"
+
+    estado = Estado(a.xeiron_url, a.intervalo, a.historial)
+    Manejador.estado = estado
+    _out("🛰️  Panel XEIRON")
+    _out(f"  ├─ XEIRON : {estado.xeiron_url}")
+    _out(f"  ├─ Sondeo: cada {a.intervalo}s, {a.historial} puntos")
+    _out(f"  └─ Web   : http://{a.host}:{a.port}/   (Ctrl+C para salir)")
+    threading.Thread(target=estado.bucle_sondeo, daemon=True, name="sondeo").start()
+    try:
+        ThreadingHTTPServer((a.host, a.port), Manejador).serve_forever()
+    except KeyboardInterrupt:
+        _out("[panel] detenido por el operador")
+
+
+if __name__ == "__main__":
+    main()

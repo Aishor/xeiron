@@ -53,9 +53,13 @@ def _tabla_int8(bits: int, asym: bool, device) -> Tuple[torch.Tensor, float]:
     clave = (bits, asym, str(device))
     if clave not in _TABLAS:
         th, r = _bits_polares(bits, asym)
-        t = _tabla_polar(th, r, True, device)
-        s = t.abs().max().item() / 127.0
-        _TABLAS[clave] = (torch.clamp(torch.round(t / s), -127, 127).to(torch.int8).contiguous(), s)
+        if bits == 8:
+            t = _tabla_polar(th, r, False, device)
+            _TABLAS[clave] = (torch.round(t.t() * 32512.0).to(torch.int16).contiguous(), 1.0 / 127.0)
+        else:
+            t = _tabla_polar(th, r, True, device)
+            s = t.abs().max().item() / 127.0
+            _TABLAS[clave] = (torch.clamp(torch.round(t / s), -127, 127).to(torch.int8).contiguous(), s)
     return _TABLAS[clave]
 
 
@@ -68,8 +72,10 @@ def soporta(capa) -> bool:
     alineadas a 16 B (un acceso desalineado deja el contexto CUDA inservible, no es recuperable con una
     excepcion) y los tipos que produce el lector .xeiron. Cualquier otra cosa -> Triton."""
     bits = capa._bits_val()
-    # XEIRON_INT8_MAX_BITS (por defecto 6): profundidad maxima servida por esta ruta (x en INT8); se lee al decidir, es decir, al capturar el grafo
-    return (2 <= bits <= min(6, int(os.environ.get("XEIRON_INT8_MAX_BITS", 6))) and capa.block_size == 256 and capa.sub_blocks in (0, 8)
+    # XEIRON_INT8_MAX_BITS (por defecto 8): profundidad maxima servida por esta ruta (x en INT8); se lee al decidir, es decir, al capturar el grafo
+    max_bits = int(os.environ.get("XEIRON_INT8_MAX_BITS", 8))
+    return (bits in (2, 3, 4, 5, 6, 8) and bits <= max_bits and not (bits == 8 and capa.asym)
+            and capa.block_size == 256 and capa.sub_blocks in (0, 8)
             and capa.in_features % 256 == 0 and not capa.packed_bytes.is_cpu
             and capa.packed_bytes.data_ptr() % 16 == 0
             and capa.centers.dtype == torch.float16 and capa.gravity.dtype == torch.float16
@@ -91,16 +97,29 @@ def _filas_kernel(T: int) -> int:
     return T if T <= 8 else (16 if T <= 16 else (32 if T <= 32 else 64))
 
 
-def intentar_gemv_int8(capa, x2d: torch.Tensor) -> Optional[torch.Tensor]:
-    """y [T, OUT] fp32 (T = 1..64), o None si la capa/entrada no esta cubierta (-> Triton / GEMM)."""
+def invalidar_cache_x() -> None:
+    """Invalida la cache de ultima activacion cuantizada (necesario tras CUDAGraph.replay(), que muta buffers sin subir _version)."""
+    _ULTIMA_X.clear()
+
+
+def intentar_gemv_int8(capa, x2d: torch.Tensor, out_dtype: torch.dtype = torch.float32,
+                       rotar_hadamard: bool = False) -> Optional[torch.Tensor]:
+    """y [T, OUT] fp32 o bf16 (T = 1..64), o None si la capa/entrada no esta cubierta (-> Triton / GEMM).
+    rotar_hadamard=True: si capa.hadamard_group == 64, aplica FWHT-64 fusionada en quant_x sin GEMM previo."""
     global _N_SM
     T = x2d.shape[0]
-    if _DESACTIVADO or not (1 <= T <= BLOQUE_MAX) or not soporta(capa):
+    had64 = bool(rotar_hadamard and getattr(capa, "hadamard_group", 0) == 64)
+    if rotar_hadamard and not had64 and getattr(capa, "hadamard_group", 0) != 0:
+        return None
+    if _DESACTIVADO or not (1 <= T <= BLOQUE_MAX) or out_dtype not in (torch.float32, torch.bfloat16) or not soporta(capa):
         return None
     bits = capa._bits_val()
     res = _usa_residuo(capa, bits) and T <= 8
     TK = _filas_kernel(T)
-    kq = _kernel("quant_x_int8_256_res" if res else "quant_x_int8_256")
+    if had64:
+        kq = _kernel("quant_x_had64_int8_256_res" if res else "quant_x_had64_int8_256")
+    else:
+        kq = _kernel("quant_x_int8_256_res" if res else "quant_x_int8_256")
     kg = _kernel(("gemv_int8r_v2_%db_t%d" if res else "gemv_int8_v2_%db_t%d") % (bits, TK))
     if kq is None or kg is None:
         return None
@@ -109,7 +128,7 @@ def intentar_gemv_int8(capa, x2d: torch.Tensor) -> Optional[torch.Tensor]:
         _N_SM = torch.cuda.get_device_properties(dev).multi_processor_count
     IN, OUT = capa.in_features, capa.out_features
 
-    clave_x = (IN, T, str(dev), res)
+    clave_x = (IN, T, str(dev), res, had64)
     xb = _XBUF.get(clave_x)
     if xb is None:
         # TK filas (relleno a ceros para los kernels de bloque: las filas T..TK-1 nunca se escriben y aportan 0)
@@ -118,10 +137,11 @@ def intentar_gemv_int8(capa, x2d: torch.Tensor) -> Optional[torch.Tensor]:
         _XBUF[clave_x] = xb
     xq, xs, xsum = xb
     tabla, s_lut = _tabla_int8(bits, bool(capa.asym), dev)
-    outs = capa.__dict__.setdefault("_gemv_int8_out", {})
+    es_bf16 = out_dtype == torch.bfloat16
+    outs = capa.__dict__.setdefault("_gemv_int8_out_bf16" if es_bf16 else "_gemv_int8_out", {})
     out = outs.get(T)
     if out is None or out.device != dev:
-        out = torch.empty(TK, OUT, dtype=torch.float32, device=dev)
+        out = torch.empty(TK, OUT, dtype=out_dtype, device=dev)
         outs[T] = out
 
     x = (x2d if x2d.dtype == torch.bfloat16 else x2d.to(torch.bfloat16)).contiguous()
@@ -144,36 +164,47 @@ def intentar_gemv_int8(capa, x2d: torch.Tensor) -> Optional[torch.Tensor]:
             _ULTIMA_X[clave_x] = (x, x._version)
 
     sub = capa.sub_scales if capa.sub_blocks else capa.centers
+    nsub_flags = int(capa.sub_blocks) | (0x100 if es_bf16 else 0)
     ag = [ctypes.c_void_p(t.data_ptr()) for t in (xq, xs, xsum, capa.packed_bytes, capa.centers, capa.gravity, sub, tabla)]
     ag += [ctypes.c_float(s_lut), ctypes.c_void_p(out.data_ptr()), ctypes.c_int(IN), ctypes.c_int(OUT),
-           ctypes.c_int(capa.sub_blocks)]
+           ctypes.c_int(nsub_flags)]
     args = [_p(v) for v in ag]
     launch_kernel(kg, (_grid(kg, args, bits, TK, IN, OUT, res), 1, 1), (256, 1, 1), args)
     return out if TK == T else out[:T]
 
 
 def _grid(kg, args, bits, T, IN, OUT, res=False) -> int:
-    """Bloques del grid persistente, elegidos por forma. Con un grid fijo el reparto de filas por warp
-    queda desigual (p.ej. 5120 filas / 2240 warps = 2.3 -> unos hacen 3 y otros 2, cola del 33%).
-    Se mide una vez por forma en fase eager; durante una captura de CUDA Graph nunca se mide."""
+    """Bloques del grid persistente adaptados a HBM fria.
+    Formas pequenas o vocabulario usan (OUT+7)//8 directo; las grandes eligen entre 4x/6x/8x SMs."""
     clave = (bits, T, IN, OUT, res)
     g = _GRIDS.get(clave)
     if g is not None:
         return g
-    cand = sorted({2 * _N_SM, 3 * _N_SM, 4 * _N_SM, 6 * _N_SM, 8 * _N_SM, max(1, (OUT + 7) // 8)})
+    max_blk = max(1, (OUT + 7) // 8)
+    if max_blk <= 5 * _N_SM or OUT >= 32768:
+        _GRIDS[clave] = max_blk
+        return max_blk
+    cand = sorted({min(m * _N_SM, max_blk) for m in (4, 6, 8)})
     if torch.cuda.is_current_stream_capturing():
-        return 4 * _N_SM
-    mejor, mejor_ms = 4 * _N_SM, float("inf")
+        return min(4 * _N_SM, max_blk)
+    if len(cand) == 1:
+        _GRIDS[clave] = cand[0]
+        return cand[0]
+    mejor, mejor_ms = cand[0], float("inf")
     for c in cand:
-        launch_kernel(kg, (c, 1, 1), (256, 1, 1), args)
-        torch.cuda.synchronize()
-        e0, e1 = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
-        e0.record()
-        for _ in range(10):
+        for _ in range(3):
             launch_kernel(kg, (c, 1, 1), (256, 1, 1), args)
-        e1.record()
         torch.cuda.synchronize()
-        ms = e0.elapsed_time(e1)
+        rep = []
+        for _ in range(3):
+            e0, e1 = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+            e0.record()
+            for _ in range(40):
+                launch_kernel(kg, (c, 1, 1), (256, 1, 1), args)
+            e1.record()
+            torch.cuda.synchronize()
+            rep.append(e0.elapsed_time(e1))
+        ms = sorted(rep)[1]
         if ms < mejor_ms:
             mejor, mejor_ms = c, ms
     _GRIDS[clave] = mejor

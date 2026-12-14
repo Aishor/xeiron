@@ -1,0 +1,44 @@
+{
+  "manifest_version": "0.2",
+  "name": "xeiron",
+  "display_name": "XEIRON",
+  "version": "1.0.0",
+  "description": "Modelos .xeiron locales (LLM y difusión) como herramientas: listar, cargar, chatear, telemetría.",
+  "author": { "name": "XEIRON" },
+  "server": {
+    "type": "python",
+    "entry_point": "server/launcher.py",
+    "mcp_config": {
+      "command": "python",
+      "args": ["${__dirname}/server/launcher.py"],
+      "env": {
+        "XEIRON_SERVER_URL": "${user_config.xeiron_url}",
+        "XEIRON_RAIZ": "${user_config.xeiron_raiz}"
+      }
+    }
+  },
+  "user_config": {
+    "xeiron_raiz": {
+      "type": "directory",
+      "title": "Carpeta del proyecto XEIRON",
+      "description": "Carpeta donde está instalado xeiron (la que contiene mcp_server y .venv)",
+      "required": true
+    },
+    "xeiron_url": {
+      "type": "string",
+      "title": "URL del servidor XEIRON",
+      "description": "Servidor local en marcha (launch_server.bat)",
+      "default": "http://127.0.0.1:8080",
+      "required": true
+    }
+  },
+  "tools": [
+    {"name": "xeiron_list_models", "description": "Lista modelos .xeiron"},
+    {"name": "xeiron_chat", "description": "Chat con un LLM local"},
+    {"name": "xeiron_model_info", "description": "Certificado de calidad de un modelo"},
+    {"name": "xeiron_load_model", "description": "Carga un modelo en VRAM"},
+    {"name": "xeiron_unload_model", "description": "Descarga un modelo de VRAM"},
+    {"name": "xeiron_telemetry", "description": "GPU, VRAM, tok/s"}
+  ],
+  "compatibility": { "platforms": ["win32"] }
+}

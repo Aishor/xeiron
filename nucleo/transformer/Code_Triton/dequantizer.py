@@ -681,7 +681,7 @@ class LinearCliffordPolar(nn.Module):
             return self.bits
         return 4
 
-    def _gemv(self, x2d: torch.Tensor) -> torch.Tensor:
+    def _gemv(self, x2d: torch.Tensor, out_dtype: torch.dtype = torch.float32, intentar_cuda: bool = True) -> torch.Tensor:
         # (num_warps, ETAPAS, DESENROLLE, K_SPLIT) se sintonizan a mano (ver _config_gemv), NO con
         # @triton.autotune: probado en produccion, el autotune de Triton relanza su busqueda de
         # config EN CADA REPLAY de un CUDA Graph (no solo la primera vez) -- hundio Qwen3-4B de
@@ -697,23 +697,25 @@ class LinearCliffordPolar(nn.Module):
         bits = self._bits_val()
         th_bits, r_bits = _bits_polares(bits, self.asym)
         conjunta = th_bits + r_bits <= _TABLA_CONJUNTA_MAX_BITS
-        out = torch.empty(T, self.out_features, device=x2d.device, dtype=torch.float32)
         
-        # Decode con T = 1..8 tokens, 2..6 bits, BLOCK_SIZE=256: GEMV CUDA INT8 + dp4a
+        # Decode con T = 1..8 tokens, 2..8 bits, BLOCK_SIZE=256: GEMV CUDA INT8 + dp4a
         # (Code_Cpp/gemv_int8_v2.cuh), 2-3x Triton. No bit-exacto (~1% relativo, ~40 dB frente al peso
         # reconstruido; ~0,6% / 44 dB con x en dos planos int8, ver XEIRON_X_RESIDUO_BITS en gemv_int8_dispatch.py). El resto -> Triton. Un fallo del camino CUDA se avisa UNA vez (antes se tragaba en
         # silencio: una compilacion NVRTC rota en otra maquina solo se habria notado midiendo).
         # (Un despacho CUDA anterior, ya eliminado, leia center/gravity fp16 como bf16 -> salida ~0.)
-        try:
-            from nucleo.transformer.Code_Cpp.gemv_int8_dispatch import intentar_gemv_int8
-            res_cuda = intentar_gemv_int8(self, x2d)
-            if res_cuda is not None:
-                return res_cuda
-        except Exception as e:
-            global _AVISO_GEMV_INT8
-            if not _AVISO_GEMV_INT8:
-                print(f"[dequantizer] GEMV CUDA INT8 no disponible, se usa Triton: {type(e).__name__}: {e}")
-                _AVISO_GEMV_INT8 = True
+        if intentar_cuda:
+            try:
+                from nucleo.transformer.Code_Cpp.gemv_int8_dispatch import intentar_gemv_int8
+                res_cuda = intentar_gemv_int8(self, x2d, out_dtype=out_dtype)
+                if res_cuda is not None:
+                    return res_cuda
+            except Exception as e:
+                global _AVISO_GEMV_INT8
+                if not _AVISO_GEMV_INT8:
+                    print(f"[dequantizer] GEMV CUDA INT8 no disponible, se usa Triton: {type(e).__name__}: {e}")
+                    _AVISO_GEMV_INT8 = True
+
+        out = torch.empty(T, self.out_features, device=x2d.device, dtype=torch.float32)
 
         tabla = _tabla_polar(th_bits, r_bits, conjunta, x2d.device)
         T_PAD = max(1, triton.next_power_of_2(T))
@@ -786,35 +788,63 @@ class LinearCliffordPolar(nn.Module):
         if self.act_scale is not None:
             x_in = (x_in / self.act_scale.view(1, -1)).to(torch.bfloat16)
 
+        T = x_in.numel() // self.in_features
+        quiero_bf16 = (orig_dtype == torch.bfloat16 and self.bias is None)
+        cuda_intentado = False
+        if ((T <= _GEMV_MAX_TOKENS or (_GEMV_BLOQUE and T <= 64))
+                and self.in_features % self.block_size == 0 and x_in.is_cuda
+                and self.hadamard_group in (0, 64)):
+            cuda_intentado = True
+            try:
+                from nucleo.transformer.Code_Cpp.gemv_int8_dispatch import intentar_gemv_int8
+                y = intentar_gemv_int8(self, x_in.reshape(T, self.in_features).contiguous(),
+                                       out_dtype=torch.bfloat16 if quiero_bf16 else torch.float32,
+                                       rotar_hadamard=(self.hadamard_group == 64))
+            except Exception as e:
+                y = None
+                if T <= _GEMV_MAX_TOKENS:
+                    global _AVISO_GEMV_INT8
+                    if not _AVISO_GEMV_INT8:
+                        print(f"[dequantizer] GEMV CUDA INT8 no disponible, se usa Triton: {type(e).__name__}: {e}")
+                        _AVISO_GEMV_INT8 = True
+            if y is not None:
+                if self.bias is not None:
+                    y = y + self.bias.float()
+                y = y.reshape(*x.shape[:-1], self.out_features)
+                if y.dtype == orig_dtype:
+                    return y if quiero_bf16 else y.clone()
+                return y.to(orig_dtype)
+
         if self.hadamard_group and self.hadamard_group > 0:
             x_in = _rotar_hadamard_compartida(x_in, self.hadamard_group)
 
-        # Decode (pocos tokens): GEMV fusionada, lee solo los bits empaquetados. Con muchos tokens
-        # (prefill, difusion) la lectura de W se amortiza y cuBLAS sobre W reconstruido gana.
-        T = x_in.numel() // self.in_features
+        # Decode (pocos tokens): GEMV Triton si CUDA INT8 no cubrio esta capa
         if T <= _GEMV_MAX_TOKENS and self.in_features % self.block_size == 0 and x_in.is_cuda:
-            y = self._gemv(x_in.reshape(T, self.in_features).contiguous())
+            y = self._gemv(x_in.reshape(T, self.in_features).contiguous(),
+                           out_dtype=torch.bfloat16 if quiero_bf16 else torch.float32,
+                           intentar_cuda=not cuda_intentado)
             if self.bias is not None:
                 y = y + self.bias.float()
             y = y.reshape(*x.shape[:-1], self.out_features)
-            # El camino INT8 devuelve un buffer fp32 persistente por capa: con entrada fp32, .to() no copia y
-            # la siguiente llamada a la misma capa sobrescribiria esta salida. Con bf16 (lo normal) ya copia.
-            return y.clone() if orig_dtype == y.dtype else y.to(orig_dtype)
+            if y.dtype == orig_dtype:
+                return y if quiero_bf16 else y.clone()
+            return y.to(orig_dtype)
 
         # Bloques de 17..64 tokens (decodificacion en bloque / Jacobi): GEMV CUDA int8 por bloque, el peso se lee UNA vez para todo el
         # bloque (gemv_int8_v2.cuh, kernels t16/t32/t64). Antes estas formas reconstruian W entero en bf16 en cada pasada (~3x el coste de
         # 1 token en Qwen3-4B). XEIRON_GEMV_BLOQUE=0 lo desactiva.
-        if _GEMV_BLOQUE and _GEMV_MAX_TOKENS < T <= 64 and x_in.is_cuda and self.in_features % self.block_size == 0:
+        if _GEMV_BLOQUE and _GEMV_MAX_TOKENS < T <= 64 and x_in.is_cuda and self.in_features % self.block_size == 0 and not cuda_intentado:
             try:
                 from nucleo.transformer.Code_Cpp.gemv_int8_dispatch import intentar_gemv_int8
-                y = intentar_gemv_int8(self, x_in.reshape(T, self.in_features).contiguous())
+                y = intentar_gemv_int8(self, x_in.reshape(T, self.in_features).contiguous(),
+                                       out_dtype=torch.bfloat16 if quiero_bf16 else torch.float32)
             except Exception:
                 y = None
             if y is not None:
                 if self.bias is not None:
                     y = y + self.bias.float()
                 y = y.reshape(*x.shape[:-1], self.out_features)
-                return y.clone() if orig_dtype == y.dtype else y.to(orig_dtype)   # buffer persistente por capa
+                return y if (quiero_bf16 and y.dtype == orig_dtype) else (y.clone() if orig_dtype == y.dtype else y.to(orig_dtype))   # buffer persistente por capa
 
         # Muchos tokens con XEIRON_GEMM_INT8=1: GEMM XEIRON en los tensor cores int8 (Code_Triton/gemm_xeiron.py): W descomprimido a int8
         # (escala exacta gravity/127 por bloque, centro aparte), x en int8 por (token, bloque de 256). ~1,75x la ruta bf16 en las

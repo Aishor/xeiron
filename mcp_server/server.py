@@ -1,0 +1,763 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Axel Rocholl Gullón
+#
+# Parte de XEIRON. Software libre bajo GNU GPL v3, sin ninguna garantía (ver LICENSE).
+# Licencia comercial: xeiron.forge@gmail.com
+
+# mcp_server/server.py
+# -*- coding: utf-8 -*-
+"""
+XEIRON MCP Server — Herramientas para agentes IA.
+
+Expone la inferencia XEIRON como herramientas MCP (Model Context Protocol)
+para que agentes como Claude Code puedan invocar nuestros modelos locales
+como una herramienta más, no solo como un chat.
+
+DIFERENCIAL vs. Unsloth Studio: Unsloth no tiene servidor MCP. Nosotros sí.
+Un agente puede: listar modelos con certificados de calidad, generar texto,
+generar imágenes — todo invocando herramientas locales sin API key externa.
+
+Uso:
+  python -m mcp_server.server
+
+Configuración para Claude Code (.claude/mcp_config.json):
+  {
+    "mcpServers": {
+      "xeiron": {
+        "command": "python",
+        "args": ["-m", "mcp_server.server"],
+        "cwd": "/ruta/a/xeiron"
+      }
+    }
+  }
+
+El servidor MCP se comunica por stdio (JSON-RPC), NO por HTTP.
+Para la inferencia real, hace peticiones HTTP al servidor XEIRON principal
+(que debe estar corriendo en el puerto configurado).
+"""
+from __future__ import annotations
+
+import os
+import sys
+import json
+import ast
+import logging
+import subprocess
+import time
+from pathlib import Path
+from typing import Optional
+
+# NUNCA usar print() en un servidor MCP stdio — corrompe el stream JSON-RPC.
+# Usar logging a stderr exclusivamente.
+logging.basicConfig(level=logging.INFO, stream=sys.stderr,
+                    format="[MCP] %(levelname)s: %(message)s")
+logger = logging.getLogger("xeiron-mcp")
+
+# Raíz del proyecto
+_ROOT = Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+# URL del servidor XEIRON principal (debe estar corriendo)
+XEIRON_SERVER_URL = os.environ.get("XEIRON_SERVER_URL", "http://127.0.0.1:8080")
+
+# Tope de entrada de xeiron_tarea: ~64K tokens (~3,1 caracteres/token medidos), deja margen en el contexto de 81920
+MAX_CARACTERES_TAREA = int(os.environ.get("XEIRON_TAREA_MAX_CARACTERES", "200000"))
+_NOMBRES_SECRETOS = (".env", "credential", "secret", "id_rsa", ".pem", ".key")
+
+# Autoarranque del servidor cuando una herramienta lo necesita (XEIRON_AUTOARRANQUE=0 lo desactiva)
+AUTOARRANQUE = os.environ.get("XEIRON_AUTOARRANQUE", "1") != "0"
+VRAM_LIBRE_MIN_MB = int(os.environ.get("XEIRON_VRAM_LIBRE_MIN_MB", "14500"))
+ESPERA_ARRANQUE_S = int(os.environ.get("XEIRON_ESPERA_ARRANQUE_S", "240"))
+
+try:
+    # mcp 2.x renombró FastMCP -> MCPServer (mcp.server.mcpserver); mcp 1.x lo tiene en mcp.server.fastmcp
+    try:
+        from mcp.server.mcpserver import MCPServer as FastMCP
+    except ImportError:
+        from mcp.server.fastmcp import FastMCP
+except ImportError:
+    logger.error(
+        "La librería 'mcp' no está instalada. Instala con: pip install 'mcp[cli]'\n"
+        "Requiere Python >= 3.10"
+    )
+    sys.exit(1)
+
+try:
+    import httpx
+except ImportError:
+    # httpx viene con mcp[cli], pero por si acaso
+    logger.error("La librería 'httpx' no está instalada. Instala con: pip install httpx")
+    sys.exit(1)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# SERVIDOR MCP
+# ═══════════════════════════════════════════════════════════════════════
+
+mcp = FastMCP(
+    "xeiron",
+    description="Motor de inferencia local XEIRON. "
+                "Modelos LLM y de difusión cuantizados con certificado de calidad (SQNR).",
+)
+
+
+def _xeiron_get(endpoint: str) -> dict:
+    """GET síncrono al servidor XEIRON."""
+    url = f"{XEIRON_SERVER_URL}{endpoint}"
+    try:
+        resp = httpx.get(url, timeout=30.0)
+        resp.raise_for_status()
+        return resp.json()
+    except httpx.ConnectError:
+        return {"error": f"No se pudo conectar al servidor XEIRON en {XEIRON_SERVER_URL}. "
+                         f"¿Está corriendo? Arranca con: scripts-transformer/server/launch_server.bat"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def _xeiron_post(endpoint: str, data: dict) -> dict:
+    """POST síncrono al servidor XEIRON."""
+    url = f"{XEIRON_SERVER_URL}{endpoint}"
+    try:
+        # Un LLM grande puede tardar: carga en frío (~35 s) + prefill de prompts largos (~900 tok/s) + generación
+        resp = httpx.post(url, json=data, timeout=600.0)
+        if resp.status_code >= 400:
+            try:
+                detalle = resp.json().get("detail") or resp.text
+            except ValueError:
+                detalle = resp.text
+            return {"error": f"HTTP {resp.status_code}: {detalle}"}
+        return resp.json()
+    except httpx.ConnectError:
+        return {"error": f"No se pudo conectar al servidor XEIRON en {XEIRON_SERVER_URL}. "
+                         f"¿Está corriendo? Arranca con: scripts-transformer/server/launch_server.bat"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# AUTOARRANQUE DEL SERVIDOR
+# ═══════════════════════════════════════════════════════════════════════
+
+def _servidor_vivo() -> bool:
+    try:
+        return httpx.get(f"{XEIRON_SERVER_URL}/health", timeout=3.0).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def _vram_libre_mb() -> Optional[float]:
+    try:
+        s = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+        return max(float(l) for l in s.stdout.split())  # con varias GPU, la más libre
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def _asegurar_servidor() -> Optional[str]:
+    """
+    Deja el servidor XEIRON en marcha, arrancándolo en su propia ventana si está apagado.
+    Devuelve None si está listo, o el motivo por el que no lo está.
+    """
+    if _servidor_vivo():
+        return None
+    local = any(h in XEIRON_SERVER_URL for h in ("127.0.0.1", "localhost"))
+    if not (AUTOARRANQUE and local and os.name == "nt"):
+        return f"El servidor XEIRON no responde en {XEIRON_SERVER_URL} y el autoarranque no está disponible."
+
+    # La marca evita que dos llamadas (o dos procesos MCP) lancen dos servidores durante la carga
+    marca = _ROOT / "logs" / ".autoarranque_mcp"
+    arrancando = marca.exists() and time.time() - marca.stat().st_mtime < ESPERA_ARRANQUE_S
+    if not arrancando:
+        libre = _vram_libre_mb()
+        if libre is not None and libre < VRAM_LIBRE_MIN_MB:
+            return (f"No arranco el servidor: solo hay {libre:.0f} MB de VRAM libres y hacen falta "
+                    f"{VRAM_LIBRE_MIN_MB}. La GPU está ocupada (¿forja, tribunal, ComfyUI o un servidor cargando?).")
+        marca.parent.mkdir(exist_ok=True)
+        marca.write_text(str(os.getpid()), encoding="utf-8")
+        bat = _ROOT / "scripts-transformer" / "server" / "launch_server.bat"
+        logger.info(f"Arrancando el servidor XEIRON: {bat}")
+        # Consola propia: no hereda el stdout JSON-RPC y el usuario puede verlo y cerrarlo
+        subprocess.Popen(["cmd.exe", "/c", str(bat)], cwd=str(_ROOT),
+                         creationflags=subprocess.CREATE_NEW_CONSOLE)
+
+    limite = time.time() + ESPERA_ARRANQUE_S
+    while time.time() < limite:
+        time.sleep(3)
+        if _servidor_vivo():
+            marca.unlink(missing_ok=True)
+            return None
+    marca.unlink(missing_ok=True)
+    return f"El servidor no respondió en {ESPERA_ARRANQUE_S} s; revisa su ventana y logs/xeiron_server_*.txt."
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# HERRAMIENTAS MCP
+# ═══════════════════════════════════════════════════════════════════════
+
+@mcp.tool()
+def xeiron_list_models() -> str:
+    """
+    Lista los modelos .xeiron disponibles en el servidor local XEIRON.
+
+    Devuelve información de cada modelo incluyendo:
+    - model_id: identificador del modelo
+    - type: 'llm' o 'diffusion'
+    - bits_per_weight: bits por peso (menor = más comprimido)
+    - sqnr_db: calidad certificada en dB (mayor = mejor)
+    - file_size_gb: tamaño del archivo en disco
+    - loaded: si está cargado en VRAM actualmente
+    """
+    result = _xeiron_get("/xeiron/models")
+    if "error" in result:
+        return f"Error: {result['error']}"
+
+    models = result.get("models", [])
+    if not models:
+        return "No hay modelos disponibles. Verifica que models-export/ contiene archivos .xeiron."
+
+    lines = ["Modelos XEIRON disponibles:", ""]
+    for m in models:
+        estado = "✅ cargado" if m.get("loaded") else "⬚ disponible"
+        cert = "📋 certificado" if m.get("quality_certified") else ""
+        lines.append(
+            f"  {m['model_id']:40s} │ {m['type']:10s} │ {m['bits_per_weight']:.1f}b │ "
+            f"SQNR {m['sqnr_db_avg']:.1f} dB │ {m['file_size_gb']:.2f} GB │ {estado} {cert}"
+        )
+
+    lines.append(f"\nTotal: {len(models)} modelos")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def xeiron_chat(
+    model: str,
+    prompt: str,
+    system: str = "Eres un asistente de inteligencia artificial útil, preciso y conciso.",
+    max_tokens: int = 512,
+    temperature: float = 0.7,
+) -> str:
+    """
+    Envía un prompt a un modelo LLM XEIRON local y devuelve la respuesta.
+
+    El modelo se carga automáticamente en VRAM si no lo está.
+    La respuesta incluye métricas de rendimiento (tok/s, VRAM pico).
+
+    Args:
+        model: ID del modelo (ej. 'qwen3-4b-vbr-4b', 'qwen3-8b')
+        prompt: El texto del prompt a enviar
+        system: Mensaje de sistema (opcional)
+        max_tokens: Máximo de tokens a generar (default: 512)
+        temperature: Temperatura de muestreo (0 = greedy, >0 = creativo)
+    """
+    fallo = _asegurar_servidor()
+    if fallo:
+        return f"Error: {fallo}"
+
+    data = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt},
+        ],
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "stream": False,
+    }
+
+    result = _xeiron_post("/v1/chat/completions", data)
+    if "error" in result:
+        return f"Error: {result['error']}"
+
+    choices = result.get("choices", [])
+    if not choices:
+        return "No se generó respuesta."
+
+    content = choices[0].get("message", {}).get("content", "")
+    usage = result.get("usage", {})
+
+    return (
+        f"{content}\n\n"
+        f"---\n"
+        f"Modelo: {model} │ "
+        f"Tokens: {usage.get('prompt_tokens', '?')}→{usage.get('completion_tokens', '?')} │ "
+        f"Total: {usage.get('total_tokens', '?')}"
+    )
+
+
+def _modulos_locales(ruta: Path) -> list[Path]:
+    """Ficheros .py del propio proyecto que importa `ruta` (un nivel, incluidos los imports dentro de funciones)."""
+    try:
+        arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, SyntaxError):
+        return []
+    nombres = []
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Import):
+            nombres += [(0, a.name) for a in nodo.names]
+        elif isinstance(nodo, ast.ImportFrom):
+            base = nodo.module or ""
+            nombres.append((nodo.level, base))
+            nombres += [(nodo.level, f"{base}.{a.name}".lstrip(".")) for a in nodo.names]
+    hallados = []
+    for nivel, nombre in nombres:
+        if not nombre:
+            continue
+        # Relativo: desde el paquete; absoluto: la primera carpeta ascendente donde exista el módulo
+        raices = [ruta.parents[nivel - 1]] if nivel else list(ruta.parents)
+        for raiz in raices:
+            f = raiz.joinpath(*nombre.split(".")).with_suffix(".py")
+            if f.is_file():
+                if f != ruta and f not in hallados and ".venv" not in f.parts:
+                    hallados.append(f)
+                break
+    return hallados
+
+
+@mcp.tool()
+def xeiron_tarea(
+    instruccion: str,
+    archivos: list[str],
+    salida: str = "",
+    max_tokens: int = 4096,
+    temperature: float = 0.2,
+    model: str = "",
+    incluir_imports: bool = False,
+    razonar: bool = False,
+) -> str:
+    """
+    DELEGA en el LLM local una tarea sobre archivos SIN que tengas que leerlos tú.
+
+    Úsala para resumir documentos o logs largos, extraer o clasificar datos, y
+    redactar borradores (traducciones, docstrings, READMEs). El conector lee los
+    archivos del disco y se los pasa al modelo local: a ti solo te llega la
+    respuesta, así que no gastas contexto en la entrada.
+
+    Args:
+        instruccion: qué debe hacer el modelo con los archivos (sé concreto y di el formato de salida)
+        archivos: rutas de archivos de texto (absolutas o relativas a la raíz del proyecto)
+        salida: opcional, archivo NUEVO donde guardar la respuesta; entonces solo se devuelve un extracto
+        max_tokens: máximo de tokens a generar
+        temperature: temperatura de muestreo
+        model: ID del modelo; vacío = el que esté cargado en el servidor
+        incluir_imports: actívalo al comparar o explicar código: añade los módulos locales que importan los .py
+        razonar: el modelo piensa antes de responder; solo para análisis difíciles (comparar, diagnosticar).
+            Más lento y sube max_tokens a 16384 como mínimo; el razonamiento no se devuelve
+    """
+    if razonar:
+        max_tokens = max(max_tokens, 16384)  # el razonamiento sale del mismo presupuesto que la respuesta
+    bloques, total = [], 0
+    for ruta in archivos:
+        p = Path(ruta)
+        p = p if p.is_absolute() else _ROOT / p
+        if any(s in p.name.lower() for s in _NOMBRES_SECRETOS):
+            return f"Error: {p.name} parece contener credenciales; no se envía."
+        try:
+            texto = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            return f"Error: no se pudo leer {p} como texto UTF-8: {e}"
+        total += len(texto)
+        bloques.append(f"===== ARCHIVO: {p.name} =====\n{texto}")
+    anadidos, omitidos = [], []
+    if incluir_imports and total <= MAX_CARACTERES_TAREA:
+        dados = [(Path(r) if Path(r).is_absolute() else _ROOT / r).resolve() for r in archivos]
+        for origen in [d for d in dados if d.suffix == ".py"]:
+            for f in _modulos_locales(origen):
+                if f in dados or f.name in anadidos or f.name in omitidos:
+                    continue
+                if any(x in f.name.lower() for x in _NOMBRES_SECRETOS):
+                    continue
+                texto = f.read_text(encoding="utf-8", errors="replace")
+                if total + len(texto) > MAX_CARACTERES_TAREA:
+                    omitidos.append(f.name)
+                    continue
+                total += len(texto)
+                anadidos.append(f.name)
+                bloques.append(f"===== ARCHIVO (importado): {f.name} =====\n{texto}")
+    if total > MAX_CARACTERES_TAREA:
+        return (f"Error: los archivos suman {total} caracteres y el máximo es {MAX_CARACTERES_TAREA}. "
+                f"Divide la tarea en varias llamadas.")
+
+    destino = None
+    if salida:
+        destino = Path(salida)
+        destino = destino if destino.is_absolute() else _ROOT / destino
+        if destino.exists():
+            return f"Error: {destino} ya existe; elige otro nombre (no se sobrescribe)."
+
+    fallo = _asegurar_servidor()
+    if fallo:
+        return f"Error: {fallo}"
+
+    if not model:
+        estado = _xeiron_get("/xeiron/telemetry")
+        if "error" in estado:
+            return f"Error: {estado['error']}"
+        cargados = estado.get("loaded_models") or []
+        if not cargados:
+            return "Error: no hay ningún modelo cargado; usa xeiron_load_model o indica 'model'."
+        model = cargados[0]
+
+    result = _xeiron_post("/v1/chat/completions", {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": "Eres un asistente técnico preciso. Responde en español. "
+                                          "Usa solo lo que dicen los archivos, y solo ves los que se te dan: "
+                                          "puede haber otros. Si algo no aparece, NUNCA digas que no existe o que "
+                                          "no está implementado: ponlo en «No comprobable». Solo afirma una "
+                                          "discrepancia si puedes citar la línea textual del archivo que la "
+                                          "contradice."},
+            {"role": "user", "content": instruccion + "\n\n" + "\n\n".join(bloques)},
+        ],
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "stream": False,
+        # Siempre explícito: así XEIRON_THINKING del servidor no cambia lo que hace esta herramienta
+        "chat_template_kwargs": {"enable_thinking": razonar},
+    })
+    if "error" in result:
+        return f"Error: {result['error']}"
+    choices = result.get("choices", [])
+    if not choices:
+        return "No se generó respuesta."
+    contenido = choices[0].get("message", {}).get("content", "")
+    if razonar:
+        # La plantilla abre <think> en el prompt: la salida es "razonamiento</think>respuesta"
+        _, cierre, respuesta = contenido.partition("</think>")
+        if cierre:
+            contenido = respuesta.strip()
+        elif choices[0].get("finish_reason") == "length":
+            return (f"Error: el razonamiento agotó los {max_tokens} tokens sin llegar a responder; "
+                    f"sube max_tokens o divide la tarea.")
+    usage = result.get("usage", {})
+    pie = (f"---\nModelo local: {model} │ {len(archivos)} archivo(s), {total} caracteres │ "
+           f"Tokens: {usage.get('prompt_tokens', '?')}→{usage.get('completion_tokens', '?')}")
+    if anadidos:
+        pie += f"\nImportados añadidos: {', '.join(anadidos)}"
+    if omitidos:
+        pie += f"\nAVISO: no cupieron (no vistos por el modelo): {', '.join(omitidos)}"
+    if choices[0].get("finish_reason") == "length":
+        pie += " │ AVISO: respuesta cortada por max_tokens"
+
+    if destino is None:
+        return f"{contenido}\n\n{pie}"
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_text(contenido, encoding="utf-8")
+    return f"Guardado en {destino} ({len(contenido)} caracteres). Extracto:\n{contenido[:600]}\n\n{pie}"
+
+
+@mcp.tool()
+def xeiron_model_info(model: str) -> str:
+    """
+    Muestra información detallada de un modelo .xeiron, incluyendo su
+    certificado de calidad embebido (SQNR/MSE por capa).
+
+    Args:
+        model: ID del modelo (ej. 'qwen3-4b-vbr-4b')
+    """
+    result = _xeiron_get(f"/xeiron/models/{model}")
+    if "error" in result:
+        return f"Error: {result['error']}"
+
+    lines = [
+        f"Modelo: {result.get('model_id', model)}",
+        f"Tipo: {result.get('type', 'N/A')}",
+        f"Bits/peso: {result.get('bits_per_weight', 0):.2f}",
+        f"SQNR certificado: {result.get('sqnr_db_avg', 0):.1f} dB",
+        f"Tamaño: {result.get('file_size_gb', 0):.2f} GB",
+        f"Cargado: {'Sí' if result.get('loaded') else 'No'}",
+        f"SHA-256: {result.get('sha256', 'N/A')}",
+    ]
+
+    arch = result.get("arch_metadata", {})
+    if arch:
+        lines.extend([
+            f"\nArquitectura:",
+            f"  model_type: {arch.get('model_type', 'N/A')}",
+            f"  pipeline: {arch.get('pipeline_class', 'N/A')}",
+            f"  transformer: {arch.get('transformer_class', 'N/A')}",
+        ])
+
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def xeiron_load_model(model: str) -> str:
+    """
+    Carga un modelo LLM en VRAM (la carga en frío del 27B tarda ~35 s).
+
+    Args:
+        model: ID del modelo (ver xeiron_list_models)
+    """
+    fallo = _asegurar_servidor()
+    if fallo:
+        return f"Error: {fallo}"
+    result = _xeiron_post("/xeiron/load", {"model_id": model})
+    if "error" in result:
+        return f"Error: {result['error']}"
+    return f"Cargado {result.get('model_id', model)} ({result.get('vram_mb', 0):.0f} MB VRAM)"
+
+
+@mcp.tool()
+def xeiron_unload_model(model: str) -> str:
+    """
+    Descarga un modelo de VRAM para liberar memoria.
+
+    Args:
+        model: ID del modelo cargado
+    """
+    result = _xeiron_post("/xeiron/unload", {"model_id": model})
+    if "error" in result:
+        return f"Error: {result['error']}"
+    return f"Descargado {result.get('model_id', model)}"
+
+
+@mcp.tool()
+def xeiron_telemetry() -> str:
+    """
+    Muestra la telemetría en vivo del servidor XEIRON:
+    GPU, VRAM, modelos cargados, tok/s promedio.
+    """
+    result = _xeiron_get("/xeiron/telemetry")
+    if "error" in result:
+        return f"Error: {result['error']}"
+
+    gpu = result.get("gpu", {})
+    inf = result.get("inference", {})
+    loaded = result.get("loaded_models", [])
+
+    lines = [
+        f"GPU: {gpu.get('name', 'N/A')}",
+        f"VRAM: {gpu.get('vram_used_mb', 0):.0f} / {gpu.get('vram_total_mb', 0):.0f} MB "
+        f"({gpu.get('vram_used_pct', 0):.1f}%)",
+        f"Utilización GPU: {gpu.get('gpu_utilization', 0)}%",
+        f"Temperatura: {gpu.get('temperature_c', 0)}°C",
+        f"\nModelos cargados: {', '.join(loaded) if loaded else 'Ninguno'}",
+        f"Sesiones totales: {inf.get('total_sessions', 0)}",
+        f"tok/s promedio (últimas 10): {inf.get('avg_tok_s_last_10', 0):.1f}",
+    ]
+
+    if inf.get("active"):
+        lines.extend([
+            f"\n🔥 Inferencia activa:",
+            f"  Modelo: {inf.get('active_model', 'N/A')}",
+            f"  Tokens generados: {inf.get('active_tokens', 0)}",
+        ])
+
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def xeiron_generate_image(
+    prompt: str,
+    model: str = "z-image-turbo-4b",
+    steps: int = 8,
+    width: int = 1024,
+    height: int = 1024,
+) -> str:
+    """
+    Genera una imagen usando un modelo de difusión XEIRON local.
+
+    NOTA: Requiere que ComfyUI esté corriendo con el Plugin_ComfyUI de XEIRON.
+    Si ComfyUI no está disponible, devuelve un error con instrucciones.
+
+    Args:
+        prompt: Descripción de la imagen a generar
+        model: ID del modelo de difusión (default: 'z-image-turbo-4b')
+        steps: Pasos de difusión (default: 8 para modelos turbo)
+        width: Ancho de la imagen (default: 1024)
+        height: Alto de la imagen (default: 1024)
+    """
+    # La generación de imagen se delega al backend ComfyUI
+    # por ahora devolvemos un mensaje informativo
+    return (
+        f"⚠️ La generación de imagen requiere ComfyUI con Plugin_ComfyUI de XEIRON.\n"
+        f"\n"
+        f"Modelo solicitado: {model}\n"
+        f"Prompt: {prompt}\n"
+        f"Configuración: {steps} pasos, {width}x{height}\n"
+        f"\n"
+        f"Para habilitar esta funcionalidad:\n"
+        f"1. Instalar ComfyUI\n"
+        f"2. Copiar Plugin_ComfyUI/ a ComfyUI/custom_nodes/\n"
+        f"3. Arrancar ComfyUI en el puerto por defecto (8188)\n"
+        f"4. Configurar COMFYUI_URL=http://127.0.0.1:8188"
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# AGENTE AUTÓNOMO
+# ═══════════════════════════════════════════════════════════════════════
+
+from mcp_server import agente as _agente  # noqa: E402
+from mcp_server import memoria as _memoria  # noqa: E402
+
+
+def _memoria_agente():
+    """Memoria permanente del agente local; XEIRON_AGENTE_MEMORIA=off la desactiva."""
+    if os.environ.get("XEIRON_AGENTE_MEMORIA", "").lower() in ("off", "0", "no"):
+        return None
+    try:
+        return _memoria.MemoriaAgente(_memoria.DIR_MEMORIA)
+    except OSError as e:                              # carpeta no escribible: el agente sigue sin memoria
+        logging.getLogger(__name__).warning("Sin memoria del agente: %s", e)
+        return None
+
+
+def _cliente_agente(model: str, url: str):
+    """(cliente, modelo, error): arranca el servidor local si hace falta y elige el modelo cargado."""
+    if not url:
+        fallo = _asegurar_servidor()
+        if fallo:
+            return None, model, fallo
+        if not model:
+            est = _xeiron_get("/xeiron/telemetry")
+            cargados = est.get("loaded_models") or []
+            if not cargados:
+                return None, model, f"no hay ningún modelo cargado. {est.get('error', '')}".strip()
+            model = cargados[0]
+    elif not model:
+        return None, model, "con un 'url' propio hay que indicar 'model'."
+    clave = os.environ.get("XEIRON_AGENTE_API_KEY", "")
+    # con el servidor propio se activa el razonamiento: el agente lo necesita para no divagar
+    return _agente.ClienteOpenAI(url or XEIRON_SERVER_URL, model, clave, razonar=not url), model, ""
+
+
+@mcp.tool()
+def xeiron_agente_lanzar(
+    tarea: str,
+    carpeta: str,
+    modo: str = "lectura",
+    permitir_comandos: bool = False,
+    max_pasos: int = 20,
+    esperar_s: int = 0,
+    model: str = "",
+    url: str = "",
+    modo_llamadas: str = "auto",
+) -> str:
+    """
+    Lanza un agente que COMPLETA una tarea solo (lee, busca, edita, prueba) en segundo plano.
+
+    Úsalo para encargos con un objetivo claro: arreglar un test, añadir una función,
+    documentar archivos, investigar en varios archivos. Planifica, busca, edita y prueba solo.
+    Si el resultado se queda a medias, sigue con xeiron_agente_continuar en vez de lanzar otro.
+    Devuelve un id; sigue con xeiron_agente_estado y lee el resultado con xeiron_agente_informe.
+    Revisa siempre el diff del informe: el modelo puede equivocarse.
+
+    Args:
+        tarea: qué debe conseguir, con el criterio de "hecho" (p. ej. qué test debe pasar)
+        carpeta: carpeta de trabajo absoluta; no puede salir de ella
+        modo: "lectura" (solo mira) o "edicion" (edita y crea archivos; nunca borra)
+        permitir_comandos: deja ejecutar python -m pytest, python -m py_compile y git status/diff/log/show (sin GPU)
+        max_pasos: turnos máximos del modelo (1-60)
+        esperar_s: segundos a esperar antes de devolver (0 = devolver ya)
+        model: ID del modelo; vacío = el cargado en XEIRON
+        url: endpoint compatible con OpenAI; vacío = el servidor XEIRON local. La clave va en XEIRON_AGENTE_API_KEY
+        modo_llamadas: "auto", "nativo" o "texto" (para modelos sin llamadas a herramientas nativas)
+    """
+    cliente, model, fallo = _cliente_agente(model, url)
+    if fallo:
+        return f"Error: {fallo}"
+    try:
+        ag = _agente.Agente(tarea, carpeta, cliente, modo=modo, permitir_comandos=permitir_comandos,
+                            max_pasos=max_pasos, ventana=cliente.ventana(), modo_llamadas=modo_llamadas,
+                            memoria=_memoria_agente())
+        id_trabajo = _agente.lanzar(ag)
+    except (ValueError, RuntimeError) as e:
+        return f"Error: {e}"
+    if esperar_s > 0:
+        e = _agente.esperar(id_trabajo, esperar_s)
+        if e["estado"] != "en_curso":
+            return _agente.informe(id_trabajo)
+    return (f"Agente {id_trabajo} en marcha con {model} (ventana {ag.ventana} tokens, hasta {ag.max_pasos} pasos). "
+            f"Consulta xeiron_agente_estado.")
+
+
+@mcp.tool()
+def xeiron_agente_estado(id_trabajo: str, esperar_s: int = 0) -> str:
+    """
+    Estado de un agente: en_curso, terminado, inacabado, bloqueado, cancelado o error.
+
+    Args:
+        id_trabajo: id devuelto por xeiron_agente_lanzar
+        esperar_s: espera hasta este número de segundos a que termine (máximo 300)
+    """
+    try:
+        e = _agente.esperar(id_trabajo, min(max(esperar_s, 0), 300))
+    except KeyError:
+        return f"Error: no conozco el agente {id_trabajo}."
+    plan = e.get("plan") or []
+    return (f"{e['estado']} | paso {e['paso']}/{e['max_pasos']} | último: {e['ultimo'] or '-'}"
+            + (f" | plan {e.get('plan_hechos', 0)}/{len(plan)}" if plan else "")
+            + (f" | motivo: {e['motivo']}" if e.get("motivo") else "")
+            + f" | tokens {e['tokens_entrada']}→{e['tokens_salida']}")
+
+
+@mcp.tool()
+def xeiron_agente_continuar(id_trabajo: str, mensaje: str, max_pasos: int = 20, esperar_s: int = 0,
+                            model: str = "", url: str = "") -> str:
+    """
+    Sigue un agente ya terminado: conserva su conversación, su plan, sus cambios y sus permisos.
+
+    Úsalo para corregirle ("la prueba X sigue fallando"), pedir lo que falta o responder a una duda.
+
+    Args:
+        id_trabajo: id del agente terminado, inacabado o bloqueado
+        mensaje: la nueva instrucción
+        max_pasos: turnos adicionales (1-60)
+        esperar_s: segundos a esperar antes de devolver (0 = devolver ya)
+        model: ID del modelo; vacío = el cargado en XEIRON
+        url: endpoint compatible con OpenAI; vacío = el servidor XEIRON local
+    """
+    cliente, model, fallo = _cliente_agente(model, url)
+    if fallo:
+        return f"Error: {fallo}"
+    try:
+        ag = _agente.continuar(id_trabajo, mensaje, cliente, max_pasos=max_pasos, ventana=cliente.ventana(),
+                               memoria=_memoria_agente())
+        _agente.lanzar(ag)
+    except KeyError:
+        return f"Error: no puedo continuar el agente {id_trabajo} (no existe o es anterior a esta versión)."
+    except (ValueError, RuntimeError) as e:
+        return f"Error: {e}"
+    if esperar_s > 0:
+        e = _agente.esperar(id_trabajo, esperar_s)
+        if e["estado"] != "en_curso":
+            return _agente.informe(id_trabajo)
+    return f"Agente {id_trabajo} continuando con {model} (hasta {ag.max_pasos} pasos más)."
+
+
+@mcp.tool()
+def xeiron_agente_cancelar(id_trabajo: str) -> str:
+    """Pide al agente que pare tras el paso en curso."""
+    return "Cancelación pedida." if _agente.cancelar(id_trabajo) else "Ese agente no está en marcha."
+
+
+@mcp.tool()
+def xeiron_agente_informe(id_trabajo: str) -> str:
+    """Informe final: estado, diff real de los archivos tocados, comandos ejecutados y respuesta del modelo."""
+    try:
+        return _agente.informe(id_trabajo)
+    except KeyError:
+        return f"Error: no conozco el agente {id_trabajo}."
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# RECURSOS MCP
+# ═══════════════════════════════════════════════════════════════════════
+
+@mcp.resource("xeiron://models")
+def resource_models() -> str:
+    """Lista de modelos .xeiron disponibles."""
+    return xeiron_list_models()
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# PUNTO DE ENTRADA
+# ═══════════════════════════════════════════════════════════════════════
+
+if __name__ == "__main__":
+    logger.info(f"Iniciando servidor MCP XEIRON (conecta a {XEIRON_SERVER_URL})")
+    mcp.run()

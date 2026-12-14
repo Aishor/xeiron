@@ -31,23 +31,50 @@
 typedef unsigned char uint8_t;
 typedef signed char int8_t;
 typedef unsigned short uint16_t;
+typedef short int16_t;
 typedef unsigned int uint32_t;
 
 __device__ __forceinline__ float bf16f(uint16_t v) { return __uint_as_float(((uint32_t) v) << 16); }
 __device__ __forceinline__ float f16f(uint16_t v) { float f; asm("cvt.f32.f16 %0, %1;" : "=f"(f) : "h"(v)); return f; }
+__device__ __forceinline__ uint16_t f32_to_bf16(float f)
+{
+#if __CUDA_ARCH__ >= 800
+    uint16_t r;
+    asm("cvt.rn.bf16.f32 %0, %1;" : "=h"(r) : "f"(f));
+    return r;
+#else
+    uint32_t u = __float_as_uint(f);
+    if ((u & 0x7FFFFFFFu) > 0x7F800000u) return (uint16_t) ((u >> 16) | 0x0040u);
+    u += 0x7FFFu + ((u >> 16) & 1u);
+    return (uint16_t) (u >> 16);
+#endif
+}
 
 // x [T, IN] bf16 -> xq int8, xs [T, IN/32] (escala por GRUPO DE 32 = lo que cubre una lane del GEMV), xsum [T, IN/256] (suma exacta
 // por bloque, para el termino de center). grid (IN/256, T), 256 hilos: el warp w del bloque b cuantiza el grupo b*8 + w.
 // Escala por 32 en vez de por 256 (medido con las entradas reales de Gemma 4 12B): error relativo de x 2,1 % -> 0,93 % sin coste en el GEMV.
 // RES=1: ademas un SEGUNDO plano int8 con el residuo en xq + T*IN (T = gridDim.y): x ~= xs * (q + r/254) -> error ~0,005 %.
-template <int RES>
+template <int RES, int HAD64>
 __device__ __forceinline__ void quant_x_cuerpo(const uint16_t* __restrict__ x, int8_t* __restrict__ xq,
                                               float* __restrict__ xs, float* __restrict__ xsum, int IN)
 {
     const int b = blockIdx.x, t = threadIdx.x, tok = blockIdx.y, nb = IN >> 8, w = t >> 5;
     if (b >= nb) return;
     const size_t base = (size_t) tok * IN + (size_t) b * 256;
-    const float v = bf16f(x[base + t]);
+    float v = bf16f(x[base + t]);
+    if (HAD64) {
+        float peer;
+        peer = __shfl_xor_sync(0xffffffffu, v, 1);  v = (t & 1)  ? (peer - v) : (v + peer);
+        peer = __shfl_xor_sync(0xffffffffu, v, 2);  v = (t & 2)  ? (peer - v) : (v + peer);
+        peer = __shfl_xor_sync(0xffffffffu, v, 4);  v = (t & 4)  ? (peer - v) : (v + peer);
+        peer = __shfl_xor_sync(0xffffffffu, v, 8);  v = (t & 8)  ? (peer - v) : (v + peer);
+        peer = __shfl_xor_sync(0xffffffffu, v, 16); v = (t & 16) ? (peer - v) : (v + peer);
+        __shared__ float sh_had[256];
+        sh_had[t] = v;
+        __syncthreads();
+        peer = sh_had[t ^ 32];
+        v = ((t & 32) ? (peer - v) : (v + peer)) * 0.125f;
+    }
     float a = fabsf(v), s = v;
     for (int o = 16; o > 0; o >>= 1) {
         a = fmaxf(a, __shfl_xor_sync(0xffffffffu, a, o));
@@ -70,11 +97,19 @@ __device__ __forceinline__ void quant_x_cuerpo(const uint16_t* __restrict__ x, i
 
 extern "C" __global__ void quant_x_int8_256(const uint16_t* __restrict__ x, int8_t* __restrict__ xq,
                                             float* __restrict__ xs, float* __restrict__ xsum, int IN)
-{ quant_x_cuerpo<0>(x, xq, xs, xsum, IN); }
+{ quant_x_cuerpo<0, 0>(x, xq, xs, xsum, IN); }
 
 extern "C" __global__ void quant_x_int8_256_res(const uint16_t* __restrict__ x, int8_t* __restrict__ xq,
                                                 float* __restrict__ xs, float* __restrict__ xsum, int IN)
-{ quant_x_cuerpo<1>(x, xq, xs, xsum, IN); }
+{ quant_x_cuerpo<1, 0>(x, xq, xs, xsum, IN); }
+
+extern "C" __global__ void quant_x_had64_int8_256(const uint16_t* __restrict__ x, int8_t* __restrict__ xq,
+                                                  float* __restrict__ xs, float* __restrict__ xsum, int IN)
+{ quant_x_cuerpo<0, 1>(x, xq, xs, xsum, IN); }
+
+extern "C" __global__ void quant_x_had64_int8_256_res(const uint16_t* __restrict__ x, int8_t* __restrict__ xq,
+                                                      float* __restrict__ xs, float* __restrict__ xsum, int IN)
+{ quant_x_cuerpo<1, 1>(x, xq, xs, xsum, IN); }
 
 // Cuerpo comun: BITS 3 o 4, T tokens. Los 8 u32 de pesos int8 (w[]) se calculan una vez por lane e
 // iteracion y se reutilizan para cada token.
@@ -82,9 +117,13 @@ template <int BITS, int T, int RES>
 __device__ __forceinline__ void gemv_cuerpo(const int8_t* __restrict__ xq, const float* __restrict__ xs,
                                             const float* __restrict__ xsum, const uint8_t* __restrict__ packed,
                                             const uint16_t* __restrict__ centers, const uint16_t* __restrict__ gravity,
-                                            const uint8_t* __restrict__ sub, const uint32_t* lut,
-                                            float s_lut, float* __restrict__ out, int IN, int OUT, int NSUB)
+                                            const uint8_t* __restrict__ sub, const void* lut_v,
+                                            float s_lut, void* __restrict__ out, int IN, int OUT, int NSUB_FLAGS)
 {
+    const uint32_t* lut = reinterpret_cast<const uint32_t*>(lut_v);
+    const uint16_t* lut16 = reinterpret_cast<const uint16_t*>(lut_v);
+    const int NSUB = NSUB_FLAGS & 0xFF;
+    const bool out_bf16 = (NSUB_FLAGS & 0x100) != 0;
     const int lane = threadIdx.x & 31;
     const int g = lane >> 3, sb = lane & 7;
     const int nblk = IN >> 8;
@@ -115,46 +154,66 @@ __device__ __forceinline__ void gemv_cuerpo(const int8_t* __restrict__ xq, const
                     #pragma unroll
                     for (int k = 0; k < 5; ++k) be[k] = __byte_perm(__ldg(p + k), 0, 0x0123);   // big-endian
                     be[5] = 0;
-                    #pragma unroll
-                    for (int q = 0; q < 8; ++q) {
-                        const int bit = 20 * q, i = bit >> 5, off = bit & 31;
-                        const uint32_t v = __funnelshift_l(be[i + 1], be[i], off) >> 12;       // 20 bits
-                        w[q] = lut[v >> 10] | (lut[v & 0x3FF] << 16);
-                    }
-                } else if (BITS == 6) {
-                    // 192 B por bloque, 24 bits por cuarteto MSB-first [p1(12)|p2(12)]: 24 B por lane (alineados a 8)
-                    const uint2* p = reinterpret_cast<const uint2*>(packed) + blk * 24 + sb * 3;
-                    const uint2 a0 = __ldg(p), a1 = __ldg(p + 1), a2 = __ldg(p + 2);
-                    const uint32_t u[6] = {a0.x, a0.y, a1.x, a1.y, a2.x, a2.y};
-                    #pragma unroll
-                    for (int h = 0; h < 2; ++h) {
-                        const uint32_t w0 = u[3 * h], w1 = u[3 * h + 1], w2 = u[3 * h + 2];
-                        // 4 palabras de 24 bits (bytes b0..b11 MSB-first) = 4 cuartetos, igual que en 3b
-                        const uint32_t v[4] = {__byte_perm(w0, 0, 0x0012), __byte_perm(w0, w1, 0x0345),
-                                               __byte_perm(w1, w2, 0x0234), __byte_perm(w2, 0, 0x0123)};
                         #pragma unroll
-                        for (int k = 0; k < 4; ++k) w[4 * h + k] = lut[(v[k] >> 12) & 0xFFF] | (lut[v[k] & 0xFFF] << 16);   // el byte alto de v es basura
+                        for (int q = 0; q < 8; ++q) {
+                            const int bit = 20 * q, i = bit >> 5, off = bit & 31;
+                            const uint32_t v = __funnelshift_l(be[i + 1], be[i], off) >> 12;       // 20 bits
+                            w[q] = (uint32_t) lut16[v >> 10] | ((uint32_t) lut16[v & 0x3FF] << 16);
+                        }
+                    } else if (BITS == 6) {
+                        // 192 B por bloque, 24 bits por cuarteto MSB-first [p1(12)|p2(12)]: 24 B por lane (alineados a 8)
+                        const uint2* p = reinterpret_cast<const uint2*>(packed) + blk * 24 + sb * 3;
+                        const uint2 a0 = __ldg(p), a1 = __ldg(p + 1), a2 = __ldg(p + 2);
+                        const uint32_t u[6] = {a0.x, a0.y, a1.x, a1.y, a2.x, a2.y};
+                        #pragma unroll
+                        for (int h = 0; h < 2; ++h) {
+                            const uint32_t w0 = u[3 * h], w1 = u[3 * h + 1], w2 = u[3 * h + 2];
+                            // 4 palabras de 24 bits (bytes b0..b11 MSB-first) = 4 cuartetos, igual que en 3b
+                            const uint32_t v[4] = {__byte_perm(w0, 0, 0x0012), __byte_perm(w0, w1, 0x0345),
+                                                   __byte_perm(w1, w2, 0x0234), __byte_perm(w2, 0, 0x0123)};
+                            #pragma unroll
+                            for (int k = 0; k < 4; ++k) w[4 * h + k] = (uint32_t) lut16[(v[k] >> 12) & 0xFFF] | ((uint32_t) lut16[v[k] & 0xFFF] << 16);   // el byte alto de v es basura
+                        }
+                    } else if (BITS == 3) {
+                        const uint32_t* p = reinterpret_cast<const uint32_t*>(packed) + blk * 24 + sb * 3;
+                        const uint32_t w0 = __ldg(p), w1 = __ldg(p + 1), w2 = __ldg(p + 2);
+                        // 4 palabras de 24 bits (bytes b0..b11 MSB-first), 2 cuartetos cada una
+                        const uint32_t v0 = __byte_perm(w0, 0, 0x0012), v1 = __byte_perm(w0, w1, 0x0345);
+                        const uint32_t v2 = __byte_perm(w1, w2, 0x0234), v3 = __byte_perm(w2, 0, 0x0123);
+                        w[0] = lut[(v0 >> 12) & 0xFFF]; w[1] = lut[v0 & 0xFFF];
+                        w[2] = lut[(v1 >> 12) & 0xFFF]; w[3] = lut[v1 & 0xFFF];
+                        w[4] = lut[(v2 >> 12) & 0xFFF]; w[5] = lut[v2 & 0xFFF];
+                        w[6] = lut[(v3 >> 12) & 0xFFF]; w[7] = lut[v3 & 0xFFF];
+                    } else if (BITS == 8) {
+                        // 256 B por bloque, 32 bits por cuarteto [th1, r1, th2, r2]: 32 B por lane (2 x uint4)
+                        // Aritmetica entera fija: tabla lleva round(cos * 32512) en int16, r2 = 2*r_idx+1 in [1..511]
+                        const uint4* p = reinterpret_cast<const uint4*>(packed) + blk * 16 + sb * 2;
+                        const uint4 a0 = __ldg(p), a1 = __ldg(p + 1);
+                        const uint32_t qs[8] = {a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w};
+                        #pragma unroll
+                        for (int k = 0; k < 8; ++k) {
+                            const uint32_t q = qs[k];
+                            const uint32_t cs1 = lut[q & 0xFF], cs2 = lut[(q >> 16) & 0xFF];
+                            const int r1 = (int) (((q >> 7) & 0x1FE) | 1);
+                            const int r2 = (int) (((q >> 23) & 0x1FE) | 1);
+                            const int w0 = (r1 * (int) (int16_t) (cs1 & 0xFFFF) + 65536) >> 17;
+                            const int w1 = (r1 * (int) (int16_t) (cs1 >> 16) + 65536) >> 17;
+                            const int w2 = (r2 * (int) (int16_t) (cs2 & 0xFFFF) + 65536) >> 17;
+                            const int w3 = (r2 * (int) (int16_t) (cs2 >> 16) + 65536) >> 17;
+                            const uint32_t p01 = __byte_perm((uint32_t) w0, (uint32_t) w1, 0x0040);
+                            const uint32_t p23 = __byte_perm((uint32_t) w2, (uint32_t) w3, 0x0040);
+                            w[k] = __byte_perm(p01, p23, 0x5410);
+                        }
+                    } else {
+                        const uint4 pw = __ldg(reinterpret_cast<const uint4*>(packed) + blk * 8 + sb);
+                        const uint32_t ws[4] = {pw.x, pw.y, pw.z, pw.w};
+                        #pragma unroll
+                        for (int k = 0; k < 4; ++k) {
+                            const uint32_t v = ws[k];      // 2 cuartetos: bytes [p1 p2 | p1 p2]
+                            w[2 * k] = (uint32_t) lut16[v & 0xFF] | ((uint32_t) lut16[(v >> 8) & 0xFF] << 16);
+                            w[2 * k + 1] = (uint32_t) lut16[(v >> 16) & 0xFF] | ((uint32_t) lut16[v >> 24] << 16);
+                        }
                     }
-                } else if (BITS == 3) {
-                    const uint32_t* p = reinterpret_cast<const uint32_t*>(packed) + blk * 24 + sb * 3;
-                    const uint32_t w0 = __ldg(p), w1 = __ldg(p + 1), w2 = __ldg(p + 2);
-                    // 4 palabras de 24 bits (bytes b0..b11 MSB-first), 2 cuartetos cada una
-                    const uint32_t v0 = __byte_perm(w0, 0, 0x0012), v1 = __byte_perm(w0, w1, 0x0345);
-                    const uint32_t v2 = __byte_perm(w1, w2, 0x0234), v3 = __byte_perm(w2, 0, 0x0123);
-                    w[0] = lut[(v0 >> 12) & 0xFFF]; w[1] = lut[v0 & 0xFFF];
-                    w[2] = lut[(v1 >> 12) & 0xFFF]; w[3] = lut[v1 & 0xFFF];
-                    w[4] = lut[(v2 >> 12) & 0xFFF]; w[5] = lut[v2 & 0xFFF];
-                    w[6] = lut[(v3 >> 12) & 0xFFF]; w[7] = lut[v3 & 0xFFF];
-                } else {
-                    const uint4 pw = __ldg(reinterpret_cast<const uint4*>(packed) + blk * 8 + sb);
-                    const uint32_t ws[4] = {pw.x, pw.y, pw.z, pw.w};
-                    #pragma unroll
-                    for (int k = 0; k < 4; ++k) {
-                        const uint32_t v = ws[k];      // 2 cuartetos: bytes [p1 p2 | p1 p2]
-                        w[2 * k] = lut[v & 0xFF] | (lut[(v >> 8) & 0xFF] << 16);
-                        w[2 * k + 1] = lut[(v >> 16) & 0xFF] | (lut[v >> 24] << 16);
-                    }
-                }
                 int subi = 16;
                 if (NSUB > 0) subi = ((__ldg(sub + blk * 4 + (sb >> 1)) >> ((sb & 1) * 4)) & 0xF) + 1;
                 const float gs = s_lut * f16f(__ldg(gravity + blk)) * 0.0625f;
@@ -191,7 +250,10 @@ __device__ __forceinline__ void gemv_cuerpo(const int8_t* __restrict__ xq, const
         for (int t = 0; t < T; ++t) {
             float a = acc[t];
             for (int o = 16; o > 0; o >>= 1) a += __shfl_xor_sync(0xffffffffu, a, o);
-            if (lane == 0) out[(size_t) t * OUT + row] = a;
+            if (lane == 0) {
+                if (out_bf16) reinterpret_cast<uint16_t*>(out)[(size_t) t * OUT + row] = f32_to_bf16(a);
+                else reinterpret_cast<float*>(out)[(size_t) t * OUT + row] = a;
+            }
         }
     }
 }
@@ -206,11 +268,11 @@ __device__ __forceinline__ void construir_lut_3b(uint32_t* lut, const int8_t* __
     __syncthreads();
 }
 
-// Tabla por PUNTO (4b: 256 entradas, 5b: 1024): (r cos, r sin) en los 16 bits bajos
-__device__ __forceinline__ void construir_lut_puntos(uint32_t* lut, const int8_t* __restrict__ tabla, int n)
+// Tabla por PUNTO en uint16 (4b: 512 B, 5b: 2 KB, 6b: 8 KB): (r cos, r sin) int8 empacados
+__device__ __forceinline__ void construir_lut_puntos_u16(uint16_t* lut, const int8_t* __restrict__ tabla, int n)
 {
-    for (int i = threadIdx.x; i < n; i += blockDim.x)
-        lut[i] = (uint32_t) (uint8_t) tabla[2 * i] | ((uint32_t) (uint8_t) tabla[2 * i + 1] << 8);
+    const uint16_t* t16 = reinterpret_cast<const uint16_t*>(tabla);
+    for (int i = threadIdx.x; i < n; i += blockDim.x) lut[i] = t16[i];
     __syncthreads();
 }
 
@@ -225,22 +287,31 @@ __device__ __forceinline__ void construir_lut_2b(uint32_t* lut, const int8_t* __
     __syncthreads();
 }
 
+// 8b: 256 angulos con (cos, sin) en int16 empacados en uint32 (1 KB en smem); r se aplica en registros
+__device__ __forceinline__ void construir_lut_8b(uint32_t* lut, const int8_t* __restrict__ tabla)
+{
+    const uint32_t* t32 = reinterpret_cast<const uint32_t*>(tabla);
+    for (int i = threadIdx.x; i < 256; i += blockDim.x) lut[i] = t32[i];
+    __syncthreads();
+}
+
 #define ARGS_GEMV const int8_t* __restrict__ xq, const float* __restrict__ xs, const float* __restrict__ xsum, \
     const uint8_t* __restrict__ packed, const uint16_t* __restrict__ centers, const uint16_t* __restrict__ gravity, \
-    const uint8_t* __restrict__ sub, const int8_t* __restrict__ tabla, float s_lut, float* __restrict__ out, \
+    const uint8_t* __restrict__ sub, const int8_t* __restrict__ tabla, float s_lut, void* __restrict__ out, \
     int IN, int OUT, int NSUB
 #define PASA_GEMV xq, xs, xsum, packed, centers, gravity, sub, lut, s_lut, out, IN, OUT, NSUB
 
 // Una variante por (bits, T, RES): RES=1 -> x en dos planos int8 (valor + residuo, ver quant_x_int8_256_res); nombre gemv_int8r_v2_*.
-#define UN_KERNEL(PRE, B, T, RES, LUTN, CONSTR) \
+#define UN_KERNEL(PRE, B, T, RES, LUTT, LUTN, CONSTR) \
     extern "C" __global__ void __launch_bounds__(256) PRE##_##B##b_t##T(ARGS_GEMV) \
-    { __shared__ uint32_t lut[LUTN]; CONSTR; gemv_cuerpo<B, T, RES>(PASA_GEMV); }
+    { __shared__ LUTT lut[LUTN]; CONSTR; gemv_cuerpo<B, T, RES>(PASA_GEMV); }
 #define KERNELS_BITS(PRE, T, RES) \
-    UN_KERNEL(PRE, 2, T, RES, 256, construir_lut_2b(lut, tabla)) \
-    UN_KERNEL(PRE, 3, T, RES, 4096, construir_lut_3b(lut, tabla)) \
-    UN_KERNEL(PRE, 4, T, RES, 256, construir_lut_puntos(lut, tabla, 256)) \
-    UN_KERNEL(PRE, 5, T, RES, 1024, construir_lut_puntos(lut, tabla, 1024)) \
-    UN_KERNEL(PRE, 6, T, RES, 4096, construir_lut_puntos(lut, tabla, 4096))
+    UN_KERNEL(PRE, 2, T, RES, uint32_t, 256, construir_lut_2b(lut, tabla)) \
+    UN_KERNEL(PRE, 3, T, RES, uint32_t, 4096, construir_lut_3b(lut, tabla)) \
+    UN_KERNEL(PRE, 4, T, RES, uint16_t, 256, construir_lut_puntos_u16(lut, tabla, 256)) \
+    UN_KERNEL(PRE, 5, T, RES, uint16_t, 1024, construir_lut_puntos_u16(lut, tabla, 1024)) \
+    UN_KERNEL(PRE, 6, T, RES, uint16_t, 4096, construir_lut_puntos_u16(lut, tabla, 4096)) \
+    UN_KERNEL(PRE, 8, T, RES, uint32_t, 256, construir_lut_8b(lut, tabla))
 #define KERNELS_T(T) KERNELS_BITS(gemv_int8_v2, T, 0) KERNELS_BITS(gemv_int8r_v2, T, 1)
 
 KERNELS_T(1)
