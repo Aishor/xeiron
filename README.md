@@ -60,6 +60,7 @@ Quantizing image models is the core of the project. Around it, the repository co
 | What | What it is for | Start here |
 |---|---|---|
 | **ComfyUI plugin** | run the `.xeiron` image models inside ComfyUI | [ComfyUI](#comfyui) |
+| **Forge** | build your own `.xeiron` from the original model: calibration, polar quantization, bit allocation and writing, with the recipes used for the published files (unsigned output) | [The forge](docs/forge.md) |
 | **Local LLM server** | serve `.xeiron` language models through an OpenAI-compatible API (also Ollama-style and WebSocket), so your editor or chat client can use a model running on your GPU | [Local LLM server](docs/local-llm-server.md) |
 | **MCP server** | let an AI agent such as Claude Code call your local models as tools (13 tools: chat, delegate a task on files, load models, telemetry, agents...) | [MCP, agent and panel](docs/mcp-agent-panel.md) |
 | **Local coding agent** | a small agent on your local model that reads, edits and tests code in one folder, with persistent memory | [MCP, agent and panel](docs/mcp-agent-panel.md#the-local-agent) |
@@ -75,7 +76,7 @@ All of this was tried on one RTX 5070 Ti (16 GB) under Windows; the pages say ex
 - **Adaptive bit allocation.** Bits are not spread evenly: tensors that affect the output more get more of them, based on measured sensitivity.
 - **Decoding on the GPU.** Blocks are rebuilt when the computation needs them.
 
-These are third-party models compressed after training, not models trained from scratch. This repository contains the inference side only; the tool that builds `.xeiron` files is not included.
+These are third-party models compressed after training, not models trained from scratch. This repository contains both sides: inference, and the [forge](docs/forge.md) that builds `.xeiron` files from the original models. The forge produces unsigned files; the signing key stays with the author.
 
 ### Results
 
@@ -320,10 +321,10 @@ Not tested yet: Cline against the 27B model, installing the `.mcpb` bundle in a 
 | Folder | Contents |
 |---|---|
 | `nucleo/` | `.xeiron` reader, GPU kernels and inference tools |
-| `scripts-transformer/` | per model: download, inference, comparison tribunal and reports |
+| `scripts-transformer/` | per model: download, forge (`convert/`), inference, comparison tribunal and reports |
 | `scripts/` | `.xeiron` verifier |
 | `mcp_server/` | MCP server, local agent and monitoring panel |
-| `docs/` | pages for the LLM server, MCP/agent/panel and text encoders |
+| `docs/` | pages for the forge, the LLM server, MCP/agent/panel and text encoders |
 | `Plugin_ComfyUI/` | ComfyUI nodes and workflows |
 | `models/`, `models-export/` | where original models and `.xeiron` files go (not versioned) |
 | `models-work/` | prompts and embeddings |
@@ -397,6 +398,7 @@ Cuantizar modelos de imagen es el núcleo del proyecto. A su alrededor, el repos
 | Qué | Para qué sirve | Por dónde empezar |
 |---|---|---|
 | **Plugin de ComfyUI** | ejecutar los modelos de imagen `.xeiron` dentro de ComfyUI | [ComfyUI](#comfyui) |
+| **Forja** | crear tus propios `.xeiron` a partir del modelo original: calibración, cuantización polar, reparto de bits y escritura, con las recetas de los ficheros publicados (salida sin firmar) | [La forja](docs/forge.md#espanol) |
 | **Servidor local de LLM** | servir modelos de lenguaje `.xeiron` con una API compatible con OpenAI (también estilo Ollama y WebSocket), para que tu editor o tu cliente de chat use un modelo que corre en tu GPU | [Servidor local de LLM](docs/local-llm-server.md#espanol) |
 | **Servidor MCP** | dejar que un agente de IA como Claude Code llame a tus modelos locales como herramientas (13 herramientas: chat, delegar una tarea sobre archivos, cargar modelos, telemetría, agentes...) | [MCP, agente y panel](docs/mcp-agent-panel.md#espanol) |
 | **Agente local de programación** | un agente pequeño sobre tu modelo local que lee, edita y prueba código en una carpeta, con memoria permanente | [MCP, agente y panel](docs/mcp-agent-panel.md#el-agente-local) |
@@ -412,7 +414,7 @@ Todo esto se probó en una RTX 5070 Ti (16 GB) con Windows; las páginas dicen e
 - **Reparto de bits adaptativo.** Los bits no se reparten por igual: los tensores que más afectan a la salida reciben más, según su sensibilidad medida.
 - **Descodificación en la GPU.** Los bloques se reconstruyen cuando el cálculo los necesita.
 
-Son modelos de terceros comprimidos después de su entrenamiento, no modelos entrenados desde cero. Este repositorio contiene solo la parte de inferencia; la herramienta que crea los `.xeiron` no está incluida.
+Son modelos de terceros comprimidos después de su entrenamiento, no modelos entrenados desde cero. Este repositorio contiene las dos partes: la inferencia y la [forja](docs/forge.md#espanol) que crea los `.xeiron` a partir de los modelos originales. La forja produce ficheros sin firmar; la clave de firma es solo del autor.
 
 ### Resultados
 
@@ -657,10 +659,10 @@ Sin probar todavía: Cline contra el modelo de 27B, instalar el paquete `.mcpb` 
 | Carpeta | Contenido |
 |---|---|
 | `nucleo/` | lector `.xeiron`, kernels de GPU y herramientas de inferencia |
-| `scripts-transformer/` | por modelo: descarga, inferencia, tribunal de comparación e informes |
+| `scripts-transformer/` | por modelo: descarga, forja (`convert/`), inferencia, tribunal de comparación e informes |
 | `scripts/` | verificador de `.xeiron` |
 | `mcp_server/` | servidor MCP, agente local y panel de monitorización |
-| `docs/` | páginas del servidor de LLM, MCP/agente/panel y codificadores de texto |
+| `docs/` | páginas de la forja, el servidor de LLM, MCP/agente/panel y codificadores de texto |
 | `Plugin_ComfyUI/` | nodos y workflows de ComfyUI |
 | `models/`, `models-export/` | donde van los modelos originales y los `.xeiron` (no se versionan) |
 | `models-work/` | prompts y embeddings |
