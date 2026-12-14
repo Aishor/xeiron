@@ -13,7 +13,7 @@
 
 **Large image models, smaller weights, rebuilt on the GPU while they compute.**
 
-**Web: [xeiron.dev](https://xeiron.dev)** · Paper: [PDF](paper/xeiron-paper-v1-en.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Weights: [Z-Image-Turbo](https://huggingface.co/xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/xeiron/krea2-turbo-xeiron) · [Quick start](#quick-start-windows) · [See the evaluation](#see-the-evaluation-without-a-gpu) · [Check it yourself](#check-it-yourself) · [Ko-fi](https://ko-fi.com/xeiron)
+**Web: [xeiron.dev](https://xeiron.dev)** · Paper: [PDF](paper/xeiron-paper-v1-en.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Weights: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Quick start](#quick-start-windows) · [See the evaluation](#see-the-evaluation-without-a-gpu) · [Check it yourself](#check-it-yourself) · [Ko-fi](https://ko-fi.com/xeiron)
 
 #### About 4 bits
 
@@ -50,6 +50,14 @@ XEIRON stores the transformer weights of large image models in far fewer bits an
 
 - **XEIRON** is the architecture: the quantization scheme, the bit allocation and the inference engine (Triton kernels and int8 GEMM on tensor cores).
 - **`.xeiron`** is the file format that holds the quantized weights.
+
+### What else is in this repository
+
+The core of the project is the quantization of image models (everything above). Around it, the repository also contains:
+
+- **ComfyUI plugin** to run the `.xeiron` image models: [ComfyUI](#comfyui).
+- **Local LLM server** with an OpenAI-compatible API, plus an **MCP server**, a **local coding agent with memory** and a monitoring panel: [Local server (LLM)](#local-server-llm).
+- **Qwen3-4B and Qwen3-VL-4B** as `.xeiron` text encoders, which can also be run on their own: [Text encoders](#qwen3-4b-and-qwen3-vl-4b-text-encoders).
 
 ### How it works
 
@@ -110,8 +118,8 @@ Full reports, images and per-prompt data are in the `evaluation-5090` folder of 
 
 | Model | Original model | `.xeiron` files (Hugging Face) | Weight license |
 |---|---|---|---|
-| Z-Image-Turbo | [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) | [xeiron/z-image-turbo-xeiron](https://huggingface.co/xeiron/z-image-turbo-xeiron) | Apache-2.0 |
-| Krea-2-Turbo | [krea/Krea-2-Turbo](https://huggingface.co/krea/Krea-2-Turbo) | [xeiron/krea2-turbo-xeiron](https://huggingface.co/xeiron/krea2-turbo-xeiron) | Krea 2 Community License |
+| Z-Image-Turbo | [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) | [xeiron/z-image-turbo-xeiron](https://huggingface.co/Xeiron/z-image-turbo-xeiron) | Apache-2.0 |
+| Krea-2-Turbo | [krea/Krea-2-Turbo](https://huggingface.co/krea/Krea-2-Turbo) | [xeiron/krea2-turbo-xeiron](https://huggingface.co/Xeiron/krea2-turbo-xeiron) | Krea 2 Community License |
 
 These are modified, unofficial versions, not affiliated with or endorsed by the original authors. Each `.xeiron` contains the **transformer only**: the text encoder, VAE and scheduler come from the original model.
 
@@ -343,7 +351,7 @@ For a commercial license, use in closed software or consulting: xeiron.forge@gma
 
 **Modelos de imagen grandes, con pesos más pequeños, reconstruidos en la GPU mientras calculan.**
 
-**Web: [xeiron.dev](https://xeiron.dev/?lang=es)** · Paper: [PDF](paper/xeiron-paper-v1-es.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Pesos: [Z-Image-Turbo](https://huggingface.co/xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/xeiron/krea2-turbo-xeiron) · [Inicio rápido](#inicio-rápido-windows) · [Ver la evaluación](#ver-la-evaluación-sin-gpu) · [Compruébalo tú mismo](#compruébalo-tú-mismo) · [Ko-fi](https://ko-fi.com/xeiron)
+**Web: [xeiron.dev](https://xeiron.dev/?lang=es)** · Paper: [PDF](paper/xeiron-paper-v1-es.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Pesos: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Inicio rápido](#inicio-rápido-windows) · [Ver la evaluación](#ver-la-evaluación-sin-gpu) · [Compruébalo tú mismo](#compruébalo-tú-mismo) · [Ko-fi](https://ko-fi.com/xeiron)
 
 #### Unos 4 bits
 
@@ -380,6 +388,14 @@ XEIRON guarda los pesos del transformer de modelos de imagen grandes en muchos m
 
 - **XEIRON** es la arquitectura: el esquema de cuantización, el reparto de bits y el motor de inferencia (kernels Triton y GEMM int8 en tensor cores).
 - **`.xeiron`** es el formato de fichero que contiene los pesos cuantizados.
+
+### Qué más hay en este repositorio
+
+El núcleo del proyecto es la cuantización de modelos de imagen (todo lo anterior). A su alrededor, el repositorio contiene también:
+
+- **Plugin de ComfyUI** para ejecutar los modelos de imagen `.xeiron`: [ComfyUI](#comfyui).
+- **Servidor local de LLM** con API compatible con OpenAI, más un **servidor MCP**, un **agente local de programación con memoria** y un panel de monitorización: [Servidor local (LLM)](#servidor-local-llm).
+- **Qwen3-4B y Qwen3-VL-4B** como codificadores de texto `.xeiron`, que también se pueden ejecutar por separado: [Codificadores de texto](#qwen3-4b-y-qwen3-vl-4b-codificadores-de-texto).
 
 ### Cómo funciona
 
@@ -440,8 +456,8 @@ Los informes completos, las imágenes y los datos por prompt están en la carpet
 
 | Modelo | Modelo original | Ficheros `.xeiron` (Hugging Face) | Licencia de los pesos |
 |---|---|---|---|
-| Z-Image-Turbo | [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) | [xeiron/z-image-turbo-xeiron](https://huggingface.co/xeiron/z-image-turbo-xeiron) | Apache-2.0 |
-| Krea-2-Turbo | [krea/Krea-2-Turbo](https://huggingface.co/krea/Krea-2-Turbo) | [xeiron/krea2-turbo-xeiron](https://huggingface.co/xeiron/krea2-turbo-xeiron) | Krea 2 Community License |
+| Z-Image-Turbo | [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) | [xeiron/z-image-turbo-xeiron](https://huggingface.co/Xeiron/z-image-turbo-xeiron) | Apache-2.0 |
+| Krea-2-Turbo | [krea/Krea-2-Turbo](https://huggingface.co/krea/Krea-2-Turbo) | [xeiron/krea2-turbo-xeiron](https://huggingface.co/Xeiron/krea2-turbo-xeiron) | Krea 2 Community License |
 
 Son versiones modificadas y no oficiales, sin relación ni respaldo de los autores originales. Cada `.xeiron` contiene **solo el transformer**: el text encoder, el VAE y el scheduler salen del modelo original.
 
