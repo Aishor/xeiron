@@ -220,7 +220,6 @@ Ejemplos:
                         help="Apaga el GEMM int8 del prefill (XEIRON_GEMM_INT8=0): vuelve a la ruta bf16")
     parser.add_argument("--thinking", action="store_true", help="Activa el razonamiento <think> de Qwen3 (apagado por defecto)")
     parser.add_argument("--no-panel", action="store_true", help="No levantar el panel web ni abrir el navegador")
-    parser.add_argument("--no-studio", action="store_true", help="No montar ni abrir la interfaz web")
     args = parser.parse_args()
 
     # Construir configuración (CLI > env > defaults)
@@ -286,14 +285,6 @@ Ejemplos:
             sys.exit(1)
 
     app = create_app(config)
-    if not args.no_studio:
-        try:
-            from nucleo.transformer.server import studio_auto
-            studio_montado = studio_auto.montar_studio(app)
-            print(f"[*] {studio_auto.abrir_si_procede(config.host, config.port, studio_montado)}")
-        except Exception as e:
-            print(f"[!] No se pudo montar la interfaz web: {e}")
-
     # Arrancar con uvicorn
     import uvicorn
     print(f"[*] Arrancando servidor en http://{config.host}:{config.port}")

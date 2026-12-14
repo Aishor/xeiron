@@ -52,9 +52,6 @@ REM -- Panel web (http://127.0.0.1:8765): por defecto se levanta con el servidor
 REM    desactiva desde el propio panel (configs\panel.json); si descomentas estas lineas, mandan sobre el panel --
 REM set "XEIRON_PANEL=0"
 REM set "XEIRON_PANEL_NAVEGADOR=0"
-REM -- la interfaz web integrado en http://127.0.0.1:8080/studio/ (configs\studio.json o entorno) --
-REM set "XEIRON_STUDIO=1"
-REM set "XEIRON_STUDIO_NAVEGADOR=0"
 REM set "XEIRON_API_KEY=mi-clave-secreta"
 REM set "XEIRON_THINKING=1"
 
