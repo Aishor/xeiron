@@ -364,3 +364,144 @@ def transmutar_gptq_polar(
         "sqnr_db": 10.0 * math.log10(max(sq_orig, 1e-12) / max(sq_diff, 1e-12)), "cos_sim": 0.0, "mem_bytes": mem,
         "act_scale": None, "hadamard_group": had, "afinado": info,
     }
+
+
+def _hadamard_para_ancho(K: int, grupo: int) -> int:
+    """Mayor grupo de Hadamard (potencia de 2, >= 16 y <= grupo) que divide a K; 0 si no hay."""
+    while grupo >= 16:
+        if K % grupo == 0:
+            return grupo
+        grupo //= 2
+    return 0
+
+
+@torch.no_grad()
+def transmutar_gptq_polar_flujo(
+    W_target: torch.Tensor,
+    H: torch.Tensor,
+    bits: int = 4,
+    block_size: int = 256,
+    sub_blocks: int = 8,
+    asym: bool = True,
+    percdamp: float = 0.01,
+    dr: int = 1,
+    dt: int = 2,
+    compensar: bool = True,
+    act_order: bool = True,
+    hadamard_group: int = 0,
+    device: Optional[str] = None,
+    damp_modo: str = "media",
+) -> Dict:
+    """Como transmutar_gptq_polar, para anchos K que NO son multiplos de block_size (torres de vision: 1152, 4304).
+
+    El formato trocea en bloques el tensor aplanado por filas, asi que aqui un bloque cruza filas: el centro y la escala de anillo
+    dependen de (fila, plano) y se leen de un mapa en vez de por panel. Formato y decodificador sin cambios. Los parametros de bloque
+    se fijan siempre con los pesos originales (grupos estaticos). `hadamard_group` baja al mayor grupo que divide a K."""
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    M, K = W_target.shape
+    if K % 4 or block_size % 4:
+        raise ValueError(f"K={K} y block_size={block_size} deben ser multiplos de 4 (un cuarteto no puede cruzar filas)")
+    if sub_blocks not in (0, 2, 4, 8, 16) or (sub_blocks and (block_size // 4) % sub_blocks):
+        raise ValueError(f"sub_blocks={sub_blocks} no valido para block_size={block_size}")
+    r_bits, th_bits, generico = _repartos(bits, asym)
+    TH_N, R_N = 1 << th_bits, 1 << r_bits
+    TH_STEP, TH_BASE = _DOS_PI / TH_N, -_PI + _PI / TH_N
+    R_STEP, R_BASE = 1.0 / R_N, 0.5 / R_N
+    th_tab = TH_BASE + torch.arange(TH_N, device=device, dtype=torch.float32) * TH_STEP
+    cos_t, sin_t = torch.cos(th_tab), torch.sin(th_tab)
+
+    W0 = W_target.to(device=device, dtype=torch.float32).clone()
+    Hd = H.to(device=device, dtype=torch.float32).clone()
+    had = _hadamard_para_ancho(K, hadamard_group)
+    if had:
+        W0 = _rotar_hadamard_2d(W0, had)
+        Hd = _rotar_hadamard_2d(_rotar_hadamard_2d(Hd, had).T.contiguous(), had).T.contiguous()
+    muertos = torch.diag(Hd) == 0
+    if muertos.any():
+        W0[:, muertos] = 0.0
+
+    # parametros por bloque del flujo aplanado -> mapa (fila, plano)
+    N, NPL_T = M * K, K // 2
+    pad = (block_size - N % block_size) % block_size
+    plano = torch.cat([W0.reshape(-1), torch.zeros(pad, device=device)]).view(-1, block_size)
+    NB = plano.shape[0]
+    centro, grav, g_anillo, nib = _parametros_bloque(plano, sub_blocks, True, 1.0)
+    nr = sub_blocks if sub_blocks else 1
+    pesos_anillo = block_size // nr
+    pos = torch.arange(0, N, 2, device=device)                     # primer peso de cada plano
+    cen_m = centro.view(-1)[pos // block_size].view(M, NPL_T)
+    g_m = g_anillo.reshape(NB, nr).reshape(-1)[pos // pesos_anillo].view(M, NPL_T)
+    del plano, pos
+
+    if act_order:
+        dH = torch.diag(Hd)
+        orden = torch.argsort(dH[0::2] + dH[1::2], descending=True)
+    else:
+        orden = torch.arange(NPL_T, device=device)
+    colperm = torch.stack([2 * orden, 2 * orden + 1], dim=1).reshape(-1)
+    Wc = W0[:, colperm].clone()
+    U = cholesky_hinv(Hd[colperm][:, colperm], percdamp, damp_modo)
+    orden_l = orden.tolist()
+    idx_th = torch.zeros((M, NPL_T), dtype=torch.int32, device=device)
+    idx_r = torch.zeros((M, NPL_T), dtype=torch.int32, device=device)
+    Wq = torch.empty_like(W0)
+    offs_dr = torch.arange(-dr, dr + 1, device=device).view(-1, 1, 1)
+    offs_dt = torch.arange(-dt, dt + 1, device=device).view(1, -1, 1)
+    ar = torch.arange(M, device=device)
+    paso = block_size // 2
+
+    for t0 in range(0, NPL_T, paso):                # lote perezoso; el ultimo puede ser mas corto
+        t1 = min(t0 + paso, NPL_T)
+        c0, c1 = 2 * t0, 2 * t1
+        Err = torch.zeros((M, c1 - c0), device=device)
+        for t in range(t0, t1):
+            o, j, jl = orden_l[t], 2 * t, 2 * (t - t0)
+            cen, g = cen_m[:, o], g_m[:, o]
+            a, b = Wc[:, j] - cen, Wc[:, j + 1] - cen
+            r = (torch.sqrt(a * a + b * b) / g).clamp(max=1.0)
+            it0 = torch.clamp(torch.round((torch.atan2(b, a) - TH_BASE) / TH_STEP), 0, TH_N - 1).long()
+            ir0 = torch.clamp(torch.round((r - R_BASE) / R_STEP), 0, R_N - 1).long()
+            ir_b, it_b = torch.broadcast_tensors(torch.clamp(ir0.view(1, 1, -1) + offs_dr, 0, R_N - 1),
+                                                 (it0.view(1, 1, -1) + offs_dt) % TH_N)
+            cr = g * (R_BASE + ir_b.float() * R_STEP)
+            u11, u12, u22 = U[j, j], U[j, j + 1], U[j + 1, j + 1]
+            E1 = (a - cr * cos_t[it_b]) / u11
+            E2 = ((b - cr * sin_t[it_b]) - E1 * u12) / u22
+            mejor = (E1 * E1 + E2 * E2).view(-1, M).argmin(dim=0)
+            sel_r, sel_t = ir_b.reshape(-1, M)[mejor, ar], it_b.reshape(-1, M)[mejor, ar]
+            idx_r[:, o], idx_th[:, o] = sel_r.to(torch.int32), sel_t.to(torch.int32)
+            rq = g * (R_BASE + sel_r.float() * R_STEP)
+            Q1, Q2 = cen + rq * cos_t[sel_t], cen + rq * sin_t[sel_t]
+            Wq[:, 2 * o], Wq[:, 2 * o + 1] = Q1, Q2
+            if compensar:
+                Ea = (Wc[:, j] - Q1) / u11
+                Eb = ((Wc[:, j + 1] - Q2) - Ea * u12) / u22
+                Err[:, jl], Err[:, jl + 1] = Ea, Eb
+                if j + 2 < c1:
+                    Wc[:, j + 2:c1] -= Ea.unsqueeze(1) * U[j, j + 2:c1] + Eb.unsqueeze(1) * U[j + 1, j + 2:c1]
+        if compensar and c1 < K:
+            Wc[:, c1:] -= Err @ U[c0:c1, c1:]
+
+    info = {}
+    if os.environ.get("XEIRON_GPTQ_DEBUG") == "1":
+        info["_Wq"], info["_W0"], info["_H"] = Wq, W0, Hd
+    relleno = torch.zeros(pad // 2, dtype=torch.int32, device=device)
+    th_q = torch.cat([idx_th.view(-1), relleno]).view(NB, block_size // 4, 2)
+    r_q = torch.cat([idx_r.view(-1), relleno]).view(NB, block_size // 4, 2)
+    packed = _empaquetar_indices(th_q[:, :, 0], r_q[:, :, 0], th_q[:, :, 1], r_q[:, :, 1], bits, block_size, block_size * bits // 8,
+                                 r_bits, th_bits, generico).cpu()
+    sub_out = None
+    if sub_blocks:
+        n8 = nib.reshape(NB, sub_blocks).to(torch.uint8)
+        sub_out = (n8[:, 0::2] | (n8[:, 1::2] << 4)).cpu()
+    sq_diff, sq_orig = (Wq - W0).pow(2).sum().item(), W0.pow(2).sum().item()
+    return {
+        "tipo": f"clifford_polar_w{bits}" + ("a" if generico else "") + (f"_sub{sub_blocks}" if sub_blocks else ""),
+        "sub_scales": sub_out, "sub_blocks": sub_blocks, "ponderado": False, "packed_bytes": packed,
+        "centers": centro.reshape(-1).half().cpu(), "gravity": grav.reshape(-1).half().cpu(), "shape": [M, K],
+        "block_size": block_size, "pad_len": pad, "bits": bits, "mse_quant": sq_diff / N,
+        "sqnr_db": 10.0 * math.log10(max(sq_orig, 1e-12) / max(sq_diff, 1e-12)),
+        "cos_sim": torch.nn.functional.cosine_similarity(Wq.reshape(-1), W0.reshape(-1), dim=0).item(),
+        "mem_bytes": packed.numel() + NB * 4 + (sub_out.numel() if sub_out is not None else 0),
+        "act_scale": None, "hadamard_group": had, "afinado": info,
+    }

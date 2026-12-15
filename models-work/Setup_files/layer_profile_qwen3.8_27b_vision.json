@@ -1,0 +1,11 @@
+{
+  "global": {
+    "mode": "auto",
+    "target_bits": 8.0
+  },
+  "layers": {
+    "pos_embed": {
+      "mode": "bypass"
+    }
+  }
+}

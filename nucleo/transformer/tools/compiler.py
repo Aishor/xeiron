@@ -88,7 +88,7 @@ def _cargar_calibracion(calib_path: Optional[str]) -> Dict[str, torch.Tensor]:
     if not os.path.exists(calib_path):
         raise FileNotFoundError(
             f"Se declaro --calib pero el archivo NO existe: {calib_path}\n"
-            f"    Genera la calibracion con calibrar.bat / calibrar_activaciones.py,\n"
+            f"    Genera la calibracion con calibrar.bat (modelos de imagen),\n"
             f"    o deja CALIB_PATH vacio en el .bat para forjar sin calibrar a proposito."
         )
     data = torch.load(calib_path, map_location="cpu", weights_only=True)
@@ -944,9 +944,10 @@ def compilar_modelo_clifford_variante(
                             _kw_anillos["h_canal"] = _h_t
                             _kw_anillos["h_rotado"] = bool(h_tensor)
                     _H_gptq = None
-                    if gptq and not usar_hexagonal and act_scale is None and len(shape) == 2 and shape[1] % block_size == 0:
-                        _mg = _RE_GRUPO.match(k)
-                        _ml = None if _mg else _RE_GRUPO_LLM.match(k)
+                    _alineado = len(shape) == 2 and shape[1] % block_size == 0   # si no, solo la vision: transmutar_gptq_polar_flujo
+                    if gptq and not usar_hexagonal and act_scale is None and len(shape) == 2 and shape[1] % 4 == 0:
+                        _mg = _RE_GRUPO.match(k) if _alineado else None
+                        _ml = None if (_mg or not _alineado) else _RE_GRUPO_LLM.match(k)
                         _mv = None if (_mg or _ml) else _RE_GRUPO_VIS.match(k)
                         if _mg:
                             _H_gptq = _gptq_h_de(_mg.group(1), _GRUPO_DE[_mg.group(2)])
@@ -957,9 +958,9 @@ def compilar_modelo_clifford_variante(
                         if _H_gptq is not None and _H_gptq.shape[0] != shape[1]:
                             _H_gptq = None
                     if _H_gptq is not None:
-                        from nucleo.transformer.tools.codec_afinado import transmutar_gptq_polar
+                        from nucleo.transformer.tools.codec_afinado import transmutar_gptq_polar, transmutar_gptq_polar_flujo
                         _t_g = time.time()
-                        res = transmutar_gptq_polar(
+                        res = (transmutar_gptq_polar if _alineado else transmutar_gptq_polar_flujo)(
                             tensor_base, _H_gptq, bits=bits_int, block_size=block_size, sub_blocks=_sub_t or 0,
                             asym=bool(asimetrico), hadamard_group=gptq["hadamard"], act_order=gptq["act_order"],
                             percdamp=gptq["damp"], damp_modo=gptq.get("damp_modo", "media"),

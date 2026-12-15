@@ -13,7 +13,7 @@ The `.xeiron` files published on Hugging Face were made with the tools in this r
 3. **Bit allocation.** A *layer profile* (`models-work/Setup_files/layer_profile_*.json`) says how many bits each tensor gets, based on measured sensitivity, so important tensors get more. At 4 and 6 bits the recipe also uses an asymmetric split and nested rings, and the calibration weights the quantization error by the real signal (the *weighted encoder*).
 4. **Writing.** The compiler writes the `.xeiron` file with a per-layer quality certificate (error and SQNR in dB) embedded in its index.
 
-Recipes in this repository: **v4** for 4 and 6 bits (everything above) and **v2** for 8 bits (sensitivity-based allocation only). Both are the ones used for the published files of Z-Image-Turbo and Krea-2-Turbo.
+Recipes in this repository: **v4** for 4 and 6 bits (everything above) and **v2** for 8 bits (sensitivity-based allocation only), run by `forge.bat`. The published image-model files (`A4-S` to `A8-S`) use the later **v5-gptq** recipe, which adds a GPTQ-style compensation by planes with the full input covariance of each block, a Hadamard rotation of 64 and act-order. It takes two steps per model, `calibrar-gptq.bat` (captures `H` for every block with the BF16 model) and `forja-gptq-lote.bat` (forges the nine variants `A4-S` to `A8-S` and `A4-L` to `A7-L`), with the bit maps in `models-work/Setup_files/lote_zit` and `lote_krea` (Krea-2-Turbo). `forge.bat` is the simpler path and does not reproduce the published files bit for bit.
 
 ## Requirements
 
@@ -41,6 +41,34 @@ scripts-transformer\z-image-turbo\convert\forge.bat
 
 The compiler prints the average bits per weight of each file. The published names (`A4-S`, `A4-L`, ...) come from that number: `A<n>` is its integer part, and `S` and `L` are the lower and upper half of the step. Rename your files if you want the same convention. The tribunal looks for files with the published names, so rename yours that way before comparing; the other tools take the path of any `.xeiron`.
 
+## Forging language models (Qwen3.8-27B and the Qwen3-4B text encoder)
+
+Language models use the same compiler but another calibration: instead of generating images, the forge records the inputs of every linear layer on **text** (for the Qwen3-4B that feeds Z-Image-Turbo, on image prompts). The production recipe is a GPTQ-style compensation by planes with the full input covariance of each layer (`H`), a Hadamard rotation of 64, act-order, blocks of 256, asymmetric split, 8 nested rings and a weighted encoder; the embeddings and `lm_head` have no `H` and use the weighted encoder alone.
+
+Scripts: `scripts-transformer/Qwen3.8-27B/convert/` and `scripts-transformer/qwen3-4b/convert/`. Bit maps and profiles: `models-work/Setup_files/` (`layer_profile_qwen3*.json` and the `*tensor_bits*` / `llm_bits_*` files they point to).
+
+**Qwen3.8-27B**, in this order:
+
+1. Get the text part of the model into `models/Qwen3.8-27B-text` (`nucleo/transformer/tools/extraer_qwen_texto.py`); the vision tower is forged from the full model, which the scripts expect in `models/Qwen3.8-27B-vision`.
+2. Build a calibration text with one sample per line (`extraer_calib_texto.py` does it from a conversation dataset in Parquet) and forge a provisional `.xeiron` of the model with `compiler.py`, without calibration. It is only the activation provider: the BF16 model (about 54 GB) does not fit in 16 GB.
+3. With that provisional file, capture the per-channel importance without rotation (`capturar_activaciones_llm_h.py`, which `forge_a3l_gptq.bat` and `forge_a4_a8.bat` read as `qwen3.8_27b_h_calib_sinrot.pt`) and the full `H` matrices (`capturar_h_llm_xeiron.py`, folder `models-work/calibracion/q27/H_calib`). The docstring of each tool has its command.
+4. Forge the text: `forge_a3l_gptq.bat` (A3-L) and `forge_a4_a8.bat` (A4-S to A8-S, and A4-L).
+5. Forge the MTP layer with `forge_mtp.bat` and the vision tower with `forge_vision.bat` (4, 6 and 8 bits, calibrated with 150 images and checked with 25 different ones).
+6. `integrar_mtp_todas.bat` and `crear_unicos.bat` copy the bytes of text, MTP and vision into **one file** per variant and check that every tensor is identical to its source. See [Qwen3.8-27B](qwen3.8-27b.md).
+
+**Qwen3-4B for Z-Image-Turbo:** `calibrar-h-imagen.bat` (image prompts; it forges a provisional file and captures the importance by itself), then `forge_a6s_a8s.bat` and `forge_nuevas.bat`. These two need the full `H` matrices of the dense BF16 model in `models-work/calibracion/H_llm_mix`, which `capturar_h_llm_completa.py` produces (its docstring has the command). At the end of each forge they call `publicar_variante_xeiron.py`, which moves the file to `models-export/` with the name read from its index, and `ppl_estilo_llama.py` for the perplexity.
+
+**A bit map for a new model.** The per-tensor bit allocation (VBR) comes from measuring the sensitivity of each tensor: `sc_measure_z_image.py` and `sc_rfn_probe_z_image.py` (the latter with `sondas_pipeline.py`) measure it for diffusion models and `sc_measure_qwen_llm.py` for language models, and `sc_optimize_weightspace.py` and `sc_optimize_z_image_rings.py` turn the measurements into the `tensor_bits` files that the profiles point to. They are heavy GPU jobs and were not re-run from this repository.
+
+What is **not** included or **not** verified for language models:
+
+- The recipe of the published `A3-S` and `A3-G16` files is not among the scripts: only the bit maps of A3-L, A4-L and A4-S to A8-S are included.
+- The perplexity checks (`ppl_estilo_llama.py`) need a text of your own: put it in `models-work/ppl/corpus_ppl.txt`. The text used for the published numbers is not in the repository, so you will not get exactly the same perplexity.
+- The text encoder of Krea-2-Turbo (Qwen3-VL-4B) is not forged by these scripts.
+- None of these scripts has been re-run from this repository, and the files they produce are unsigned.
+
+For a complete step-by-step manual written as a prompt for an AI assistant, see [forge-master-prompt_eng.md](forge-master-prompt_eng.md).
+
 ## About signatures
 
 The files published by the project are signed with the author's key, and the public key is in the README. **Your files are not signed**, and this repository does not include the signing tool. An unsigned `.xeiron` loads and runs exactly the same: the reader only notes that it has no signature, and `xeiron.py verificar` still checks its full integrity (hash of the index and of the data). A file of yours can never pass as one of the published files, because the signature will not match.
@@ -64,7 +92,7 @@ Los `.xeiron` publicados en Hugging Face se hicieron con las herramientas de est
 3. **Reparto de bits.** Un *perfil de capas* (`models-work/Setup_files/layer_profile_*.json`) dice cuántos bits recibe cada tensor según su sensibilidad medida, así los tensores importantes reciben más. A 4 y 6 bits la receta usa además un reparto asimétrico y anillos anidados, y la calibración pondera el error de cuantización con la señal real (el *codificador ponderado*).
 4. **Escritura.** El compilador escribe el `.xeiron` con un certificado de calidad por capa (error y SQNR en dB) embebido en su índice.
 
-Recetas de este repositorio: **v4** para 4 y 6 bits (todo lo anterior) y **v2** para 8 bits (solo reparto por sensibilidad). Son las usadas en los ficheros publicados de Z-Image-Turbo y Krea-2-Turbo.
+Recetas de este repositorio: **v4** para 4 y 6 bits (todo lo anterior) y **v2** para 8 bits (solo reparto por sensibilidad), que ejecuta `forge.bat`. Los ficheros publicados de los modelos de imagen (`A4-S` a `A8-S`) usan la receta posterior **v5-gptq**, que añade una compensación tipo GPTQ por planos con la covarianza completa de la entrada de cada bloque, rotación de Hadamard de 64 y act-order. Lleva dos pasos por modelo, `calibrar-gptq.bat` (captura la `H` de cada bloque con el modelo BF16) y `forja-gptq-lote.bat` (forja las nueve variantes `A4-S` a `A8-S` y `A4-L` a `A7-L`), con los mapas de bits en `models-work/Setup_files/lote_zit` y `lote_krea` (Krea-2-Turbo). `forge.bat` es el camino sencillo y no reproduce bit a bit los ficheros publicados.
 
 ## Requisitos
 
@@ -91,6 +119,34 @@ scripts-transformer\z-image-turbo\convert\forge.bat
 4. Comprueba un fichero con `scripts-transformer\z-image-turbo\convert\inspect_xeiron.bat models-export\z_image_turbo\z_image_turbo_4b.xeiron`. Muestra la cabecera, la comprobación de integridad y el certificado de calidad.
 
 El compilador imprime el promedio de bits por peso de cada fichero. Los nombres publicados (`A4-S`, `A4-L`, ...) salen de ese número: `A<n>` es su parte entera, y `S` y `L` son la mitad inferior y la superior del escalón. Renombra tus ficheros si quieres la misma convención. El tribunal busca los ficheros con los nombres publicados, así que renombra los tuyos así antes de comparar; las demás herramientas aceptan la ruta de cualquier `.xeiron`.
+
+## Forjar modelos de lenguaje (Qwen3.8-27B y el codificador de texto Qwen3-4B)
+
+Los modelos de lenguaje usan el mismo compilador pero otra calibración: en vez de generar imágenes, la forja registra las entradas de cada capa lineal con **texto** (en el Qwen3-4B que alimenta a Z-Image-Turbo, con prompts de imagen). La receta de producción es una compensación tipo GPTQ por planos con la covarianza completa de la entrada de cada capa (`H`), rotación de Hadamard de 64, act-order, bloques de 256, reparto asimétrico, 8 anillos anidados y codificador ponderado; los embeddings y `lm_head` no llevan `H` y usan solo el codificador ponderado.
+
+Scripts: `scripts-transformer/Qwen3.8-27B/convert/` y `scripts-transformer/qwen3-4b/convert/`. Mapas de bits y perfiles: `models-work/Setup_files/` (`layer_profile_qwen3*.json` y los ficheros `*tensor_bits*` / `llm_bits_*` a los que apuntan).
+
+**Qwen3.8-27B**, por este orden:
+
+1. Deja la parte de texto del modelo en `models/Qwen3.8-27B-text` (`nucleo/transformer/tools/extraer_qwen_texto.py`); la torre de visión se forja a partir del modelo completo, que los scripts esperan en `models/Qwen3.8-27B-vision`.
+2. Prepara un texto de calibración con una muestra por línea (`extraer_calib_texto.py` lo hace a partir de un conjunto de conversaciones en Parquet) y forja con `compiler.py` un `.xeiron` provisional del modelo, sin calibración. Solo sirve de proveedor de activaciones: el modelo BF16 (unos 54 GB) no cabe en 16 GB.
+3. Con ese fichero provisional, captura la importancia por canal sin rotar (`capturar_activaciones_llm_h.py`, que `forge_a3l_gptq.bat` y `forge_a4_a8.bat` leen como `qwen3.8_27b_h_calib_sinrot.pt`) y las matrices `H` completas (`capturar_h_llm_xeiron.py`, carpeta `models-work/calibracion/q27/H_calib`). La cabecera de cada herramienta tiene su comando.
+4. Forja el texto: `forge_a3l_gptq.bat` (A3-L) y `forge_a4_a8.bat` (A4-S a A8-S, y A4-L).
+5. Forja la capa MTP con `forge_mtp.bat` y la torre de visión con `forge_vision.bat` (4, 6 y 8 bits, calibrada con 150 imágenes y comprobada con 25 distintas).
+6. `integrar_mtp_todas.bat` y `crear_unicos.bat` copian los bytes de texto, MTP y visión en **un solo fichero** por variante y comprueban que cada tensor es idéntico a su origen. Ver [Qwen3.8-27B](qwen3.8-27b.md#espanol).
+
+**Qwen3-4B para Z-Image-Turbo:** `calibrar-h-imagen.bat` (prompts de imagen; forja un fichero provisional y captura la importancia por sí mismo), y después `forge_a6s_a8s.bat` y `forge_nuevas.bat`. Estos dos necesitan las matrices `H` completas del modelo BF16 denso en `models-work/calibracion/H_llm_mix`, que genera `capturar_h_llm_completa.py` (el comando está en su cabecera). Al terminar cada forja llaman a `publicar_variante_xeiron.py`, que mueve el fichero a `models-export/` con el nombre leído de su índice, y a `ppl_estilo_llama.py` para la perplejidad.
+
+**Un mapa de bits para un modelo nuevo.** El reparto de bits por tensor (VBR) sale de medir la sensibilidad de cada tensor: `sc_measure_z_image.py` y `sc_rfn_probe_z_image.py` (este con `sondas_pipeline.py`) la miden en los modelos de difusión y `sc_measure_qwen_llm.py` en los de lenguaje, y `sc_optimize_weightspace.py` y `sc_optimize_z_image_rings.py` convierten las medidas en los ficheros `tensor_bits` a los que apuntan los perfiles. Son trabajos pesados de GPU y no se han repetido desde este repositorio.
+
+Lo que **no** está o **no** se ha verificado en los modelos de lenguaje:
+
+- La receta de los ficheros publicados `A3-S` y `A3-G16` no está entre los scripts: solo se incluyen los mapas de bits de A3-L, A4-L y A4-S a A8-S.
+- Las comprobaciones de perplejidad (`ppl_estilo_llama.py`) necesitan un texto tuyo: ponlo en `models-work/ppl/corpus_ppl.txt`. El texto usado para las cifras publicadas no está en el repositorio, así que no obtendrás exactamente la misma perplejidad.
+- El codificador de texto de Krea-2-Turbo (Qwen3-VL-4B) no se forja con estos scripts.
+- Ninguno de estos scripts se ha vuelto a ejecutar desde este repositorio, y los ficheros que producen salen sin firmar.
+
+Para un manual completo paso a paso, escrito como prompt para un asistente de IA, mira [forge-master-prompt_es.md](forge-master-prompt_es.md).
 
 ## Sobre las firmas
 

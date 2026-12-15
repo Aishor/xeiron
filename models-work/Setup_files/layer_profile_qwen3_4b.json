@@ -1,0 +1,18 @@
+{
+  "global": {
+    "mode": "auto",
+    "target_bits": 4.0,
+    "block_depth_families": [
+      {
+        "pattern": "model\\.layers\\.(\\d+)",
+        "offset": 0,
+        "total": 36
+      }
+    ]
+  },
+  "layers": {
+    "embed_tokens": {
+      "mode": "bypass"
+    }
+  }
+}

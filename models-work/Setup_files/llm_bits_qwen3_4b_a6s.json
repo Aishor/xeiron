@@ -1,0 +1,8 @@
+{
+ "tensor_bits": {
+  "model.embed_tokens.weight": 6
+ },
+ "tensor_sub_blocks": {
+  "model.embed_tokens.weight": 8
+ }
+}

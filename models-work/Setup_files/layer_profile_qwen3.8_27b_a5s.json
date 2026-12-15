@@ -1,0 +1,39 @@
+{
+  "global": {
+    "mode": "auto",
+    "target_bits": 5.0,
+    "block_depth_families": [
+      {
+        "pattern": "model\\.layers\\.(\\d+)",
+        "offset": 0,
+        "total": 64
+      }
+    ]
+  },
+  "layers": {
+    "embed_tokens": {
+      "mode": "cuantizar"
+    },
+    "linear_attn.conv1d": {
+      "mode": "bypass"
+    },
+    "linear_attn.A_log": {
+      "mode": "bypass"
+    },
+    "linear_attn.dt_bias": {
+      "mode": "bypass"
+    },
+    "linear_attn.in_proj_a": {
+      "mode": "bypass"
+    },
+    "linear_attn.in_proj_b": {
+      "mode": "bypass"
+    },
+    "lm_head": {
+      "mode": "cuantizar"
+    }
+  },
+  "tensor_bits_paths": {
+    "5b": "qwen3.8_27b_tensor_bits_a5s.json"
+  }
+}

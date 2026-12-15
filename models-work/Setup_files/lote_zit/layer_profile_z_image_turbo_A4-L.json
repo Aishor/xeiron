@@ -1,0 +1,141 @@
+{
+ "global": {
+  "mode": "athq",
+  "target_bits": 4.0,
+  "block_depth_families": [
+   {
+    "pattern": "layers\\.(\\d+)",
+    "offset": 0,
+    "total": 30
+   },
+   {
+    "pattern": "context_refiner\\.(\\d+)",
+    "offset": 0,
+    "total": 2
+   },
+   {
+    "pattern": "noise_refiner\\.(\\d+)",
+    "offset": 0,
+    "total": 2
+   }
+  ],
+  "quant_engine": "athq_v2",
+  "cluster_size": 64,
+  "chebyshev_order": 3,
+  "harmonic_scale": 1.0
+ },
+ "tensor_bits_paths": {
+  "4b": "../../sensibilidad/lote_zit/z_image_turbo_tensor_bits_A4-L.json"
+ },
+ "depth_overrides": [
+  {
+   "pattern": "layers\\.(\\d+)\\.attention\\.to_v",
+   "indices": [
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25
+   ],
+   "bits_delta": 2
+  },
+  {
+   "pattern": "layers\\.(\\d+)\\.",
+   "indices": [
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ],
+   "bits_delta": 2
+  },
+  {
+   "pattern": "feed_forward\\.w2",
+   "indices": "all",
+   "bits_delta": 2
+  }
+ ],
+ "layers": {
+  "all_x_embedder": {
+   "mode": "bf16"
+  },
+  "all_final_layer": {
+   "mode": "bf16"
+  },
+  "cap_embedder": {
+   "mode": "bf16"
+  },
+  "cap_pad_token": {
+   "mode": "bf16"
+  },
+  "x_pad_token": {
+   "mode": "bf16"
+  },
+  "t_embedder": {
+   "mode": "bf16"
+  },
+  "attention.norm_q": {
+   "mode": "bf16"
+  },
+  "attention.norm_k": {
+   "mode": "bf16"
+  },
+  "attention_norm": {
+   "mode": "bf16"
+  },
+  "adaLN_modulation": {
+   "mode": "bf16"
+  },
+  "ffn_norm": {
+   "mode": "bf16"
+  },
+  "attention.to_q": {
+   "mode": "athq",
+   "epochs": 0,
+   "lr": 0.001
+  },
+  "attention.to_k": {
+   "mode": "athq",
+   "epochs": 0,
+   "lr": 0.001
+  },
+  "attention.to_v": {
+   "mode": "athq",
+   "epochs": 0,
+   "lr": 0.001
+  },
+  "attention.to_out": {
+   "mode": "athq",
+   "epochs": 0,
+   "lr": 0.001
+  },
+  "feed_forward.w1": {
+   "mode": "athq",
+   "epochs": 0,
+   "lr": 0.001
+  },
+  "feed_forward.w2": {
+   "mode": "athq",
+   "epochs": 0,
+   "lr": 0.001
+  },
+  "feed_forward.w3": {
+   "mode": "athq",
+   "epochs": 0,
+   "lr": 0.001
+  },
+  "context_refiner": {
+   "mode": "cuantizar"
+  },
+  "noise_refiner": {
+   "mode": "cuantizar"
+  }
+ }
+}

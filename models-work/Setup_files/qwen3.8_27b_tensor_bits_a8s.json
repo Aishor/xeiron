@@ -1,0 +1,9 @@
+{
+ "meta": {
+  "origen": "A8-S (2026-12-14): 8 bits uniforme, embed_tokens y lm_head incluidos."
+ },
+ "tensor_bits": {
+  "lm_head.weight": 8,
+  "model.embed_tokens.weight": 8
+ }
+}

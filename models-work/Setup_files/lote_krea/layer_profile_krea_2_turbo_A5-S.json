@@ -1,0 +1,67 @@
+{
+ "global": {
+  "mode": "auto",
+  "target_bits": 4.0,
+  "block_depth_families": [
+   {
+    "pattern": "text_fusion\\.refiner_blocks\\.(\\d+)",
+    "offset": 0,
+    "total": 2
+   },
+   {
+    "pattern": "text_fusion\\.layerwise_blocks\\.(\\d+)",
+    "offset": 0,
+    "total": 2
+   },
+   {
+    "pattern": "transformer_blocks\\.(\\d+)",
+    "offset": 0,
+    "total": 28
+   }
+  ]
+ },
+ "depth_overrides": [
+  {
+   "pattern": "transformer_blocks\\.(\\d+)\\.",
+   "indices": [
+    0,
+    1,
+    2
+   ],
+   "bits_delta": 2
+  },
+  {
+   "pattern": "text_fusion\\.refiner_blocks\\.(\\d+)\\.",
+   "indices": "all",
+   "bits_delta": 2
+  },
+  {
+   "pattern": "text_fusion\\.layerwise_blocks\\.(\\d+)\\.",
+   "indices": "all",
+   "bits_delta": 2
+  }
+ ],
+ "layers": {
+  "img_in": {
+   "mode": "bf16"
+  },
+  "txt_in": {
+   "mode": "bf16"
+  },
+  "time_embed": {
+   "mode": "bf16"
+  },
+  "time_mod_proj": {
+   "mode": "bf16"
+  },
+  "final_layer": {
+   "mode": "bf16"
+  },
+  "text_fusion.projector": {
+   "mode": "bf16"
+  }
+ },
+ "tensor_bits_paths": {
+  "5b": "../../sensibilidad/lote_krea/krea_2_turbo_tensor_bits_A5-S.json"
+ }
+}

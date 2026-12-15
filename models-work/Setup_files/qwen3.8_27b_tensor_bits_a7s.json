@@ -1,0 +1,9 @@
+{
+ "meta": {
+  "origen": "A7-S (2026-12-14): 7 bits uniforme, embed_tokens y lm_head incluidos."
+ },
+ "tensor_bits": {
+  "lm_head.weight": 7,
+  "model.embed_tokens.weight": 7
+ }
+}

@@ -126,25 +126,25 @@ def main():
             print()
             return
         raise
-    h = reader.header
+    cab = reader._cab
 
     # -- Cabecera ------------------------------------------------------
     print()
     print("  CABECERA GLOBAL")
     print_sep()
-    print(f"  Formato        : XEIRON v{h.fmt_major}.{h.fmt_minor}")
-    print(f"  Tensores       : {h.toc_entries}")
-    print(f"  Bloque físico  : {h.block_align} bytes")
-    print(f"  TOC offset     : {h.toc_offset} bytes")
-    print(f"  BRIDGE         : {'Sí (offset=' + str(h.bridge_offset) + ')' if h.has_flag(Flags.BRIDGE_OK) else 'No'}")
-    fp = reader.fingerprint()
-    sha_ok = "OK VALIDO" if h.has_flag(Flags.SHA256_VALID) else "? No verificado"
+    print(f"  Formato        : XEIRON v{cab.version}")
+    print(f"  Tensores       : {len(reader.keys())}")
+    print(f"  TOC offset     : {cab.toc_offset} bytes")
+    print(f"  Datos offset   : {cab.data_offset} bytes")
+    print(f"  Firma          : {'Sí' if cab.firma else 'No (fichero sin firmar)'}")
+    sha_ok = "verificado" if not args.no_verify else "no verificado (--no-verify)"
     print(f"  SHA-256 sello  : {sha_ok}")
+    fp = reader.fingerprint()
     if fp:
         print(f"    {fp}")
 
     # -- Metadatos de arquitectura -------------------------------------
-    arch = reader.get_arch_metadata()
+    arch = reader.arch_metadata
     if arch:
         print()
         print("  METADATOS DE ARQUITECTURA")
@@ -217,17 +217,6 @@ def main():
                 bits_str = "-"
             sqnr_str = f"{e.sqnr_db:.2f}" if e.sqnr_db is not None else "-"
             print(f"  {k:<50} {shape_str:<15} {fmt_str:<16} {bits_str:<10} {sqnr_str}")
-
-    # -- BRIDGE --------------------------------------------------------
-    connectors = reader.get_bridge_connectors()
-    if connectors:
-        print()
-        print("  SECCIÓN BRIDGE")
-        print_sep()
-        for c in connectors:
-            lora_str = f" [LoRA rank={c.lora_rank}]" if c.lora_rank else ""
-            print(f"  [{c.id}] role={c.role} dim={c.vector_dim} "
-                  f"proj={c.proj_type}{lora_str}")
 
     print()
     print_sep("=")
