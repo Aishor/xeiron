@@ -350,7 +350,12 @@ class Manejador(BaseHTTPRequestHandler):
             if not modelo:
                 return self._json({"error": "falta model_id"}, 400)
             destino = "/xeiron/load" if ruta == "/api/cargar" else "/xeiron/unload"
-            res = e.xeiron(destino, {"model_id": modelo}, timeout=600.0)
+            cuerpo = {"model_id": modelo}
+            if ruta == "/api/cargar":  # opciones opcionales; el servidor valida los valores (400 si no valen)
+                for campo in ("variant", "vision", "ctx"):
+                    if datos.get(campo) not in (None, ""):
+                        cuerpo[campo] = datos[campo]
+            res = e.xeiron(destino, cuerpo, timeout=600.0)
             e.eventos.append({"t": time.time(), "accion": destino, "modelo": modelo,
                               "ok": "error" not in res, "detalle": res.get("error", "")})
             return self._json(res, 502 if "error" in res else 200)

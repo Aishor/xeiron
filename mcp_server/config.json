@@ -1,0 +1,42 @@
+{
+  "_ayuda": "Ajustes de XEIRON. Cada clave es una variable de entorno con su mismo nombre. Prioridad: entorno > este fichero > defecto. Vacio o null = usar el defecto. Las rutas relativas cuentan desde la carpeta del proyecto. Reinicia el servidor/MCP tras editar. La clave de API NO va aqui: usa la variable XEIRON_API_KEY.",
+
+  "servidor": {
+    "_nota": "Los lee launch_server.bat. Para abrirlo a la red: XEIRON_HOST 0.0.0.0 Y definir XEIRON_API_KEY.",
+    "XEIRON_HOST": "127.0.0.1",
+    "XEIRON_PORT": 8080,
+    "XEIRON_AUTO_LOAD": "Qwen3.8-27B-A3-G16",
+    "XEIRON_VARIANT": "mtp-kv4",
+    "XEIRON_CTX": 81920,
+    "XEIRON_MTP_K": 2,
+    "XEIRON_VISION": "off",
+    "XEIRON_VISION_MAX_PX": 1048576,
+    "XEIRON_MAX_VRAM_GB": 15.0,
+    "XEIRON_MAX_SEQ_LEN": 8192,
+    "XEIRON_DEFAULT_MAX_TOKENS": 8192,
+    "XEIRON_PREFIX_CACHE": true,
+    "XEIRON_GEMM_INT8": true,
+    "XEIRON_FUSION_Q35": true
+  },
+
+  "mcp": {
+    "XEIRON_SERVER_URL": "http://127.0.0.1:8080",
+    "XEIRON_AUTOARRANQUE": true,
+    "XEIRON_VRAM_LIBRE_MIN_MB": 14500,
+    "XEIRON_ESPERA_ARRANQUE_S": 240,
+    "XEIRON_TAREA_MAX_CARACTERES": 200000
+  },
+
+  "agente": {
+    "XEIRON_AGENTE_LOGS": "logs/agente",
+    "XEIRON_AGENTE_MEMORIA": "memoria/agente",
+    "XEIRON_AGENTE_PYTHON": ""
+  },
+
+  "panel": {
+    "PANEL_HOST": "127.0.0.1",
+    "PANEL_PORT": 8765,
+    "PANEL_INTERVALO": 2,
+    "PANEL_HISTORIAL": 900
+  }
+}

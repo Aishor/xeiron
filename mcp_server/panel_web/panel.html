@@ -105,7 +105,7 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-co
 </div>
 
 <div class="vista" id="v-modelos">
- <section class="panel"><div class="panel-bar"><h2>Modelos .xeiron</h2><button id="recargar">Actualizar</button></div><div class="tabla" id="modelos"></div></section>
+ <section class="panel"><div class="panel-bar"><h2>Modelos .xeiron</h2><span style="margin-left:auto;display:flex;gap:8px;align-items:center;font-size:12px"><label>MTP/KV <select id="opt-variant"><option value="">defecto</option><option>normal</option><option>kv4</option><option>mtp</option><option>mtp-kv4</option></select></label><label>Visión <select id="opt-vision"><option value="">defecto (off)</option><option>off</option><option>demanda</option><option>residente</option></select></label><button id="recargar">Actualizar</button></span></div><div class="tabla" id="modelos"></div></section>
 </div>
 
 <div class="vista" id="v-registros">
@@ -310,10 +310,12 @@ async function modelos() {
   try {
     const lista = (await api("/api/modelos")).models || [];
     $("modelos").innerHTML = tabla(["Modelo", "Tipo", "Bits", "SQNR", "Tamaño", "Estado", ""],
-      lista.map(m => `<tr><td class="mono">${esc(m.model_id)}</td><td>${esc(m.type)}</td><td>${fmt(m.bits_per_weight, 1)}</td><td>${fmt(m.sqnr_db_avg, 1)} dB ${m.quality_certified ? "📋" : ""}</td><td>${fmt(m.file_size_gb, 2)} GB</td><td><span class="tag ${m.loaded ? "on" : ""}">${m.loaded ? "cargado" : "disponible"}</span></td><td><button data-m="${esc(m.model_id)}" data-a="${m.loaded ? "descargar" : "cargar"}" ${m.type !== "llm" && !m.loaded ? "disabled" : ""}>${m.loaded ? "Descargar" : "Cargar"}</button></td></tr>`), "No hay modelos .xeiron disponibles.");
+      lista.map(m => `<tr><td class="mono">${esc(m.model_id)}</td><td>${esc(m.type)}</td><td>${fmt(m.bits_per_weight, 1)}</td><td>${fmt(m.sqnr_db_avg, 1)} dB ${m.quality_certified ? "📋" : ""}</td><td>${fmt(m.file_size_gb, 2)} GB</td><td><span class="tag ${m.loaded ? "on" : ""}">${m.loaded ? "cargado" : "disponible"}</span></td><td><button data-m="${esc(m.model_id)}" data-a="${m.loaded ? "descargar" : "cargar"}" ${m.type !== "llm" && !m.loaded ? "disabled" : ""}>${m.loaded ? "Descargar" : "Cargar"}</button>${m.loaded && m.type === "llm" ? ` <button data-m="${esc(m.model_id)}" data-a="cargar" title="Recarga el modelo (~25-45 s) con el MTP/KV y la visión elegidos arriba">Recargar con opciones</button>` : ""}</td></tr>`), "No hay modelos .xeiron disponibles.");
     document.querySelectorAll("[data-m]").forEach(b => b.onclick = async () => {
       if (cargando) return; cargando = true; b.disabled = true; b.textContent = "…";
-      try { await api("/api/" + b.dataset.a, { model_id: b.dataset.m }); } catch (x) { aviso(x.message); }
+      try { const cuerpo = { model_id: b.dataset.m };
+        if (b.dataset.a === "cargar") { const v = $("opt-variant").value, vi = $("opt-vision").value; if (v) cuerpo.variant = v; if (vi) cuerpo.vision = vi; }
+        await api("/api/" + b.dataset.a, cuerpo); } catch (x) { aviso(x.message); }
       cargando = false; await modelos(); await refrescar();
     });
   } catch (err) { $("modelos").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }

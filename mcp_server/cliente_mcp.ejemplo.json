@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "xeiron": {
+      "command": "C:/ruta/a/xeiron/.venv/Scripts/python.exe",
+      "args": ["-m", "mcp_server.server"],
+      "cwd": "C:/ruta/a/xeiron",
+      "env": {
+        "XEIRON_SERVER_URL": "http://127.0.0.1:8080"
+      }
+    }
+  }
+}

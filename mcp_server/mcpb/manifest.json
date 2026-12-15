@@ -34,9 +34,9 @@
   },
   "tools": [
     {"name": "xeiron_list_models", "description": "Lista modelos .xeiron"},
-    {"name": "xeiron_chat", "description": "Chat con un LLM local"},
+    {"name": "xeiron_chat", "description": "Chat con un LLM local (admite imágenes si se carga con visión)"},
     {"name": "xeiron_model_info", "description": "Certificado de calidad de un modelo"},
-    {"name": "xeiron_load_model", "description": "Carga un modelo en VRAM"},
+    {"name": "xeiron_load_model", "description": "Carga un modelo en VRAM (variante MTP/KV, visión y contexto opcionales)"},
     {"name": "xeiron_unload_model", "description": "Descarga un modelo de VRAM"},
     {"name": "xeiron_telemetry", "description": "GPU, VRAM, tok/s"}
   ],

@@ -18,14 +18,38 @@ Esto permite que Claude Code, y cualquier otro agente compatible con MCP, pueda:
 |---|---|
 | `xeiron_list_models` | Lista modelos .xeiron con certificado de calidad |
 | `xeiron_model_info` | Información detallada de un modelo (arch, SQNR por capa) |
-| `xeiron_load_model` / `xeiron_unload_model` | Carga un modelo de lenguaje en VRAM / lo descarga |
-| `xeiron_chat` | Envía un prompt a un modelo LLM local y recibe la respuesta |
+| `xeiron_load_model` / `xeiron_unload_model` | Carga un modelo de lenguaje en VRAM / lo descarga. Al cargar, opcionales `variant`, `vision` y `ctx` (recarga si ya estaba cargado con otras opciones) |
+| `xeiron_chat` | Envía un prompt a un modelo LLM local y recibe la respuesta. `imagenes=[rutas]` adjunta imágenes (necesita visión activa) |
 | `xeiron_tarea` | Delega una tarea sobre archivos: pasas rutas y una instrucción, el servidor los lee y devuelve solo la respuesta |
 | `xeiron_telemetry` | Telemetría en vivo del servidor (GPU, VRAM, tok/s) |
 | `xeiron_generate_image` | Pide una imagen a ComfyUI con el plugin de XEIRON (si ComfyUI no está en marcha, devuelve un error con instrucciones); no probada vía MCP |
 | `xeiron_agente_lanzar` | Lanza un agente que planifica, busca, edita y prueba solo en una carpeta |
 | `xeiron_agente_continuar` | Sigue un agente terminado con una instrucción nueva |
 | `xeiron_agente_estado` / `xeiron_agente_informe` / `xeiron_agente_cancelar` | Estado (con el plan), informe con el diff real y parada |
+
+### MTP y visión del Qwen3.8-27B
+
+El 27B se distribuye en cuatro ficheros (`A3-S`, `A3-L`, `A3-G16`, `A4-S`), cada uno con texto + MTP + visión.
+MTP y visión **no son variantes de fichero**: se eligen al cargar, y cambiarlas recarga el modelo (~25-45 s).
+
+| Parámetro de `xeiron_load_model` | Valores | Notas |
+|---|---|---|
+| `variant` | `normal`, `kv4` (sin MTP) · `mtp`, `mtp-kv4` (con MTP) | defecto del servidor: `mtp-kv4` |
+| `vision` | `off` · `demanda` · `residente` | `off` (defecto): la torre no ocupa VRAM. `demanda`: pesos en RAM, suben a la GPU solo al codificar una imagen (recomendada). `residente`: siempre en GPU, ~240 MiB más |
+| `ctx` | tokens | `A4-S` solo cabe con ctx ~8192 en 16 GB; con visión residente, G16 y A3-L van muy justos a 81920 |
+
+`xeiron_list_models` y `xeiron_model_info` indican si el fichero trae MTP y visión y, si está cargado, lo que quedó
+activo. Errores del servidor: 409 = el modelo está generando (espera), 400 = valor no válido.
+
+**Imágenes:** `xeiron_chat(..., imagenes=["/ruta/foto.png"])`. El conector, que es local, lee el fichero y lo
+manda en base64 (el servidor rechaza URL remotas y rutas a propósito). Límite: 32 imágenes de 32 MB. Si el
+modelo está cargado con `vision='off'`, el servidor las sustituye por un aviso y el modelo dice que no puede
+verlas: el conector lo advierte en la respuesta.
+
+**Variables del servidor** (las lee `launch_server.bat`, también cuando el MCP lo arranca solo): `XEIRON_VARIANT`,
+`XEIRON_VISION` (`off|demanda|residente`) y `XEIRON_VISION_MAX_PX` (defecto 1048576 = 1024 tokens por imagen).
+Equivalen a `--variant`, `--vision` y `--vision-max-px`. El panel (puerto 8765) tiene selectores de MTP/KV y
+visión junto a «Cargar».
 
 ### Qué hace el agente
 
@@ -42,6 +66,26 @@ Esto permite que Claude Code, y cualquier otro agente compatible con MCP, pueda:
   y no cambia durante él (conserva la caché de prefijo); cada recuerdo, 1500. Si está llena da error y obliga a
   consolidar. El arnés comprueba en disco que el guardado ocurrió y lo anota en el informe. Rechaza marcas de
   herramienta. `XEIRON_AGENTE_MEMORIA=<carpeta>` cambia la ruta y `off` la desactiva.
+
+## Ajustes (`config.json`)
+
+[`mcp_server/config.json`](config.json) reúne todo lo configurable, agrupado en secciones. Cada clave es una variable
+de entorno con su mismo nombre:
+
+| Sección | Qué controla |
+|---|---|
+| `servidor` | host, puerto, modelo de arranque, variante MTP/KV, contexto, visión, límites de VRAM y tokens, cachés y fusiones |
+| `mcp` | URL del servidor, autoarranque, VRAM libre mínima, espera de arranque, tope de `xeiron_tarea` |
+| `agente` | carpetas de registros y de memoria (`off` desactiva la memoria) e intérprete de Python |
+| `panel` | host, puerto, intervalo y historial |
+
+- **Prioridad:** variable de entorno > `config.json` > defecto del código. `null` o `""` = usar el defecto.
+- Las rutas relativas cuentan desde la carpeta del proyecto. Reinicia el servidor o el MCP tras editar.
+- El MCP, el agente y el panel lo leen al importarse; `launch_server.bat` lo lee al arrancar (necesita `python` en el
+  `PATH`; si no, se ignora y valen los defectos del `.bat`).
+- Otro fichero: variable `XEIRON_MCP_CONFIG=<ruta>`. Ver lo que valdría cada ajuste y de dónde sale:
+  `python mcp_server/ajustes.py --mostrar`.
+- La clave de API no va en este fichero (se subiría a git): usa `XEIRON_API_KEY` en el entorno.
 
 ## Requisitos previos
 

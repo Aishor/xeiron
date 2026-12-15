@@ -40,6 +40,7 @@ import os
 import sys
 import json
 import ast
+import base64
 import logging
 import subprocess
 import time
@@ -196,6 +197,26 @@ def _asegurar_servidor() -> Optional[str]:
 # HERRAMIENTAS MCP
 # ═══════════════════════════════════════════════════════════════════════
 
+def _meta_llm() -> dict:
+    """id -> meta de /v1/models (has_mtp, has_vision, variant, vision, context_window). Vacío si el servidor no lo da."""
+    r = _xeiron_get("/v1/models")
+    if "error" in r:
+        return {}
+    return {m.get("id"): m.get("meta") or {} for m in r.get("data", [])}
+
+
+def _etiqueta_opciones(meta: dict) -> str:
+    """Texto corto con MTP/visión de un modelo: lo que trae el fichero y, si está cargado, lo que quedó activo."""
+    if not meta:
+        return ""
+    trae = [n for n, k in (("MTP", "has_mtp"), ("visión", "has_vision")) if meta.get(k)]
+    txt = "trae " + "+".join(trae) if trae else "solo texto"
+    if meta.get("loaded"):
+        txt += (f" │ activo: {meta.get('variant') or '?'}, visión {meta.get('vision') or 'off'}, "
+                f"ctx {meta.get('context_window') or '?'}")
+    return txt
+
+
 @mcp.tool()
 def xeiron_list_models() -> str:
     """
@@ -208,6 +229,8 @@ def xeiron_list_models() -> str:
     - sqnr_db: calidad certificada en dB (mayor = mejor)
     - file_size_gb: tamaño del archivo en disco
     - loaded: si está cargado en VRAM actualmente
+    - Para LLM: si el fichero trae MTP y visión (has_mtp / has_vision) y, si está cargado,
+      la variante y el modo de visión activos
     """
     result = _xeiron_get("/xeiron/models")
     if "error" in result:
@@ -217,17 +240,66 @@ def xeiron_list_models() -> str:
     if not models:
         return "No hay modelos disponibles. Verifica que models-export/ contiene archivos .xeiron."
 
+    meta = _meta_llm()
     lines = ["Modelos XEIRON disponibles:", ""]
     for m in models:
         estado = "✅ cargado" if m.get("loaded") else "⬚ disponible"
         cert = "📋 certificado" if m.get("quality_certified") else ""
+        extra = _etiqueta_opciones(meta.get(m["model_id"], {}))
         lines.append(
             f"  {m['model_id']:40s} │ {m['type']:10s} │ {m['bits_per_weight']:.1f}b │ "
             f"SQNR {m['sqnr_db_avg']:.1f} dB │ {m['file_size_gb']:.2f} GB │ {estado} {cert}"
+            + (f" │ {extra}" if extra else "")
         )
 
     lines.append(f"\nTotal: {len(models)} modelos")
     return "\n".join(lines)
+
+
+_MIME_IMAGEN = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+                ".gif": "image/gif", ".bmp": "image/bmp"}
+MAX_IMAGENES = 32
+MAX_BYTES_IMAGEN = 32 * 2 ** 20   # mismos límites que el servidor (vision_runtime)
+
+
+def _partes_imagen(rutas: list[str]) -> tuple[list[dict], Optional[str]]:
+    """
+    Lee imágenes del disco (este conector es local) y las codifica en base64 como partes `image_url` de OpenAI.
+    El servidor solo acepta base64: nunca URL ni rutas. Devuelve (partes, error).
+    """
+    if len(rutas) > MAX_IMAGENES:
+        return [], f"{len(rutas)} imágenes: el máximo es {MAX_IMAGENES}."
+    partes = []
+    for r in rutas:
+        p = Path(r)
+        p = p if p.is_absolute() else _ROOT / p
+        mime = _MIME_IMAGEN.get(p.suffix.lower())
+        if mime is None:
+            return [], f"{p.name}: formato no admitido (usa {', '.join(sorted(_MIME_IMAGEN))})."
+        if any(s in p.name.lower() for s in _NOMBRES_SECRETOS):
+            return [], f"{p.name} parece contener credenciales; no se envía."
+        try:
+            if p.stat().st_size > MAX_BYTES_IMAGEN:
+                return [], f"{p.name}: más de {MAX_BYTES_IMAGEN // 2 ** 20} MB."
+            datos = p.read_bytes()
+        except OSError as e:
+            return [], f"no se pudo leer {p}: {e}"
+        b64 = base64.b64encode(datos).decode("ascii")
+        partes.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+    return partes, None
+
+
+def _aviso_vision(model: str, n_imagenes: int) -> str:
+    """Si hay imágenes pero el modelo está cargado sin visión, el servidor las sustituye por un aviso: se lo decimos al usuario."""
+    if not n_imagenes:
+        return ""
+    m = _meta_llm().get(model, {})
+    if m and m.get("loaded") and (m.get("vision") or "off") == "off":
+        return ("\nAVISO: el modelo está cargado con visión 'off': el servidor no vio las imágenes. "
+                "Recárgalo con xeiron_load_model(model, vision='demanda').")
+    if m and not m.get("has_vision"):
+        return "\nAVISO: este modelo no trae torre de visión: las imágenes no se ven."
+    return ""
 
 
 @mcp.tool()
@@ -237,6 +309,7 @@ def xeiron_chat(
     system: str = "Eres un asistente de inteligencia artificial útil, preciso y conciso.",
     max_tokens: int = 512,
     temperature: float = 0.7,
+    imagenes: Optional[list[str]] = None,
 ) -> str:
     """
     Envía un prompt a un modelo LLM XEIRON local y devuelve la respuesta.
@@ -245,21 +318,28 @@ def xeiron_chat(
     La respuesta incluye métricas de rendimiento (tok/s, VRAM pico).
 
     Args:
-        model: ID del modelo (ej. 'qwen3-4b-vbr-4b', 'qwen3-8b')
+        model: ID del modelo (ej. 'Qwen3.8-27B-A3-G16')
         prompt: El texto del prompt a enviar
         system: Mensaje de sistema (opcional)
         max_tokens: Máximo de tokens a generar (default: 512)
         temperature: Temperatura de muestreo (0 = greedy, >0 = creativo)
+        imagenes: rutas de imágenes (png, jpg, webp, gif, bmp; hasta 32 de 32 MB) que el modelo debe mirar.
+            Requiere cargarlo con visión: xeiron_load_model(model, vision='demanda'). Con visión 'off'
+            el servidor no las ve y el modelo dirá que no puede verlas
     """
+    partes, err = _partes_imagen(imagenes or [])
+    if err:
+        return f"Error: {err}"
     fallo = _asegurar_servidor()
     if fallo:
         return f"Error: {fallo}"
 
+    contenido_usuario = ([{"type": "text", "text": prompt}] + partes) if partes else prompt
     data = {
         "model": model,
         "messages": [
             {"role": "system", "content": system},
-            {"role": "user", "content": prompt},
+            {"role": "user", "content": contenido_usuario},
         ],
         "max_tokens": max_tokens,
         "temperature": temperature,
@@ -283,6 +363,7 @@ def xeiron_chat(
         f"Modelo: {model} │ "
         f"Tokens: {usage.get('prompt_tokens', '?')}→{usage.get('completion_tokens', '?')} │ "
         f"Total: {usage.get('total_tokens', '?')}"
+        + _aviso_vision(model, len(partes))
     )
 
 
@@ -469,6 +550,9 @@ def xeiron_model_info(model: str) -> str:
         f"Cargado: {'Sí' if result.get('loaded') else 'No'}",
         f"SHA-256: {result.get('sha256', 'N/A')}",
     ]
+    extra = _etiqueta_opciones(_meta_llm().get(result.get("model_id", model), {}))
+    if extra:
+        lines.append(f"Opciones: {extra}")
 
     arch = result.get("arch_metadata", {})
     if arch:
@@ -483,20 +567,40 @@ def xeiron_model_info(model: str) -> str:
 
 
 @mcp.tool()
-def xeiron_load_model(model: str) -> str:
+def xeiron_load_model(model: str, variant: str = "", vision: str = "", ctx: int = 0) -> str:
     """
-    Carga un modelo LLM en VRAM (la carga en frío del 27B tarda ~35 s).
+    Carga un modelo LLM en VRAM (la carga en frío del 27B tarda ~35 s). Si ya está cargado con otras
+    opciones, lo recarga (~25-45 s). Lo que dejes vacío usa los valores del servidor.
 
     Args:
         model: ID del modelo (ver xeiron_list_models)
+        variant: normal | kv4 (MTP desconectada) · mtp | mtp-kv4 (MTP conectada; defecto del servidor)
+        vision: off (defecto, la torre no ocupa VRAM) | demanda (pesos en RAM, suben a la GPU solo al
+            codificar una imagen; recomendada) | residente (siempre en GPU, ~240 MiB fijos más)
+        ctx: contexto en tokens (0 = el del servidor). Con visión residente y ctx grande la VRAM va muy justa
+            en G16 y A3-L; A4-S solo cabe con ctx ~8192 en 16 GB
     """
+    cuerpo: dict = {"model_id": model}
+    if variant:
+        cuerpo["variant"] = variant
+    if vision:
+        cuerpo["vision"] = vision
+    if ctx:
+        cuerpo["ctx"] = ctx
     fallo = _asegurar_servidor()
     if fallo:
         return f"Error: {fallo}"
-    result = _xeiron_post("/xeiron/load", {"model_id": model})
+    result = _xeiron_post("/xeiron/load", cuerpo)
     if "error" in result:
-        return f"Error: {result['error']}"
-    return f"Cargado {result.get('model_id', model)} ({result.get('vram_mb', 0):.0f} MB VRAM)"
+        e = result["error"]
+        if e.startswith("HTTP 409"):
+            e += " (el modelo está generando: espera a que termine para cambiar sus opciones)"
+        elif e.startswith("HTTP 400"):
+            e += " (valor no válido: variant = normal|kv4|mtp|mtp-kv4; vision = off|demanda|residente)"
+        return f"Error: {e}"
+    return (f"Cargado {result.get('model_id', model)} ({result.get('vram_mb', 0):.0f} MB VRAM) │ "
+            f"variante: {result.get('variant', '?')} │ visión: {result.get('vision', 'off')} │ "
+            f"ctx: {result.get('ctx', '?')}")
 
 
 @mcp.tool()
