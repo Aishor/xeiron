@@ -71,6 +71,12 @@ If the launcher cannot find the project it prints a message saying so; the `XEIR
 
 `xeiron_generate_image` has not been tested through MCP.
 
+
+### Loading with MTP and vision, and the settings file
+
+`xeiron_load_model` accepts `variant` (`normal`, `kv4`, `mtp`, `mtp-kv4`), `vision` (`off`, `demanda`, `residente`) and `ctx`; `xeiron_chat` accepts `imagenes=[paths]` for models loaded with vision (the local connector reads each file and sends it in base64). The panel has MTP/KV and vision selectors next to "Load". See [Qwen3.8-27B](qwen3.8-27b.md).
+
+All the settings (server, MCP, agent, panel) are in [`mcp_server/config.json`](../mcp_server/config.json). Each key is an environment variable of the same name; the priority is environment variable, then the file, then the default. `python mcp_server/ajustes.py --mostrar` shows the value of each setting and where it comes from. The API key does not go in that file: use `XEIRON_API_KEY`.
 ## The local agent
 
 You give it a task, a folder and a mode. In `lectura` mode it only reads; in `edicion` mode it can also edit and create files; with `permitir_comandos` it may run tests (pytest, `py_compile`, read-only git), never anything that uses the GPU.
@@ -162,6 +168,12 @@ Si el lanzador no encuentra el proyecto, lo dice con un mensaje; la variable `XE
 
 `xeiron_generate_image` no se ha probado a través de MCP.
 
+
+### Cargar con MTP y visión, y el fichero de ajustes
+
+`xeiron_load_model` admite `variant` (`normal`, `kv4`, `mtp`, `mtp-kv4`), `vision` (`off`, `demanda`, `residente`) y `ctx`; `xeiron_chat` admite `imagenes=[rutas]` para modelos cargados con visión (el conector local lee cada fichero y lo manda en base64). El panel tiene selectores de MTP/KV y visión junto a «Cargar». Ver [Qwen3.8-27B](qwen3.8-27b.md#espanol).
+
+Todos los ajustes (servidor, MCP, agente, panel) están en [`mcp_server/config.json`](../mcp_server/config.json). Cada clave es una variable de entorno con su mismo nombre; la prioridad es variable de entorno, luego el fichero y luego el defecto. `python mcp_server/ajustes.py --mostrar` enseña el valor de cada ajuste y de dónde sale. La clave de API no va en ese fichero: usa `XEIRON_API_KEY`.
 ## El agente local
 
 Le das una tarea, una carpeta y un modo. En modo `lectura` solo lee; en modo `edicion` puede además editar y crear archivos; con `permitir_comandos` puede ejecutar pruebas (pytest, `py_compile`, git de solo lectura), nunca nada que use la GPU.

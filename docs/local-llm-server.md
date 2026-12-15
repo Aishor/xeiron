@@ -57,6 +57,17 @@ Example: `set XEIRON_VARIANT=normal && scripts-transformer\server\launch_server.
 
 MTP and KV4 exist only for Qwen3.8-27B; with another model the server warns and uses `normal`.
 
+### Images and MTP chosen at load time (Qwen3.8-27B)
+
+The four Qwen3.8-27B files carry text, the MTP layer and a vision tower. MTP and vision are chosen when the model is loaded, not by picking another file:
+
+- **MTP:** the `variant` (`normal`, `kv4` without MTP; `mtp`, `mtp-kv4` with it), from `XEIRON_VARIANT` / `--variant`.
+- **Vision:** `XEIRON_VISION` / `--vision` = `off` (default, no VRAM), `demanda` (weights in RAM, on the GPU only while encoding an image) or `residente` (always on the GPU). `XEIRON_VISION_MAX_PX` / `--vision-max-px` sets the largest image area (default 1048576, 1024 tokens).
+- **Without restarting:** `POST /xeiron/load` with `model_id` and optionally `variant`, `vision` and `ctx`. If the model is already loaded with other options it reloads (409 if it is generating, 400 for a value that is not valid).
+- **Sending images:** `image_url` parts with `data:image/...;base64,...` in the OpenAI API, or `images` (base64) in Ollama's `/api/chat`. Remote URLs and file paths are rejected (400); up to 32 images of 32 MB. Without vision, the image is replaced by a notice in the text. Video, `/api/generate` and the WebSocket do not take images.
+
+`GET /v1/models` reports `has_mtp`, `has_vision` and the vision in use. Sizes, VRAM and quality: [Qwen3.8-27B](qwen3.8-27b.md).
+
 **Prefix reuse** matters for agents: an agent resends its whole history each turn. The server keeps the state of the already processed prefix, so the next turn only processes what is new (1–2 s instead of about 10 s in the measured agent runs).
 
 ## What was measured
@@ -144,6 +155,17 @@ Ejemplo: `set XEIRON_VARIANT=normal && scripts-transformer\server\launch_server.
 | `mtp-kv4` (por defecto) | las dos | Qwen3.8-27B, agentes y contexto largo |
 
 MTP y KV4 solo existen para Qwen3.8-27B; con otro modelo el servidor avisa y usa `normal`.
+
+### Imágenes y MTP elegidos al cargar (Qwen3.8-27B)
+
+Los cuatro ficheros del Qwen3.8-27B llevan texto, la capa MTP y una torre de visión. El MTP y la visión se eligen al cargar el modelo, no escogiendo otro fichero:
+
+- **MTP:** la `variant` (`normal`, `kv4` sin MTP; `mtp`, `mtp-kv4` con él), con `XEIRON_VARIANT` / `--variant`.
+- **Visión:** `XEIRON_VISION` / `--vision` = `off` (defecto, no ocupa VRAM), `demanda` (pesos en RAM, en la GPU solo mientras se codifica una imagen) o `residente` (siempre en la GPU). `XEIRON_VISION_MAX_PX` / `--vision-max-px` fija el área máxima de la imagen (defecto 1048576, 1024 tokens).
+- **Sin reiniciar:** `POST /xeiron/load` con `model_id` y, si quieres, `variant`, `vision` y `ctx`. Si el modelo ya está cargado con otras opciones se recarga (409 si está generando, 400 si un valor no vale).
+- **Enviar imágenes:** partes `image_url` con `data:image/...;base64,...` en la API de OpenAI, o `images` (base64) en el `/api/chat` de Ollama. Las URL remotas y las rutas de fichero se rechazan (400); hasta 32 imágenes de 32 MB. Sin visión, la imagen se sustituye por un aviso en el texto. El vídeo, `/api/generate` y el WebSocket no admiten imágenes.
+
+`GET /v1/models` indica `has_mtp`, `has_vision` y la visión en uso. Tamaños, VRAM y calidad: [Qwen3.8-27B](qwen3.8-27b.md#espanol).
 
 **La reutilización de prefijo** importa para los agentes: un agente reenvía todo su historial en cada turno. El servidor conserva el estado del prefijo ya procesado, así que el turno siguiente solo procesa lo nuevo (1–2 s en lugar de unos 10 s en las pruebas de agente medidas).
 
