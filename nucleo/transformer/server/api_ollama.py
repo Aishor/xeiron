@@ -31,7 +31,8 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from nucleo.transformer.server.api_openai import _normalizar_mensajes
+from nucleo.transformer.server.api_openai import ChatMessage, _normalizar_mensajes, vision_activa
+from nucleo.transformer.vision_runtime import ErrorImagen
 from nucleo.transformer.server.tool_calls import ToolStreamSplitter, parse_tool_calls
 from nucleo.transformer.server.inference_queue import ColaLlena
 
@@ -57,7 +58,7 @@ class OllamaMessage(BaseModel):
     content: Optional[str] = ""
     tool_calls: Optional[List[Any]] = None          # [{"function": {"name": ..., "arguments": {...}}}]
     tool_name: Optional[str] = None
-    images: Optional[List[str]] = None              # ignoradas: modelos de solo texto
+    images: Optional[List[str]] = None              # base64; se omiten con un aviso si el modelo se cargó sin visión
 
 class OllamaGenerateRequest(BaseModel):
     model: str
@@ -135,7 +136,8 @@ async def show_model(req: OllamaShowRequest):
         "parameters": f"bits_per_weight {info.bits_per_weight:.1f}\nsqnr_db {info.sqnr_db_avg:.1f}",
         "template": "",
         # Los clientes recientes (Cline, Open WebUI) miran esto para decidir si usan llamadas a herramientas nativas
-        "capabilities": ["completion", "tools"] if info.model_type == "llm" else ["completion"],
+        "capabilities": (["completion", "tools"] if info.model_type == "llm" else ["completion"])
+                        + (["vision"] if (cargado.vision is not None if cargado else info.has_vision and _manager.config.vision != "off") else []),
         "details": {
             "parent_model": "",
             "format": "xeiron",
@@ -200,7 +202,13 @@ async def chat(req: OllamaChatRequest):
         except Exception as e:
             raise HTTPException(status_code=503, detail=f"Error cargando modelo: {e}")
 
-    messages = _normalizar_mensajes(req.messages)
+    msgs = [ChatMessage(role=m.role, tool_calls=m.tool_calls, name=m.tool_name,
+                        content=[{"type": "text", "text": m.content or ""}] + [{"type": "image", "image": i} for i in m.images])
+            if m.images else m for m in req.messages]
+    try:
+        messages = _normalizar_mensajes(msgs, vision_activa(req.model))
+    except ErrorImagen as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if not any(m["role"] == "user" for m in messages):
         raise HTTPException(status_code=400, detail="La conversación necesita al menos un mensaje de usuario.")
     opts = req.options or {}

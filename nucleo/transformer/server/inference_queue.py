@@ -44,6 +44,7 @@ from nucleo.transformer.server.model_manager import ModelManager, LoadedModel
 from nucleo.transformer.server.telemetry import TelemetryMonitor
 from nucleo.transformer.server.tool_calls import parar_en_cadenas
 from nucleo.transformer.tools.prefijo_cache import PrefillInterrumpido
+from nucleo.transformer.vision_runtime import ErrorImagen
 
 
 # Sentinel para indicar fin de generación
@@ -119,6 +120,15 @@ class InferenceQueue:
     def en_espera(self, model_id: str) -> int:
         """Peticiones que esperan turno (sin contar la que se esta generando)."""
         return len(self._cola.get(model_id, []))
+
+    def ocupado(self, model_id: str) -> bool:
+        """¿Hay una petición en marcha o esperando? Los turnos se guardan con el nombre que mandó cada cliente."""
+        info = self.manager.get_model_info(model_id)
+        for nombre, lock in self._locks.items():
+            otro = self.manager.get_model_info(nombre)
+            if info is not None and otro is not None and otro.model_id == info.model_id and (lock.locked() or self._cola.get(nombre)):
+                return True
+        return False
 
     async def _esperar_turno(self, model_id: str, lock: asyncio.Lock, heartbeat_s: Optional[float]):
         """Toma el lock. Mientras espera emite un latido con la posicion en la cola cada heartbeat_s segundos."""
@@ -249,6 +259,18 @@ class InferenceQueue:
         device = next(model.parameters()).device
         inputs = tokenizer(input_text, return_tensors="pt").to(device)
         input_ids = inputs.input_ids
+
+        # ── Imágenes: cada hueco de la plantilla se sustituye por los identificadores de su imagen (vision_runtime.py) ──
+        vision = getattr(loaded, "vision", None)
+        imagenes, posiciones, desfase = [], None, 0
+        datos = [p["image"] for m in messages if isinstance(m.get("content"), list)
+                 for p in m["content"] if isinstance(p, dict) and isinstance(p.get("image"), bytes)]
+        if datos:
+            if vision is None or loaded.decoder is None:
+                raise ErrorImagen("el modelo está cargado sin visión: actívala con --vision demanda (o XEIRON_VISION=demanda)")
+            imagenes = await asyncio.get_running_loop().run_in_executor(None, lambda: [vision.preparar(d) for d in datos])
+            lista, posiciones, desfase = vision.expandir(input_ids[0].tolist(), imagenes)
+            input_ids = torch.tensor([lista], device=device)
         prompt_tokens = input_ids.shape[1]
 
         # ── Presupuesto de contexto (el MTP necesita T+1 posiciones libres para verificar) ──
@@ -307,6 +329,10 @@ class InferenceQueue:
         def run_inference():
             """Ejecuta la inferencia en un hilo separado (bloqueante)."""
             try:
+                if vision is not None:             # también sin imágenes: devuelve las posiciones a la numeración normal
+                    s_img = vision.activar(imagenes, posiciones, desfase)
+                    if imagenes:
+                        print(f"[vision] {len(imagenes)} imagen(es), {sum(i.n_tokens for i in imagenes)} tokens, {s_img * 1000:.0f} ms")
                 if decoder is not None:
                     decoder.generar(
                         input_ids,
@@ -409,6 +435,8 @@ class InferenceQueue:
             reus, total = decoder._prefijo.ultimo
             print(f"[prefijo] esta petición: {reus}/{total} tokens de prompt reutilizados | acumulado: {decoder._prefijo.resumen()}")
 
+        if fallo and isinstance(fallo[0], ErrorImagen):
+            raise fallo[0]
         if fallo:
             raise RuntimeError(f"Inferencia fallida: {fallo[0]}") from fallo[0]
 

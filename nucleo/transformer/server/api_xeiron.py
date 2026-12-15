@@ -45,7 +45,11 @@ def init(manager, queue, telemetry):
 # ═══════════════════════════════════════════════════════════════════════
 
 class LoadRequest(BaseModel):
+    """Lo que se deje en None usa la configuración del servidor. Si el modelo ya está cargado con otras opciones, se recarga."""
     model_id: str
+    variant: Optional[str] = None      # normal | mtp | kv4 | mtp-kv4
+    vision: Optional[str] = None       # off | demanda | residente
+    ctx: Optional[int] = None
 
 class UnloadRequest(BaseModel):
     model_id: str
@@ -118,12 +122,18 @@ async def load_model(req: LoadRequest):
     if info is None:
         raise HTTPException(status_code=404, detail=f"Modelo no encontrado: {req.model_id}")
 
+    op = dict(variante=req.variant, vision=req.vision, ctx=req.ctx)
+    if _manager.necesita_recarga(req.model_id, **op) and _queue is not None and _queue.ocupado(req.model_id):
+        raise HTTPException(status_code=409, detail="El modelo está generando: espera a que termine para cambiar sus opciones.")
     try:
-        loaded = await _manager.load_model(req.model_id)
+        loaded = await _manager.load_model(req.model_id, **op)
         return {
             "status": "loaded",
             "model_id": req.model_id,
             "vram_mb": round(loaded.vram_mb, 1),
+            "variant": loaded.variante,
+            "vision": loaded.vision_modo,
+            "ctx": loaded.ctx,
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -164,6 +174,7 @@ async def get_telemetry():
 def _detalle_cargado(model_id, cargado) -> dict:
     """Variante, contexto y contadores propios del decodificador (MTP y cache de prefijo), si los tiene."""
     d = {"model_id": model_id, "variant": getattr(cargado, "variante", None), "ctx": getattr(cargado, "ctx", None),
+         "vision": getattr(cargado, "vision_modo", "off"),
          "vram_mb": getattr(cargado, "vram_mb", None), "loaded_at": getattr(cargado, "loaded_at", None)}
     decoder = getattr(cargado, "decoder", None)
     mtp = getattr(decoder, "stats", None)

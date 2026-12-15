@@ -70,6 +70,10 @@ class ServerConfig:
     # Borradores MTP por ciclo (0..3 o auto) y formato de la capa MTP (bf16|8|6|5|4)
     mtp_k: str = field(default_factory=lambda: os.environ.get("XEIRON_MTP_K", "2"))
     mtp_bits: Optional[str] = field(default_factory=lambda: os.environ.get("XEIRON_MTP_BITS") or None)
+    # Vision: solo si el .xeiron lleva la torre integrada (visual.*). off = no se carga | demanda = pesos en RAM, suben a la GPU solo
+    # para codificar cada imagen | residente = siempre en la GPU. max_px = area maxima de la imagen (1024*1024 = 1024 tokens).
+    vision: str = field(default_factory=lambda: os.environ.get("XEIRON_VISION", "off"))
+    vision_max_px: int = field(default_factory=lambda: int(os.environ.get("XEIRON_VISION_MAX_PX", str(1024 * 1024))))
     # Reutilizar el prefijo del prompt entre peticiones (agentes que reenvían el historial: 14-45 s -> ~1 s por turno).
     # Solo actúa con la cache KV a 4 bits (variantes kv4 / mtp-kv4); XEIRON_PREFIX_CACHE=0 lo apaga.
     prefix_cache: bool = field(default_factory=lambda: os.environ.get("XEIRON_PREFIX_CACHE", "1") != "0")
@@ -96,6 +100,8 @@ class ServerConfig:
         os.environ["XEIRON_GEMM_INT8"] = "1" if self.gemm_int8 else "0"      # antes de importar el dequantizer
         if self.variante not in ("normal", "mtp", "kv4", "mtp-kv4"):
             raise ValueError(f"variante '{self.variante}' no valida (normal | mtp | kv4 | mtp-kv4)")
+        if self.vision not in ("off", "demanda", "residente"):
+            raise ValueError(f"vision '{self.vision}' no valida (off | demanda | residente)")
         self.models_dir = Path(self.models_dir)
         self.log_dir = Path(self.log_dir)
         self.log_dir.mkdir(parents=True, exist_ok=True)

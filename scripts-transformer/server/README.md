@@ -56,6 +56,36 @@ Las mismas que el chat de producción (`generate_qwen_xeiron.py`). Se eligen con
 MTP y KV4 solo están implementados para Qwen3.8-27B; con otro modelo el servidor avisa y usa `normal`.
 Techo práctico de contexto en 16 GB: con `Qwen3.8-27B-A3-G16`, 90112 en `mtp-kv4` (margen 0.37 GiB; más no se midió) y 98304 en `kv4`; ~100K con el VBR 3.0b.
 
+## MTP y visión: mismo fichero, se eligen al cargar
+
+Los ficheros únicos del 27B (`Qwen3.8-27B-A3-S`, `-A3-L`, `-A3-G16`, `-A4-S`) llevan dentro el texto, la capa MTP (4 bits) y la torre de
+visión (4 bits). Lo que no se activa no ocupa VRAM.
+
+| Parte | Al arrancar | Valores |
+|---|---|---|
+| MTP | `XEIRON_VARIANT` / `--variant` | `normal`, `kv4` (sin MTP) · `mtp`, `mtp-kv4` (con MTP) |
+| Visión | `XEIRON_VISION` / `--vision` | `off` (defecto) · `demanda`: pesos en RAM, suben a la GPU solo mientras se codifica una imagen · `residente`: siempre en la GPU, ~0,3 s menos por imagen nueva |
+
+También por modelo y sin reiniciar el servidor, con lo que se indique por encima de la configuración general:
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8080/xeiron/load -H "Content-Type: application/json" -d '{\"model_id\":\"Qwen3.8-27B-A3-S\",\"variant\":\"mtp-kv4\",\"vision\":\"demanda\",\"ctx\":81920}'
+```
+
+Si el modelo ya está cargado con otras opciones, se recarga (409 si está generando). `GET /v1/models` indica en `meta` `has_mtp`, `has_vision` y
+la `vision` en uso; `/api/show` de Ollama añade la capacidad `vision`.
+
+**Enviar imágenes.** API de OpenAI: partes `image_url` con `data:image/...;base64,...` en mensajes de usuario o de herramienta. API de Ollama:
+`images` (base64) en `/api/chat`. Detalles:
+
+- Las URL remotas y las rutas de fichero se rechazan con HTTP 400: el servidor no sale a la red por el cliente. Máximo 32 imágenes de 32 MB.
+- Cada imagen se ajusta a un máximo de `XEIRON_VISION_MAX_PX` píxeles (`--vision-max-px`, defecto 1048576 = 1024 tokens; 1 token = 32x32 píxeles).
+- Funciona con `normal`, `mtp`, `kv4` y `mtp-kv4`, con CUDA Graph y con la reutilización de prefijo (las imágenes se identifican por su contenido).
+- Una imagen repetida, como las del historial que reenvía un agente, no se vuelve a codificar (hasta 512 MB de vectores en RAM).
+- Con la visión apagada, la imagen se sustituye por un aviso en el texto. Vídeo, `/api/generate` y el WebSocket no admiten imágenes.
+
+Cómo está hecho: `nucleo/transformer/vision_runtime.py`. VRAM y calidad medidas: [Qwen3.8-27B](../../docs/qwen3.8-27b.md).
+
 ## Variables de entorno (todas con valor por defecto en el .bat)
 
 | Variable | Defecto | |
@@ -64,6 +94,8 @@ Techo práctico de contexto en 16 GB: con `Qwen3.8-27B-A3-G16`, 90112 en `mtp-kv
 | `XEIRON_AUTO_LOAD` | `Qwen3.8-27B-A3-G16` | modelo cargado al arrancar; si se vacía, se carga en la primera petición |
 | `XEIRON_VARIANT` | `mtp-kv4` | ver tabla |
 | `XEIRON_CTX` | `81920` | contexto total (prompt + respuesta) reservado en la cache |
+| `XEIRON_VISION` | `off` | `demanda` o `residente` activan la entrada de imágenes si el fichero lleva visión |
+| `XEIRON_VISION_MAX_PX` | `1048576` | área máxima de cada imagen |
 | `XEIRON_MTP_K` | `2` | borradores MTP por ciclo (0..3) |
 | `XEIRON_DEFAULT_MAX_TOKENS` | `8192` | si el cliente no indica `max_tokens` |
 | `XEIRON_GEMM_INT8` | `1` | GEMM int8 en los tensor cores para el **prefill** (>16 tokens; el decode no cambia). `0` o `--no-gemm-int8` lo apagan. Capas de 7-8 bits siguen en bf16 (`XEIRON_GEMM_INT8_MAX_BITS=6`) |
@@ -96,7 +128,8 @@ arrancan el servidor si está apagado, salvo que falte VRAM libre (`XEIRON_AUTOA
 ## Límites conocidos
 
 - Una petición a la vez por modelo (CUDA Graph estático, sin batching): las demás esperan en cola.
-- Solo texto: las imágenes que mande el cliente se sustituyen por un aviso.
+- Imágenes solo con la visión activada y un fichero que la lleve; si no, se sustituyen por un aviso. Vídeo no.
+- Recargar un modelo en el mismo proceso deja ~160 MiB de VRAM ocupados cada vez; tras varias recargas conviene reiniciar el servidor.
 - `tool_choice` que fuerce una función concreta no se aplica (el modelo decide).
 - Un solo modelo LLM grande en GPU de 16 GB: cambiar de modelo descarga el anterior.
 - Un solo servidor a la vez: un segundo arranque en el mismo puerto aborta al instante (dos cargas simultáneas del 27B se bloquean mutuamente).
@@ -111,5 +144,5 @@ arrancan el servidor si está apagado, salvo que falte VRAM libre (`XEIRON_AUTOA
 | 122880 | **no viable**: con un prompt de ~110K el prefill pasó de 10 minutos (la VRAM desborda a memoria compartida) |
 
 Con la reutilización de prefijo, los 138 s del prefill largo se pagan una vez; los turnos siguientes solo procesan lo nuevo.
-Con `Qwen3.8-27B-A3-G16` el defecto es 81920 (el techo medido en una RTX 5070 Ti de 16 GB está más arriba en esta misma página). Poner en Cline una ventana de contexto **menor que `XEIRON_CTX` menos la respuesta máxima** para que compacte a tiempo.
+Con `Qwen3.8-27B-A3-G16` el defecto es 81920 (tabla de límites en [Qwen3.8-27B](../../docs/qwen3.8-27b.md)). Poner en Cline una ventana de contexto **menor que `XEIRON_CTX` menos la respuesta máxima** para que compacte a tiempo.
 Cancelar en el cliente interrumpe también un prefill en curso (entre trozos de 2048 tokens).

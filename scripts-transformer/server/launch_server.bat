@@ -20,6 +20,9 @@ REM     set XEIRON_VARIANT=normal && launch_server.bat
 REM  Cualquier argumento extra se pasa al servidor (p. ej. --api-key X, --thinking).
 REM -------------------------------------------------------------
 
+REM -- Ajustes del usuario: mcp_server\config.json (seccion "servidor"). El entorno manda sobre el fichero; sin Python en el PATH se ignora --
+for /f "usebackq delims=" %%L in (`python "%~dp0..\..\mcp_server\ajustes.py" --bat 2^>nul`) do %%L
+
 REM -- Red: solo local por defecto. Para exponerlo en la red: XEIRON_HOST=0.0.0.0 (y define XEIRON_API_KEY) --
 if not defined XEIRON_HOST set "XEIRON_HOST=127.0.0.1"
 if not defined XEIRON_PORT set "XEIRON_PORT=8080"
@@ -38,6 +41,9 @@ if not defined XEIRON_CTX set "XEIRON_CTX=81920"
 REM -- Borradores MTP por ciclo (0..3). 2 es el valor validado --
 if not defined XEIRON_MTP_K set "XEIRON_MTP_K=2"
 
+REM -- Vision (solo ficheros que la llevan dentro): off | demanda (pesos en RAM, a la GPU solo al codificar) | residente --
+if not defined XEIRON_VISION set "XEIRON_VISION=off"
+
 if not defined XEIRON_MAX_VRAM_GB set "XEIRON_MAX_VRAM_GB=15.0"
 if not defined XEIRON_MAX_SEQ_LEN set "XEIRON_MAX_SEQ_LEN=8192"
 REM -- Tokens maximos por respuesta si el cliente no indica max_tokens (Cline no lo envia: 512 cortaria ediciones de archivos) --
@@ -45,7 +51,7 @@ if not defined XEIRON_DEFAULT_MAX_TOKENS set "XEIRON_DEFAULT_MAX_TOKENS=8192"
 REM -- GEMM XEIRON en los tensor cores int8 para el PREFILL (>16 tokens; el decode no cambia): prefill de 2048 tokens ~3.7x
 REM    mas rapido en el 27B, PPL +0.13 %. 0 = apagar y volver a la ruta bf16 --
 if not defined XEIRON_GEMM_INT8 set "XEIRON_GEMM_INT8=1"
-REM -- Fusion de kernels de Qwen3.5 (decode ~+15..85%% segun variante). 0 = apagar --
+REM -- Fusion de kernels de Qwen3.5 (decode ~+15..85%% segun variante. 0 = apagar --
 if not defined XEIRON_FUSION_Q35 set "XEIRON_FUSION_Q35=1"
 REM -- Equipo con dos GPU: el servidor solo usa la 5070 Ti (cuda:0); la GTX 1070 del monitor no la soporta torch --
 if not defined CUDA_VISIBLE_DEVICES set "CUDA_VISIBLE_DEVICES=0"
@@ -107,7 +113,7 @@ echo   Directorio : %CD%
 echo   Python     : !PYTHON_EXE!
 echo   Direccion  : http://%XEIRON_HOST%:%XEIRON_PORT%/v1
 echo   Modelo     : %XEIRON_AUTO_LOAD%
-echo   Variante   : %XEIRON_VARIANT%  (contexto %XEIRON_CTX%, MTP K=%XEIRON_MTP_K%)
+echo   Variante   : %XEIRON_VARIANT%  (contexto %XEIRON_CTX%, MTP K=%XEIRON_MTP_K%, vision %XEIRON_VISION%)
 echo   VRAM max   : %XEIRON_MAX_VRAM_GB% GB
 echo ===============================================================
 echo.

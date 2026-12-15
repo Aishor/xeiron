@@ -76,7 +76,7 @@ _BANNER = r"""
 ║            ╚═╝  ╚═╝╚══════╝╚═╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═══╝            ║
 ║                                                                      ║
 ║          XEIRON SERVER — Motor de Inferencia Local                   ║
-║          Síntesis Bajo Demanda · CEQ v11                             ║
+║          Síntesis Bajo Demanda · CEQ v11                 ║
 ║                                                                      ║
 ╚══════════════════════════════════════════════════════════════════════╝
 """
@@ -214,6 +214,10 @@ Ejemplos:
                         help="Contexto total (prompt + generación) reservado en la cache (defecto: 65536 con kv4, si no --max-seq-len)")
     parser.add_argument("--mtp-k", default=None, help="Borradores MTP por ciclo: 0..3 o auto (defecto 2)")
     parser.add_argument("--mtp-bits", default=None, choices=["bf16", "8", "6", "5", "4"], help="Formato de la capa MTP")
+    parser.add_argument("--vision", default=None, choices=["off", "demanda", "residente"],
+                        help="Entrada de imágenes, si el .xeiron lleva la visión integrada: off | demanda (pesos en RAM, suben a la GPU "
+                             "solo para codificar) | residente (siempre en la GPU)")
+    parser.add_argument("--vision-max-px", type=int, default=None, help="Área máxima de cada imagen en píxeles (defecto 1048576 = 1024 tokens)")
     parser.add_argument("--no-prefix-cache", action="store_true",
                         help="Desactiva la reutilización del prefijo del prompt entre peticiones (solo kv4)")
     parser.add_argument("--no-gemm-int8", action="store_true",
@@ -246,6 +250,10 @@ Ejemplos:
         config.mtp_k = str(args.mtp_k)
     if args.mtp_bits:
         config.mtp_bits = args.mtp_bits
+    if args.vision:
+        config.vision = args.vision
+    if args.vision_max_px:
+        config.vision_max_px = args.vision_max_px
     if args.thinking:
         config.thinking = True
     if args.no_prefix_cache:
@@ -263,6 +271,7 @@ Ejemplos:
     print(f"  VRAM máx.     : {config.max_vram_gb:.1f} GB")
     print(f"  Seq. máx.     : {config.max_seq_len}")
     print(f"  Variante      : {config.variante}" + (f" | ctx {config.ctx}" if config.ctx else "") + (f" | MTP K={config.mtp_k}" if config.usa_mtp else ""))
+    print(f"  Visión        : {config.vision}" + (f" (hasta {config.vision_max_px} px por imagen)" if config.vision != "off" else ""))
     print(f"  GEMM int8     : {'activo en el prefill (>16 tokens)' if config.gemm_int8 else 'apagado (--no-gemm-int8 / XEIRON_GEMM_INT8=0)'}")
     print(f"  Caché prefijo : {'activa (solo kv4)' if config.prefix_cache else 'desactivada'}")
     print(f"  Razonamiento  : {'activado' if config.thinking else 'apagado (--thinking para activarlo)'}")

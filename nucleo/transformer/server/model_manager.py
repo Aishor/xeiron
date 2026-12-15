@@ -21,6 +21,8 @@ cargado a la vez. El diseño lo declara explícitamente como restricción, no lo
 """
 from __future__ import annotations
 
+import dataclasses
+import gc
 import json
 import re
 import sys
@@ -66,6 +68,10 @@ class ModelInfo:
     # Configuración embebida en el .xeiron (tokenizer, config.json, etc.)
     has_embedded_config: bool = False
 
+    # Partes opcionales dentro del mismo .xeiron (se activan o no al cargar)
+    has_mtp: bool = False
+    has_vision: bool = False
+
 
 @dataclass
 class LoadedModel:
@@ -78,6 +84,12 @@ class LoadedModel:
     vram_mb: float = 0.0             # VRAM estimada ocupada
     variante: str = "normal"         # variante de decodificación realmente en uso (puede degradar la pedida)
     ctx: int = 0                     # contexto total (prompt + generación) reservado en la cache
+    vision: Any = None               # VisionQwen35 (nucleo/transformer/vision_runtime.py) o None si está apagada
+    pedido: tuple = ()               # (variante, vision, ctx) con que se pidió: para saber si hay que recargar
+
+    @property
+    def vision_modo(self) -> str:
+        return self.vision.modo if self.vision is not None else "off"
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -445,6 +457,8 @@ class ModelManager:
                 arch_metadata=arch,
                 quality_report=quality,
                 has_embedded_config=has_embedded,
+                has_mtp=any(k.startswith("mtp.") for k in tensors),
+                has_vision=any(k.startswith("visual.") for k in tensors) and bool((toc.get("cuantizacion") or {}).get("vision_integrada")),
             )
         finally:
             reader.close()
@@ -516,7 +530,20 @@ class ModelManager:
         """IDs de modelos actualmente cargados."""
         return list(self.loaded.keys())
 
-    async def load_model(self, model_id: str) -> LoadedModel:
+    def _config_carga(self, variante=None, vision=None, ctx=None) -> ServerConfig:
+        """Configuración de ESTA carga: la del servidor con lo que haya pedido el cliente por encima."""
+        cambios = {k: v for k, v in (("variante", variante), ("vision", vision), ("ctx", ctx)) if v is not None}
+        return dataclasses.replace(self.config, **cambios) if cambios else self.config
+
+    def necesita_recarga(self, model_id: str, variante=None, vision=None, ctx=None) -> bool:
+        cargado = self.get_loaded(model_id)
+        if cargado is None or (variante is None and vision is None and ctx is None):
+            return False
+        v, i, c = cargado.pedido
+        return (variante or v, vision or i, ctx or c) != cargado.pedido
+
+    async def load_model(self, model_id: str, variante: Optional[str] = None, vision: Optional[str] = None,
+                         ctx: Optional[int] = None) -> LoadedModel:
         """
         Carga un modelo LLM .xeiron en VRAM.
 
@@ -530,12 +557,20 @@ class ModelManager:
         7. Registra en self.loaded
 
         LIMITACIÓN: Solo un modelo LLM grande a la vez en GPU de 16GB.
+
+        variante / vision / ctx: solo para esta carga (None = lo configurado en el servidor). Si el modelo ya está cargado con
+        otros valores, se recarga.
         """
+        cfg = self._config_carga(variante, vision, ctx)         # valida antes de tocar nada
         info = self.get_model_info(model_id)
         if info is None:
             raise ValueError(f"Modelo no encontrado en el registro: {model_id}")
 
         canonical_id = info.model_id
+
+        if self.necesita_recarga(canonical_id, variante, vision, ctx):
+            print(f"[*] {canonical_id} está cargado con otras opciones: se recarga.")
+            await self.unload_model(canonical_id)
 
         # Ya cargado → devolver directamente
         if canonical_id in self.loaded:
@@ -577,10 +612,12 @@ class ModelManager:
 
         # Decodificador de producción: CUDA Graph (+ MTP especulativo y/o KV a 4 bits según la variante)
         decoder = None
-        variante, ctx = "normal", self.config.max_seq_len
+        variante, ctx = "normal", cfg.max_seq_len
+        # La visión se conecta ANTES de crear el decodificador: los CUDA Graphs capturan su tabla de posiciones
+        torre = self._crear_vision(info, model, cfg)
         if torch.cuda.is_available():
             try:
-                decoder, variante, ctx = self._crear_decodificador(info, model, base_model_path)
+                decoder, variante, ctx = self._crear_decodificador(info, model, base_model_path, cfg)
                 print(f"[OK] Decodificador '{variante}' listo (contexto {ctx} tokens).")
                 self._calentar(decoder, tokenizer)
             except Exception as e:
@@ -600,6 +637,8 @@ class ModelManager:
             vram_mb=vram_usado,
             variante=variante,
             ctx=ctx,
+            vision=torre,
+            pedido=(cfg.variante, cfg.vision, cfg.ctx),
         )
         self.loaded[canonical_id] = loaded
 
@@ -652,19 +691,38 @@ class ModelManager:
         except Exception as e:                                  # no es crítico: la primera petición lo hará
             print(f"[!] Calentamiento fallido ({e}); la primera petición capturará los grafos.")
 
-    def _crear_decodificador(self, info: ModelInfo, modelo, base_model_path: str):
+    def _ctx_de(self, info: ModelInfo, cfg: ServerConfig) -> int:
+        kv4 = cfg.usa_kv4 and "qwen3.8-27b" in info.model_id.lower()
+        return cfg.ctx or (65536 if kv4 else cfg.max_seq_len)
+
+    def _crear_vision(self, info: ModelInfo, modelo, cfg: ServerConfig):
+        """Torre de visión del propio .xeiron si se ha pedido; None si está apagada o el fichero no la lleva."""
+        if cfg.vision == "off":
+            if info.has_vision:
+                print("[*] El modelo lleva visión, pero está apagada (--vision demanda | residente para activarla).")
+            return None
+        if not info.has_vision:
+            print(f"[!] {info.model_id} no lleva torre de visión: sigue solo con texto.")
+            return None
+        from nucleo.transformer.vision_runtime import VisionQwen35
+        t0 = time.perf_counter()
+        v = VisionQwen35(modelo, str(info.xeiron_path), self._ctx_de(info, cfg), cfg.vision, cfg.vision_max_px)
+        print(f"[OK] Visión activada en modo '{cfg.vision}' ({time.perf_counter() - t0:.1f}s).")
+        return v
+
+    def _crear_decodificador(self, info: ModelInfo, modelo, base_model_path: str, cfg: Optional[ServerConfig] = None):
         """DecodificadorGrafo / DecodificadorMTP según config.variante, reutilizando crear_decodificador() de producción.
         MTP y KV4 solo existen para Qwen3.8-27B: en otro modelo la variante degrada a 'normal' con aviso.
         Devuelve (decodificador, variante_efectiva, contexto)."""
         from nucleo.transformer.tools import generate_qwen_xeiron as gq
 
-        cfg = self.config
+        cfg = cfg or self.config
         es_27b = "qwen3.8-27b" in info.model_id.lower()
         kv4, mtp = cfg.usa_kv4, cfg.usa_mtp
         if (kv4 or mtp) and not es_27b:
             print(f"[!] Variante '{cfg.variante}' solo está validada para Qwen3.8-27B; {info.model_id} usa 'normal'.")
             kv4 = mtp = False
-        ctx = cfg.ctx or (65536 if kv4 else cfg.max_seq_len)
+        ctx = self._ctx_de(info, cfg)
         ruta_mtp = None
         if mtp:
             try:
@@ -692,6 +750,10 @@ class ModelManager:
         loaded = self.loaded.pop(target_id)
         print(f"[*] Descargando modelo {target_id} de VRAM...")
 
+        if loaded.vision is not None:
+            loaded.vision.desinstalar()
+            loaded.vision = None
+
         # Destruir decoder (libera CUDA Graph)
         if loaded.decoder is not None:
             del loaded.decoder
@@ -699,6 +761,13 @@ class ModelManager:
         # Destruir modelo
         del loaded.model
         del loaded.tokenizer
+        del loaded
+
+        # Los cierres que se instalan en las capas (MTP, kv4, embeddings, visión) forman ciclos: sin gc.collect() el modelo entero
+        # seguía ocupando 5-8 GB tras descargarlo (medido 2026-12-15) y la recarga no cabía.
+        if not self.loaded:
+            self._vaciar_caches_globales()
+        gc.collect()
 
         # Limpiar caché CUDA
         if torch.cuda.is_available():
@@ -708,6 +777,21 @@ class ModelManager:
         gpu_info = self.telemetry.gpu_info()
         print(f"[OK] Modelo {model_id} descargado. VRAM libre: {gpu_info.vram_free_mb:.0f} MB")
         return True
+
+    @staticmethod
+    def _vaciar_caches_globales() -> None:
+        """Tampones de los kernels que viven en los módulos y apuntan a tensores del modelo descargado. Solo con todo descargado:
+        los CUDA Graphs de un modelo vivo tienen capturadas esas direcciones."""
+        for modulo, nombres in (("nucleo.transformer.Code_Cpp.gemv_int8_dispatch", ("_XBUF", "_ULTIMA_X")),
+                                ("nucleo.transformer.Code_Triton.gemm_xeiron", ("_XBUF", "_ULTIMA_X", "_WQ_SCRATCH")),
+                                ("nucleo.transformer.Code_Triton.dequantizer", ("_ROTACION_PREVIA",))):
+            m = sys.modules.get(modulo)
+            for n in nombres:
+                if m is not None and isinstance(getattr(m, n, None), dict):
+                    getattr(m, n).clear()
+        f = sys.modules.get("nucleo.transformer.fusion_qwen3_5")
+        if f is not None:
+            f.fijar_posicion(None)
 
     def rescan(self) -> int:
         """Re-escanea el directorio de modelos (útil si se añaden .xeiron nuevos)."""

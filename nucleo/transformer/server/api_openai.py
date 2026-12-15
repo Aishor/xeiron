@@ -35,6 +35,7 @@ from pydantic import BaseModel
 
 from nucleo.transformer.server.tool_calls import ToolStreamSplitter, parse_tool_calls
 from nucleo.transformer.server.inference_queue import ColaLlena
+from nucleo.transformer.vision_runtime import MAX_IMAGENES, ErrorImagen, decodificar_base64
 
 router = APIRouter(prefix="/v1", tags=["openai"])
 
@@ -98,8 +99,8 @@ def _lista_stop(stop) -> Optional[List[str]]:
 
 
 def _texto_contenido(content) -> str:
-    """content de OpenAI: str, None o lista de partes. Del texto se conservan las partes 'text'; las imágenes se omiten
-    (estos modelos son de texto: los tokens de visión de la plantilla romperían el prompt)."""
+    """content de OpenAI: str, None o lista de partes. Del texto se conservan las partes 'text'; las imágenes se omiten con un
+    aviso (modelo cargado sin visión: los tokens de visión de la plantilla romperían el prompt)."""
     if content is None:
         return ""
     if isinstance(content, str):
@@ -112,8 +113,43 @@ def _texto_contenido(content) -> str:
             if parte.get("type") in (None, "text", "input_text") and "text" in parte:
                 trozos.append(str(parte["text"]))
             elif parte.get("type") in ("image_url", "image", "input_image"):
-                trozos.append("[imagen omitida: el modelo es solo de texto]")
+                trozos.append("[imagen omitida: el modelo está cargado sin visión]")
     return "\n".join(trozos)
+
+
+def _imagen_de_parte(parte) -> Optional[bytes]:
+    """Bytes de una parte de imagen de OpenAI (image_url / input_image, en base64), o None si la parte no es una imagen."""
+    if not isinstance(parte, dict) or parte.get("type") not in ("image_url", "image", "input_image"):
+        return None
+    u = parte.get("image_url") or parte.get("image")
+    return decodificar_base64(u.get("url") if isinstance(u, dict) else u)
+
+
+def _contenido_con_imagenes(content) -> Union[str, List[Dict[str, Any]]]:
+    """Partes para la plantilla de Qwen: texto e imágenes (bytes) en su orden. Sin imágenes, el texto de siempre."""
+    if not isinstance(content, list) or not any(isinstance(p, dict) and p.get("type") in ("image_url", "image", "input_image")
+                                                for p in content):
+        return _texto_contenido(content)
+    partes: List[Dict[str, Any]] = []
+    for p in content:
+        im = _imagen_de_parte(p)
+        if im is not None:
+            partes.append({"type": "image", "image": im})
+        elif _texto_contenido([p]):
+            partes.append({"type": "text", "text": _texto_contenido([p])})
+    return partes
+
+
+def _escapar_hueco(content):
+    """Un texto que contenga el token de imagen tal cual (código fuente, p. ej.) no debe contar como hueco de imagen."""
+    if isinstance(content, str):
+        return content.replace("<|image_pad|>", "<| image_pad |>")
+    return [{**p, "text": _escapar_hueco(p["text"])} if "text" in p else p for p in content]
+
+
+def vision_activa(model: str) -> bool:
+    cargado = _manager.get_loaded(model) if _manager is not None else None
+    return getattr(cargado, "vision", None) is not None
 
 
 def _argumentos_dict(args) -> Dict[str, Any]:
@@ -129,9 +165,10 @@ def _argumentos_dict(args) -> Dict[str, Any]:
     return {}
 
 
-def _normalizar_mensajes(msgs: List[ChatMessage]) -> List[Dict[str, Any]]:
+def _normalizar_mensajes(msgs: List[ChatMessage], vision: bool = False) -> List[Dict[str, Any]]:
     """Mensajes OpenAI -> los que espera apply_chat_template. Reglas de la plantilla de Qwen: el system, si existe, va
-    solo y primero (varios se fusionan; uno que aparezca después pasa a ser un mensaje de usuario)."""
+    solo y primero (varios se fusionan; uno que aparezca después pasa a ser un mensaje de usuario).
+    vision: conserva las imágenes de los mensajes de usuario y de herramienta (ErrorImagen si alguna no es válida)."""
     salida: List[Dict[str, Any]] = []
     sistema: List[str] = []
     for m in msgs:
@@ -142,7 +179,8 @@ def _normalizar_mensajes(msgs: List[ChatMessage]) -> List[Dict[str, Any]]:
                 sistema.append(texto)
                 continue
             rol = "user"
-        msg: Dict[str, Any] = {"role": rol, "content": texto}
+        con_imagen = vision and rol in ("user", "tool")
+        msg: Dict[str, Any] = {"role": rol, "content": _contenido_con_imagenes(m.content) if con_imagen else texto}
         if rol == "assistant" and m.tool_calls:
             llamadas = []
             for c in m.tool_calls:
@@ -153,6 +191,12 @@ def _normalizar_mensajes(msgs: List[ChatMessage]) -> List[Dict[str, Any]]:
         salida.append(msg)
     if any(sistema):
         salida.insert(0, {"role": "system", "content": "\n\n".join(s for s in sistema if s)})
+    n = sum(1 for m in salida if isinstance(m["content"], list) for p in m["content"] if p["type"] == "image")
+    if n > MAX_IMAGENES:
+        raise ErrorImagen(f"{n} imágenes en la petición: el máximo es {MAX_IMAGENES}")
+    if n:
+        for m in salida:
+            m["content"] = _escapar_hueco(m["content"])
     return salida
 
 
@@ -183,6 +227,9 @@ async def list_models():
                 # Solo con el modelo cargado: lo que hay que poner como "context window" en Cline / Open WebUI
                 "variant": cargado.variante if cargado else None,
                 "context_window": cargado.ctx if cargado else None,
+                "has_mtp": info.has_mtp,
+                "has_vision": info.has_vision,
+                "vision": getattr(cargado, "vision_modo", "off") if cargado else None,
             },
         })
     return {"object": "list", "data": models_data}
@@ -206,7 +253,10 @@ async def chat_completions(req: ChatCompletionRequest):
     """
     await _asegurar_cargado(req.model)
 
-    messages = _normalizar_mensajes(req.messages)
+    try:
+        messages = _normalizar_mensajes(req.messages, vision_activa(req.model))
+    except ErrorImagen as e:
+        return _error_json(400, str(e))
     if not any(m["role"] == "user" for m in messages):
         raise HTTPException(status_code=400, detail="La conversación necesita al menos un mensaje de usuario.")
     tools = req.tools if (req.tools and req.tool_choice != "none") else None
