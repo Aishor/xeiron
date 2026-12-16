@@ -15,6 +15,7 @@
     "XEIRON_MAX_SEQ_LEN": 8192,
     "XEIRON_DEFAULT_MAX_TOKENS": 8192,
     "XEIRON_PREFIX_CACHE": true,
+    "XEIRON_THINKING": false,
     "XEIRON_GEMM_INT8": true,
     "XEIRON_FUSION_Q35": true
   },

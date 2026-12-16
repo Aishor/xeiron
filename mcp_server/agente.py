@@ -526,8 +526,14 @@ class Herramientas:
         if t[0] in ("python", "python3", "py") and t[1:3] in (["-m", "pytest"], ["-m", "py_compile"]):
             return [self.python] + t[1:]
         if t[0] == "git" and len(t) > 1 and t[1] in ("status", "diff", "log", "show"):
-            if any(a.startswith(("--output", "--ext-diff", "-c", "--exec")) for a in t[2:]):
+            # Por prefijo corto: git admite opciones largas abreviadas (--outp, --no-ind)
+            if any(a.startswith(("--ou", "--ext", "-c", "-O", "--exec", "--no-ind")) for a in t[2:]):
                 raise ErrorHerramienta("Esa opción de git no está permitida.")
+            # git diff con rutas de fuera actúa como --no-index aunque no se pida: ningún argumento puede salir
+            for a in t[2:]:
+                valor = a.split("=", 1)[-1] if a.startswith("-") else a
+                if valor.startswith(("/", "~")) or re.match(r"[A-Za-z]:", valor) or ".." in valor.split("/"):
+                    raise ErrorHerramienta("En git solo se admiten rutas relativas dentro de la carpeta de trabajo.")
             return ["git", "--no-pager"] + t[1:]
         raise ErrorHerramienta("Comando no permitido. Solo: python -m pytest ..., python -m py_compile ..., "
                                "git status/diff/log/show.")

@@ -20,3 +20,6 @@ models-work/embeddings*/
 *.key
 .triton_cache/
 verification_report.txt
+
+# Recuerdos y habilidades del agente (datos del usuario)
+/memoria/

@@ -37,12 +37,11 @@ from urllib import request as urlrequest
 from urllib.parse import parse_qs, urlsplit
 from urllib.error import URLError, HTTPError
 
-try:
-    from mcp_server import panel_auto
-    from mcp_server import memoria as _memoria
-except ImportError:                          # ejecutado como script suelto
-    import panel_auto
-    import memoria as _memoria
+if __package__ in (None, ""):                # ejecutado como script suelto
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from mcp_server import estadisticas, panel_api, panel_auto
+from mcp_server import memoria as _memoria
 
 _WEB = Path(__file__).resolve().parent / "panel_web"
 _ID_AGENTE = re.compile(r"[A-Za-z0-9_]{1,40}")
@@ -201,6 +200,12 @@ def memoria_olvidar(nombre: str) -> dict:
         return {"error": str(e)}
 
 
+# Órdenes del panel que se cuentan. Las tareas y el agente ya las cuenta el decorador del MCP.
+_CONTADAS = {"servidor/arrancar": "arrancar servidor", "servidor/parar": "parar servidor", "ajustes": "guardar ajustes",
+             "habilidades/guardar": "guardar habilidad", "habilidades/destilar": "proponer habilidad",
+             "programadas/guardar": "programar tarea"}
+
+
 class Estado:
     """Estado compartido: historial de telemetría y cola de eventos de herramientas MCP."""
 
@@ -258,11 +263,21 @@ class Estado:
                 "tok_s": inf.get("active_tok_s") or 0,
             })
 
+    def guardar_peticiones(self) -> None:
+        """Pasa a la base de datos las peticiones que el servidor guarda en memoria (se perderían al apagarlo)."""
+        r = self.xeiron("/xeiron/telemetry/history", timeout=5.0)
+        if "error" not in r:
+            estadisticas.guardar_peticiones(r.get("sessions") or [])
+
     def bucle_sondeo(self) -> None:
         """Hilo de sondeo con intervalo fijo (proceso hijo rastreable del panel, ROL §5.2)."""
+        vuelta = 0
         while True:
             try:
                 self.sondear()
+                if self.xeiron_ok and vuelta % 5 == 0:
+                    self.guardar_peticiones()
+                vuelta += 1
             except Exception as e:  # nunca matar el hilo
                 with self.lock:
                     self.error = f"Fallo interno de sondeo: {e}"
@@ -274,6 +289,11 @@ class Manejador(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):  # log verbose propio a stdout
         _out(f"[panel] {self.address_string()} {fmt % args}")
+
+    def end_headers(self):                       # nadie puede meter el panel en un marco (clickjacking)
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        super().end_headers()
 
     def _json(self, datos, codigo=200):
         cuerpo = json.dumps(datos, ensure_ascii=False).encode("utf-8")
@@ -295,16 +315,59 @@ class Manejador(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(cuerpo)
 
-    def _leer_json(self) -> dict:
-        n = int(self.headers.get("Content-Length") or 0)
+    def _es_local(self) -> bool:
+        return panel_api.peticion_local(self.client_address[0], self.headers.get("Host"), self.headers.get("Origin"))
+
+    def _ia(self, tabla: dict, nombre: str, argumento: dict):
         try:
-            return json.loads(self.rfile.read(n) or b"{}")
+            if nombre not in tabla:
+                return self._json({"error": "ruta desconocida"}, 404)
+            return self._json(tabla[nombre](argumento))
+        except panel_api.ErrorPanel as e:
+            return self._json({"error": str(e)}, e.codigo)
+        except (ValueError, TypeError, AttributeError, OSError) as e:
+            return self._json({"error": str(e)}, 400)
+
+    def _retransmitir_chat(self, datos: dict):
+        try:
+            respuesta = panel_api.chat_stream(datos)
+        except panel_api.ErrorPanel as e:
+            return self._json({"error": str(e)}, e.codigo)
+        except (ValueError, TypeError) as e:
+            return self._json({"error": str(e)}, 400)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with respuesta:                          # al cerrar se corta también la generación en el servidor
+            try:
+                for linea in respuesta:
+                    self.wfile.write(linea)
+                    self.wfile.flush()
+            except (ConnectionError, OSError):
+                pass                             # el navegador pulsó «Parar»
+
+    def _leer_json(self) -> dict:
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 <= n <= panel_api.MAX_CUERPO:
+                return {}
+            datos = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             return {}
+        return datos if isinstance(datos, dict) else {}
 
     def do_GET(self):
         e = self.estado
         ruta = self.path.split("?")[0]
+        if ruta == "/panel_ia.js":
+            return self._estatico("panel_ia.js", "text/javascript; charset=utf-8")
+        # Fuera de esta máquina (PANEL_HOST=0.0.0.0) solo se ve el estado y la lista de modelos
+        if ruta.startswith("/api/") and ruta not in ("/api/estado", "/api/modelos") and not self._es_local():
+            return self._json({"error": "solo desde esta máquina"}, 403)
+        if ruta.startswith("/api/ia/"):
+            q = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+            return self._ia(panel_api.GET, ruta[len("/api/ia/"):], q)
         if ruta in ("/", "/index.html"):
             return self._estatico("panel.html", "text/html; charset=utf-8")
         if ruta == "/api/estado":
@@ -342,7 +405,17 @@ class Manejador(BaseHTTPRequestHandler):
         # Solo JSON: obliga al navegador a preguntar antes (preflight), así otra web no puede mandar órdenes al panel
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
             return self._json({"error": "se requiere Content-Type: application/json"}, 415)
+        if not self._es_local():                 # las órdenes, solo desde esta máquina y sin Host/Origin ajenos
+            return self._json({"error": "solo desde esta máquina"}, 403)
         datos = self._leer_json()
+        if ruta == "/api/ia/chat":
+            estadisticas.registrar("panel: chat", modelo=str(datos.get("model") or ""))
+            return self._retransmitir_chat(datos)
+        if ruta.startswith("/api/ia/"):
+            nombre = ruta[len("/api/ia/"):]
+            if nombre in _CONTADAS:
+                estadisticas.registrar("panel: " + _CONTADAS[nombre])
+            return self._ia(panel_api.POST, nombre, datos)
         if ruta == "/api/config":
             return self._json(panel_auto.guardar_config(datos))
         if ruta in ("/api/cargar", "/api/descargar"):
@@ -356,6 +429,7 @@ class Manejador(BaseHTTPRequestHandler):
                     if datos.get(campo) not in (None, ""):
                         cuerpo[campo] = datos[campo]
             res = e.xeiron(destino, cuerpo, timeout=600.0)
+            estadisticas.registrar("panel: " + ruta[len("/api/"):] + " modelo", "error" not in res, modelo=str(modelo))
             e.eventos.append({"t": time.time(), "accion": destino, "modelo": modelo,
                               "ok": "error" not in res, "detalle": res.get("error", "")})
             return self._json(res, 502 if "error" in res else 200)
@@ -384,6 +458,8 @@ def main() -> None:
     if a.ascii:
         os.environ["XEIRON_ASCII"] = "1"
 
+    estadisticas.ORIGEN = "panel"
+    os.environ["XEIRON_SERVER_URL"] = a.xeiron_url   # chat, agente y parar usan la misma que la telemetría
     estado = Estado(a.xeiron_url, a.intervalo, a.historial)
     Manejador.estado = estado
     _out("🛰️  Panel XEIRON")
@@ -391,6 +467,7 @@ def main() -> None:
     _out(f"  ├─ Sondeo: cada {a.intervalo}s, {a.historial} puntos")
     _out(f"  └─ Web   : http://{a.host}:{a.port}/   (Ctrl+C para salir)")
     threading.Thread(target=estado.bucle_sondeo, daemon=True, name="sondeo").start()
+    threading.Thread(target=panel_api.bucle_programador, daemon=True, name="programador").start()
     try:
         ThreadingHTTPServer((a.host, a.port), Manejador).serve_forever()
     except KeyboardInterrupt:

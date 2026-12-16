@@ -131,7 +131,7 @@ $("tema").onclick = () => { const t = document.documentElement.dataset.theme ===
 
 async function api(ruta, cuerpo) {
   const r = await fetch(ruta, cuerpo ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) } : { cache: "no-store" });
-  const v = await r.json(); if (v.error) throw new Error(v.error); return v;
+  const v = await r.json(); if (v.error && !v.historial) throw new Error(v.error); return v;   // /api/estado trae "error" con el servidor apagado y aun así hay datos
 }
 function aviso(m) { $("aviso").hidden = !m; $("aviso").textContent = m || ""; }
 const tabla = (cabeceras, filas, vacio) => filas.length ? `<table><tr>${cabeceras.map(c => `<th>${c}</th>`).join("")}</tr>${filas.join("")}</table>` : `<div class="empty">${vacio}</div>`;
@@ -198,7 +198,7 @@ function barras(id, filas, series) {
   c += `<text x="${IZQ}" y="${ALTO - 3}">antiguas</text><text x="${m.w}" y="${ALTO - 3}" text-anchor="end">recientes →</text>`;
   pintar(cont, m.w, c, px => {
     const i = Math.floor((px - IZQ) / paso); const f = filas[i]; if (!f) return null;
-    return { x: IZQ + i * paso + ancho / 2, texto: hora(f.t) + series.map(s => `<br>${s.nombre}: <b>${fmt(s.v(f), s.d || 0)}</b>`).join("") };
+    return { x: IZQ + i * paso + ancho / 2, texto: (f.etiqueta || hora(f.t)) + series.map(s => `<br>${s.nombre}: <b>${fmt(s.v(f), s.d || 0)}</b>`).join("") };
   });
 }
 
@@ -359,7 +359,9 @@ async function bucle() {
   if (vista !== "resumen" && vuelta % (vista === "modelos" || vista === "registros" ? 6 : 2) === 0) await CARGADORES[vista]();
   setTimeout(bucle, 2000);
 }
+const pedidaAlAbrir = location.hash.slice(1);   // las pestañas de panel_ia.js aún no existen
 configuracion(); abrir(vista); bucle();
 </script>
+<script src="/panel_ia.js"></script>
 </body>
 </html>

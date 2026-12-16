@@ -87,6 +87,32 @@ de entorno con su mismo nombre:
   `python mcp_server/ajustes.py --mostrar`.
 - La clave de API no va en este fichero (se subiría a git): usa `XEIRON_API_KEY` en el entorno.
 
+## Panel web
+
+```powershell
+python -m mcp_server.panel
+```
+
+Se abre en `http://127.0.0.1:8765`. Además de la monitorización:
+
+| Pestaña | Qué hace |
+|---|---|
+| Chat | Streaming, imágenes (con la visión activada), pensar o no, tok/s, historial y vista previa aislada de HTML/SVG |
+| Modelos | Arrancar, parar y reiniciar el servidor; cargar modelos eligiendo MTP/KV y visión |
+| Agentes | Encargar trabajos, ver los pasos en vivo, continuar y cancelar |
+| Tareas | Preguntar sobre ficheros (ruta o arrastrando) y programar tareas |
+| Aprendizaje | Habilidades que el agente propone tras un encargo y búsqueda en chats e informes |
+| Ajustes | Editar `config.json` con validación y copia de seguridad |
+| Estadísticas | Qué herramientas y modelos se usan, por día, con descarga en CSV |
+
+- Las órdenes y los datos de `/api/ia/` solo se aceptan desde esta máquina, con `Host` y `Origin` locales.
+- Los encargos lanzados desde el panel y las tareas programadas viven en el proceso del panel: si lo cierras, paran.
+- Las tareas programadas van en solo lectura, sin comandos, y se omiten si el servidor está apagado.
+- Una habilidad propuesta queda como borrador y no se usa hasta que la apruebas.
+- Estadísticas en `logs/panel/estadisticas.db` (SQLite): nombre, fallo, duración y modelo, nunca el contenido.
+  `XEIRON_ESTADISTICAS=off` las desactiva. Las peticiones al servidor solo se recogen con el panel abierto.
+- Se guardan en `logs/panel/` (chats, subidas, programadas, copias de `config.json`) y `memoria/habilidades/`.
+
 ## Requisitos previos
 
 1. **Servidor XEIRON corriendo** — el MCP se conecta al servidor HTTP principal:
@@ -124,6 +150,26 @@ Añade en `.claude/mcp_config.json` (en la raíz del proyecto):
 
 Si quieres que XEIRON esté disponible en **todos** tus proyectos de Claude Code,
 añade la configuración en `~/.claude/mcp_config.json`.
+
+## Configuración para Codex (app de escritorio y CLI, Windows)
+
+La app y la CLI comparten `%USERPROFILE%\.codex\config.toml`.
+
+Prompts para que Codex lo recuerde y para probarlo: [`codex_prompts.md`](codex_prompts.md).
+
+**Instalación rápida:** doble clic en [`instalar_codex.bat`](instalar_codex.bat). Detecta la carpeta del proyecto, añade el
+bloque y guarda copia del `config.toml` anterior. Después reinicia Codex. A mano:
+
+1. Pega al final de ese fichero el bloque de [`codex.ejemplo.toml`](codex.ejemplo.toml), con tu carpeta en lugar de
+   `C:/ruta/a/xeiron`.
+2. Cierra Codex del todo (también el icono de la bandeja) y vuelve a abrirlo.
+3. Compruébalo con `codex mcp list` y pide en un hilo: «lista los modelos de xeiron».
+
+Así Codex sigue usando su modelo y **delega** en el local con las herramientas `xeiron_*`. Para que lo haga sin
+pedírselo, añade a tu `AGENTS.md`: «Para resumir o extraer datos de ficheros largos usa `xeiron_tarea` pasando rutas».
+
+**Usar el modelo local como modelo principal de Codex todavía no se puede:** las versiones actuales de Codex solo
+hablan la API Responses (`/v1/responses`) y el servidor XEIRON ofrece `/v1/chat/completions`.
 
 ## Configuración para Antigravity IDE
 

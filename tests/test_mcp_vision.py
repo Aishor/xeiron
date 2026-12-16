@@ -113,3 +113,34 @@ def test_imagen_inexistente_y_demasiadas(falso, tmp_path):
     assert "no se pudo leer" in srv.xeiron_chat("m", "x", imagenes=[str(tmp_path / "no.png")])
     assert "máximo es 32" in srv.xeiron_chat("m", "x", imagenes=["a.png"] * 33)
     assert llamadas == []
+
+
+def test_chat_razonar_va_por_peticion_y_no_devuelve_el_razonamiento(falso):
+    llamadas, resp = falso
+    resp["/v1/chat/completions"] = {"choices": [{"message": {"content": "pienso\n</think>\n\n4"}}], "usage": {}}
+    out = srv.xeiron_chat("m", "2+2", razonar=True)
+    cuerpo = llamadas[0][1]
+    assert cuerpo["chat_template_kwargs"] == {"enable_thinking": True} and cuerpo["max_tokens"] == 16384
+    assert out.startswith("4") and "pienso" not in out
+
+
+def test_chat_sin_indicar_razonar_deja_el_defecto_del_servidor(falso):
+    llamadas, _ = falso
+    srv.xeiron_chat("m", "hola")
+    assert "chat_template_kwargs" not in llamadas[0][1] and llamadas[0][1]["max_tokens"] == 512
+
+
+def test_razonamiento_que_cita_el_cierre_no_corta_la_respuesta(falso):
+    _, resp = falso
+    texto = 'el codigo hace partition("</think>") y sigo\n</think>\n\nla respuesta cita </think> tal cual'
+    resp["/v1/chat/completions"] = {"choices": [{"message": {"content": texto}}], "usage": {}}
+    assert srv.xeiron_chat("m", "x", razonar=True).startswith("la respuesta cita </think> tal cual")
+    assert srv.xeiron_chat("m", "x", razonar=False).startswith("el codigo hace")   # sin pensar no se toca
+
+
+def test_listar_arranca_el_servidor_y_explica_si_no_puede(falso, monkeypatch):
+    arranques = []
+    monkeypatch.setattr(srv, "_asegurar_servidor", lambda: arranques.append(1))
+    assert "Modelos XEIRON" in srv.xeiron_list_models() and arranques == [1]
+    monkeypatch.setattr(srv, "_asegurar_servidor", lambda: "la GPU está ocupada")
+    assert srv.xeiron_list_models() == "Error: la GPU está ocupada"

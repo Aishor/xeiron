@@ -41,7 +41,9 @@ import sys
 import json
 import ast
 import base64
+import functools
 import logging
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -57,6 +59,8 @@ logger = logging.getLogger("xeiron-mcp")
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
+
+from mcp_server import estadisticas as _estadisticas  # noqa: E402
 
 # URL del servidor XEIRON principal (debe estar corriendo)
 XEIRON_SERVER_URL = os.environ.get("XEIRON_SERVER_URL", "http://127.0.0.1:8080")
@@ -100,6 +104,31 @@ mcp = FastMCP(
     description="Motor de inferencia local XEIRON. "
                 "Modelos LLM y de difusión cuantizados con certificado de calidad (SQNR).",
 )
+
+
+def _con_estadisticas(registrar_tool):
+    """Envuelve @mcp.tool() para apuntar cada uso: nombre, si falló, cuánto tardó y modelo. Nunca el contenido."""
+    def tool(*args, **kwargs):
+        decorar = registrar_tool(*args, **kwargs)
+
+        def envolver(f):
+            @functools.wraps(f)
+            def contada(*a, **k):
+                t0, ok = time.perf_counter(), False
+                try:
+                    r = f(*a, **k)
+                    ok = not str(r).startswith("Error")
+                    return r
+                finally:
+                    modelo = k.get("model") or k.get("model_id") or ""
+                    _estadisticas.registrar(f.__name__, ok, (time.perf_counter() - t0) * 1000, str(modelo))
+            decorar(contada)
+            return contada
+        return envolver
+    return tool
+
+
+mcp.tool = _con_estadisticas(mcp.tool)
 
 
 def _xeiron_get(endpoint: str) -> dict:
@@ -231,7 +260,12 @@ def xeiron_list_models() -> str:
     - loaded: si está cargado en VRAM actualmente
     - Para LLM: si el fichero trae MTP y visión (has_mtp / has_vision) y, si está cargado,
       la variante y el modo de visión activos
+
+    Si el servidor está apagado, lo arranca (~1 min).
     """
+    fallo = _asegurar_servidor()
+    if fallo:
+        return f"Error: {fallo}"
     result = _xeiron_get("/xeiron/models")
     if "error" in result:
         return f"Error: {result['error']}"
@@ -302,6 +336,17 @@ def _aviso_vision(model: str, n_imagenes: int) -> str:
     return ""
 
 
+# El cierre real de la plantilla de Qwen va solo en su línea; el texto "</think>" citado dentro del razonamiento
+# (p. ej. al analizar este mismo código) no debe cortar la respuesta
+_CIERRE_THINK = re.compile(r"(?m)^[ \t]*</think>[ \t]*\r?$")
+
+
+def _separar_razonamiento(contenido: str) -> tuple[str, bool]:
+    """(respuesta sin razonamiento, se encontró el cierre)."""
+    m = _CIERRE_THINK.search(contenido)
+    return (contenido[m.end():].strip(), True) if m else (contenido, False)
+
+
 @mcp.tool()
 def xeiron_chat(
     model: str,
@@ -310,6 +355,7 @@ def xeiron_chat(
     max_tokens: int = 512,
     temperature: float = 0.7,
     imagenes: Optional[list[str]] = None,
+    razonar: Optional[bool] = None,
 ) -> str:
     """
     Envía un prompt a un modelo LLM XEIRON local y devuelve la respuesta.
@@ -326,6 +372,9 @@ def xeiron_chat(
         imagenes: rutas de imágenes (png, jpg, webp, gif, bmp; hasta 32 de 32 MB) que el modelo debe mirar.
             Requiere cargarlo con visión: xeiron_load_model(model, vision='demanda'). Con visión 'off'
             el servidor no las ve y el modelo dirá que no puede verlas
+        razonar: true = el modelo piensa antes de responder (sube max_tokens a 16384 como mínimo; el
+            razonamiento no se devuelve); false = sin pensar; sin indicar = lo que diga el servidor.
+            Se aplica solo a esta petición, sin recargar el modelo
     """
     partes, err = _partes_imagen(imagenes or [])
     if err:
@@ -334,6 +383,8 @@ def xeiron_chat(
     if fallo:
         return f"Error: {fallo}"
 
+    if razonar:
+        max_tokens = max(max_tokens, 16384)  # el razonamiento sale del mismo presupuesto que la respuesta
     contenido_usuario = ([{"type": "text", "text": prompt}] + partes) if partes else prompt
     data = {
         "model": model,
@@ -345,6 +396,8 @@ def xeiron_chat(
         "temperature": temperature,
         "stream": False,
     }
+    if razonar is not None:
+        data["chat_template_kwargs"] = {"enable_thinking": razonar}
 
     result = _xeiron_post("/v1/chat/completions", data)
     if "error" in result:
@@ -355,6 +408,10 @@ def xeiron_chat(
         return "No se generó respuesta."
 
     content = choices[0].get("message", {}).get("content", "")
+    if razonar is not False:  # con razonar=False la plantilla ya cierra <think> en el prompt: no hay nada que quitar
+        content, cerrado = _separar_razonamiento(content)
+        if razonar and not cerrado and choices[0].get("finish_reason") == "length":
+            return f"Error: el razonamiento agotó los {max_tokens} tokens sin llegar a responder; sube max_tokens."
     usage = result.get("usage", {})
 
     return (
@@ -505,10 +562,8 @@ def xeiron_tarea(
     contenido = choices[0].get("message", {}).get("content", "")
     if razonar:
         # La plantilla abre <think> en el prompt: la salida es "razonamiento</think>respuesta"
-        _, cierre, respuesta = contenido.partition("</think>")
-        if cierre:
-            contenido = respuesta.strip()
-        elif choices[0].get("finish_reason") == "length":
+        contenido, cerrado = _separar_razonamiento(contenido)
+        if not cerrado and choices[0].get("finish_reason") == "length":
             return (f"Error: el razonamiento agotó los {max_tokens} tokens sin llegar a responder; "
                     f"sube max_tokens o divide la tarea.")
     usage = result.get("usage", {})

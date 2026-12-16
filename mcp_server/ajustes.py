@@ -87,6 +87,9 @@ def leer(fichero: Path | None = None) -> dict[str, str]:
     return salida
 
 
+APLICADAS: set[str] = set()     # las que puso este módulo (las demás del entorno las fijó el usuario)
+
+
 def aplicar(fichero: Path | None = None) -> dict[str, str]:
     """Pone en os.environ lo que el entorno no tenga ya. Devuelve lo aplicado."""
     puestas = {}
@@ -94,13 +97,14 @@ def aplicar(fichero: Path | None = None) -> dict[str, str]:
         if k not in os.environ:
             os.environ[k] = v
             puestas[k] = v
+    APLICADAS.update(puestas)
     return puestas
 
 
 def _main(argv: list[str]) -> int:
     if "--bat" in argv:
         for k, v in leer().items():
-            if k not in os.environ and not any(c in v for c in '"%\r\n'):   # comillas/% romperían el .bat
+            if k not in os.environ and not any(c in v for c in '"%!\r\n'):   # comillas, % y ! romperían el .bat
                 print(f'set "{k}={v}"')
         return 0
     if "--mostrar" in argv:

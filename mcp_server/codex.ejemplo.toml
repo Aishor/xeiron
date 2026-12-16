@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Axel Rocholl Gullón
+#
+# Parte de XEIRON. Software libre bajo GNU GPL v3, sin ninguna garantía (ver LICENSE).
+# Licencia comercial: xeiron.forge@gmail.com
+
+# XEIRON como servidor MCP en Codex (app de escritorio y CLI de Windows).
+# Pega este bloque al final de %USERPROFILE%\.codex\config.toml y cambia C:/ruta/a/xeiron por tu carpeta.
+[mcp_servers.xeiron]
+command = "C:/ruta/a/xeiron/.venv/Scripts/python.exe"
+args = ["-X", "utf8", "-m", "mcp_server.server"]
+cwd = "C:/ruta/a/xeiron"
+startup_timeout_sec = 30
+tool_timeout_sec = 900   # la primera llamada arranca el servidor y carga el modelo
+
+[mcp_servers.xeiron.env]
+XEIRON_SERVER_URL = "http://127.0.0.1:8080"
