@@ -54,7 +54,8 @@ visión junto a «Cargar».
 ### Qué hace el agente
 
 - **Herramientas:** `plan`, `list_dir`, `find_files`, `outline`, `search_text`, `read_file`; en modo edición
-  `edit_file`, `create_file`, `restore_file`; con permiso, `run_command` (pytest, py_compile, git de lectura, sin GPU).
+  `edit_file`, `create_file`, `restore_file`; con permiso, `run_command` (pytest, py_compile, git de lectura, sin GPU). En modo edición, `pytest` ejecuta el código que el propio agente escriba: la carpeta de
+  trabajo limita sus herramientas de archivo, pero no es un aislamiento.
 - **No divagar:** usa razonamiento, avisa tras 6 lecturas sin editar (a las 18 cierra las búsquedas), al
   alternar dos llamadas y de los pasos que quedan.
 - **Contexto:** al 70 % de la ventana vacía los resultados antiguos en lugar de parar.

@@ -118,3 +118,34 @@ def test_launcher_python_del_venv_o_el_actual(launcher, tmp_path):
     venv.parent.mkdir(parents=True)
     venv.write_text("", encoding="utf-8")
     assert launcher.buscar_python(str(tmp_path)) == str(venv)
+
+
+# ── Host y Origin sin API key (DNS rebinding, WebSocket de otra web) ──
+@pytest.mark.parametrize("cab", [{"Origin": "http://malo.example"}, {"Origin": "null"}, {"Host": "malo.example"}])
+def test_ws_sin_clave_rechaza_origen_o_host_ajeno(tmp_path, monkeypatch, cab):
+    c = _cliente(tmp_path, monkeypatch, None)
+    with pytest.raises(WebSocketDisconnect):
+        with c.websocket_connect("/ws/chat", headers=cab):
+            pass
+
+
+def test_ws_sin_clave_admite_una_web_local(tmp_path, monkeypatch):
+    c = _cliente(tmp_path, monkeypatch, None)
+    with c.websocket_connect("/ws/chat", headers={"Origin": "http://localhost:3000"}) as ws:
+        ws.send_json({"action": "no-existe"})
+        assert ws.receive_json()["type"] == "error"
+
+
+def test_http_sin_clave_rechaza_host_ajeno(tmp_path, monkeypatch):
+    c = _cliente(tmp_path, monkeypatch, None)
+    assert c.get("/xeiron/models", headers={"Host": "malo.example"}).status_code == 403
+    assert c.get("/xeiron/models", headers={"Host": "192.168.1.20:8080"}).status_code == 200
+    monkeypatch.setenv("XEIRON_HOSTS", "malo.example")
+    assert c.get("/xeiron/models", headers={"Host": "malo.example"}).status_code == 200
+
+
+def test_http_sin_clave_rechaza_ordenes_de_otra_web(tmp_path, monkeypatch):
+    c = _cliente(tmp_path, monkeypatch, None)
+    ajena = {"Origin": "http://malo.example", "Content-Type": "text/plain"}
+    assert c.post("/xeiron/unload", content="{}", headers=ajena).status_code == 403
+    assert c.post("/xeiron/unload", headers={"Origin": "http://localhost:3000"}).status_code != 403

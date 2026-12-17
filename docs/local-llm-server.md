@@ -27,6 +27,7 @@ The first start takes about 35 s to load the default model, `Qwen3.8-27B-A3-G16`
 
 - By default it listens **only on `127.0.0.1`**: nobody else on your network can reach it.
 - To open it to the network you must set **both** `XEIRON_HOST=0.0.0.0` **and** `XEIRON_API_KEY`. With a key defined, every route requires `Authorization: Bearer <key>` (`/health`, `/docs` and `/redoc` stay open; the WebSocket also asks for it).
+- Without a key, the server and the panel only accept a `Host` that is an IP address, a name without dots or a `.local`/`.localhost`/`.internal` name (protection against DNS rebinding); add other domain names with `XEIRON_HOSTS=name1,name2`. The WebSocket and every POST also reject pages from other origins.
 - Only one server can run on a port at a time: a second start aborts at once.
 
 ## Settings (environment variables)
@@ -126,6 +127,7 @@ El primer arranque tarda unos 35 s en cargar el modelo por defecto, `Qwen3.8-27B
 
 - Por defecto escucha **solo en `127.0.0.1`**: nadie más de tu red puede llegar a él.
 - Para abrirlo a la red hay que definir **las dos cosas**: `XEIRON_HOST=0.0.0.0` **y** `XEIRON_API_KEY`. Con clave, todas las rutas exigen `Authorization: Bearer <clave>` (`/health`, `/docs` y `/redoc` quedan abiertas; el WebSocket también la pide).
+- Sin clave, el servidor y el panel solo admiten un `Host` que sea una IP, un nombre sin puntos o un nombre `.local`/`.localhost`/`.internal` (protección contra *DNS rebinding*); otros dominios se declaran con `XEIRON_HOSTS=nombre1,nombre2`. El WebSocket y cualquier POST además rechazan las webs de otro origen.
 - Solo puede haber un servidor por puerto: un segundo arranque aborta al instante.
 
 ## Ajustes (variables de entorno)

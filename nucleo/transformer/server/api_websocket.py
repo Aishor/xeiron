@@ -29,6 +29,7 @@ Protocolo:
 Autenticación: si el servidor tiene API key, la conexión debe traerla en la cabecera
 `Authorization: Bearer <clave>` o, para navegadores (que no pueden poner cabeceras en un WebSocket),
 en `?api_key=<clave>`. Sin clave válida se cierra con el código 1008 antes de aceptarla.
+Sin clave configurada solo se admiten webs de este equipo o la misma dirección del servidor (ver nucleo/red.py).
 """
 from __future__ import annotations
 
@@ -38,6 +39,8 @@ import traceback
 from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+from nucleo.red import host_admitido, origen_admitido
 
 router = APIRouter(tags=["websocket"])
 
@@ -62,14 +65,21 @@ def clave_valida(ws: WebSocket, clave) -> bool:
     return hmac.compare_digest(dada.encode("utf-8"), clave.encode("utf-8"))
 
 
+def peticion_propia(ws: WebSocket) -> bool:
+    """Sin API key: CORS no protege los WebSocket, así que se miran aquí Host y Origin."""
+    host = ws.headers.get("host")
+    return host_admitido(host) and origen_admitido(ws.headers.get("origin"), host)
+
+
 @router.websocket("/ws/chat")
 async def websocket_chat(ws: WebSocket):
     """
     WebSocket principal para el frontend.
     Soporta múltiples acciones en la misma conexión.
     """
-    if not clave_valida(ws, getattr(_manager.config, "api_key", None)):
-        await ws.close(code=1008)                      # violación de política: sin clave válida
+    clave = getattr(_manager.config, "api_key", None)
+    if not clave_valida(ws, clave) or (not clave and not peticion_propia(ws)):
+        await ws.close(code=1008)                      # violación de política: sin clave válida u origen ajeno
         return
     await ws.accept()
     try:

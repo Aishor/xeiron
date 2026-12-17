@@ -53,6 +53,7 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from nucleo.red import host_admitido, origen_admitido
 from nucleo.transformer.server.config import ServerConfig
 from nucleo.transformer.server.telemetry import TelemetryMonitor
 from nucleo.transformer.server.registro import RegistroPeticiones
@@ -140,6 +141,19 @@ def create_app(config: ServerConfig) -> FastAPI:
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
     )
+
+    # ── Sin clave: ni dominios ajenos en Host (DNS rebinding) ni órdenes de otra web ──
+    # CORS no frena un POST "simple" (sin preflight): la petición llega aunque la web no pueda leer la respuesta.
+    if not config.api_key:
+        @app.middleware("http")
+        async def host_middleware(request: Request, call_next):
+            if not host_admitido(request.headers.get("host")):
+                return JSONResponse(status_code=403,
+                                    content={"detail": "Host no admitido (decláralo en XEIRON_HOSTS o usa XEIRON_API_KEY)"})
+            if request.method not in ("GET", "HEAD", "OPTIONS") and not origen_admitido(
+                    request.headers.get("origin"), request.headers.get("host")):
+                return JSONResponse(status_code=403, content={"detail": "Origin no admitido"})
+            return await call_next(request)
 
     # ── Middleware de autenticación (si XEIRON_API_KEY está definida) ──
     if config.api_key:

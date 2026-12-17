@@ -42,6 +42,7 @@ if __package__ in (None, ""):                # ejecutado como script suelto
 
 from mcp_server import estadisticas, panel_api, panel_auto
 from mcp_server import memoria as _memoria
+from nucleo.red import host_admitido
 
 _WEB = Path(__file__).resolve().parent / "panel_web"
 _ID_AGENTE = re.compile(r"[A-Za-z0-9_]{1,40}")
@@ -362,6 +363,8 @@ class Manejador(BaseHTTPRequestHandler):
         ruta = self.path.split("?")[0]
         if ruta == "/panel_ia.js":
             return self._estatico("panel_ia.js", "text/javascript; charset=utf-8")
+        if not host_admitido(self.headers.get("Host")):   # DNS rebinding: tampoco el estado ni los modelos
+            return self._json({"error": "Host no admitido (decláralo en XEIRON_HOSTS)"}, 403)
         # Fuera de esta máquina (PANEL_HOST=0.0.0.0) solo se ve el estado y la lista de modelos
         if ruta.startswith("/api/") and ruta not in ("/api/estado", "/api/modelos") and not self._es_local():
             return self._json({"error": "solo desde esta máquina"}, 403)
