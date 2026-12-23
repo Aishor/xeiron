@@ -11,6 +11,7 @@ models-export/*
 outputs/*
 !outputs/README.md
 models-work/embeddings*/
+models-work/xeiron_runtime_*/
 *.xeiron
 *.safetensors
 *.gguf
