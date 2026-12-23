@@ -40,6 +40,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from safetensors.torch import load_file
 from transformers import StaticCache
+from transformers.models.qwen3_5 import modeling_qwen3_5 as _modelado
 from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5DecoderLayer, Qwen3_5RMSNorm, apply_rotary_pos_emb
 
 
@@ -187,7 +188,8 @@ def _delta_por_tokens(mod, query, key, value, g, beta, initial_state, use_qk_l2n
     fusionado del modulo (fla si esta instalado). Los estados intermedios (tras el token 1, 2, ...)
     quedan referenciados en mod._estados_tras: si se rechaza un borrador, el estado correcto es uno de
     ellos, sin rehacer el paso ni copiar (dentro de un CUDA Graph los tensores tienen direccion fija)."""
-    rec = mod.recurrent_gated_delta_rule
+    # transformers <= 5.14 lo guarda en el modulo; desde 5.25 es una funcion de modeling_qwen3_5
+    rec = getattr(mod, "recurrent_gated_delta_rule", None) or _modelado.torch_recurrent_gated_delta_rule
     S = initial_state
     outs, estados = [], []
     for i in range(query.shape[1]):
@@ -202,6 +204,27 @@ def _delta_por_tokens(mod, query, key, value, g, beta, initial_state, use_qk_l2n
     return torch.cat(outs, 1), S
 
 
+_capa_gdn = [None]          # GatedDeltaNet que se esta ejecutando (solo transformers >= 5.25)
+
+
+def _anotar_capa(mod, _args):
+    _capa_gdn[0] = mod
+
+
+def _envolver_chunk(original, capa):
+    """Con estado previo y 2-4 tokens, va token a token para conservar los estados intermedios."""
+    def envoltura(query, key, value, g=None, beta=None, initial_state=None, output_final_state=False,
+                  use_qk_l2norm_in_kernel=False, **kw):
+        mod = capa()
+        if mod is not None and initial_state is not None and query.shape[1] <= 4:
+            return _delta_por_tokens(mod, query, key, value, g, beta, initial_state, use_qk_l2norm_in_kernel)
+        return original(query, key, value, g=g, beta=beta, initial_state=initial_state,
+                        output_final_state=output_final_state, use_qk_l2norm_in_kernel=use_qk_l2norm_in_kernel, **kw)
+
+    envoltura._parcheado_mtp = True
+    return envoltura
+
+
 def parchear_gdn_pocos_tokens(modelo):
     """Con 2-4 tokens y estado previo HF usa el camino 'chunk', que solo devuelve el estado FINAL. Se
     sustituye por el kernel recurrente token a token para disponer de los estados intermedios
@@ -210,16 +233,13 @@ def parchear_gdn_pocos_tokens(modelo):
     for mod in mods:
         if getattr(mod, "_parcheado_mtp", False):
             continue
-        original = mod.chunk_gated_delta_rule
-
-        def envoltura(query, key, value, g=None, beta=None, initial_state=None, output_final_state=False,
-                      use_qk_l2norm_in_kernel=False, _mod=mod, _orig=original, **kw):
-            if initial_state is not None and query.shape[1] <= 4:
-                return _delta_por_tokens(_mod, query, key, value, g, beta, initial_state, use_qk_l2norm_in_kernel)
-            return _orig(query, key, value, g=g, beta=beta, initial_state=initial_state,
-                         output_final_state=output_final_state, use_qk_l2norm_in_kernel=use_qk_l2norm_in_kernel, **kw)
-
-        mod.chunk_gated_delta_rule = envoltura
+        if hasattr(mod, "chunk_gated_delta_rule"):          # transformers <= 5.14: el kernel es un atributo del modulo
+            mod.chunk_gated_delta_rule = _envolver_chunk(mod.chunk_gated_delta_rule, lambda _m=mod: _m)
+        else:                                               # >= 5.25: funcion del modulo de modelado, comun a todas las capas
+            if not getattr(_modelado.torch_chunk_gated_delta_rule, "_parcheado_mtp", False):
+                _modelado.torch_chunk_gated_delta_rule = _envolver_chunk(_modelado.torch_chunk_gated_delta_rule,
+                                                                         lambda: _capa_gdn[0])
+            mod.register_forward_pre_hook(_anotar_capa)     # para saber que capa la esta llamando
         mod._parcheado_mtp = True
     return mods
 

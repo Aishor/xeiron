@@ -73,7 +73,7 @@ def test_qk_norm_rope(F, M, H):
 def test_activar_exige_transformers_fijado(F, monkeypatch):
     """Con otra version de transformers la fusion se desactiva (avisando) en vez de generar texto sin sentido."""
     import transformers
-    monkeypatch.setattr(transformers, "__version__", "5.25.0")
+    monkeypatch.setattr(transformers, "__version__", "5.99.0")
     monkeypatch.delenv("XEIRON_FUSION_LLM", raising=False)
     F.desactivar()
     with pytest.warns(RuntimeWarning, match="fusion desactivada"):

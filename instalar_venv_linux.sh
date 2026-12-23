@@ -59,7 +59,7 @@ export VIRTUAL_ENV="$VENV_DIR"
 CONSTRAINTS="$(mktemp)"
 trap 'rm -f "$CONSTRAINTS"' EXIT
 cat > "$CONSTRAINTS" <<'EOF'
-transformers==5.14.1
+transformers==5.25.0
 diffusers==0.39.0
 accelerate==1.14.0
 safetensors==0.8.0

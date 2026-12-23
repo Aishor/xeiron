@@ -79,16 +79,7 @@ The four Qwen3.8-27B files carry text, the MTP layer and a vision tower. MTP and
 
 Each `.xeiron` file carries the text model, the vision tower and a small draft model (DFlash-2); the server turns each part on according to the free VRAM. Variants: `A2-L`, `A3-S`, `A3-L`, `A4-S`, `A4-L`. Put the file in a subfolder of `models-export/` (for example `models-export/muse-glimmer-1.5-30b/`).
 
-**Requirement:** a `transformers` version that includes `muse_glimmer` (tested with 5.25.0). The version pinned in `requirements.txt` (5.14.1) does not include it. Use a separate virtual environment for Muse: with 5.25.0 the MTP variants of Qwen3.8-27B load but fail to generate.
-
-To keep the other models on the pinned version, make a separate environment `.venv-muse` (the launcher below uses it if it exists):
-
-```bat
-python -m venv .venv-muse
-.venv-muse\Scripts\python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
-.venv-muse\Scripts\python -m pip install -r requirements.txt
-.venv-muse\Scripts\python -m pip install transformers==5.25.0
-```
+**Requirement:** the usual `.venv` from `setup.bat`; `requirements.txt` pins `transformers` 5.25.0, which includes `muse_glimmer`. If your environment has an older version, run `.venv\Scripts\python -m pip install -r requirements.txt`.
 
 ```bat
 scripts-transformer\server\launch_server_auto.bat Muse-Glimmer-1.5-30B-A2-L
@@ -214,16 +205,7 @@ Los cuatro ficheros del Qwen3.8-27B llevan texto, la capa MTP y una torre de vis
 
 Cada fichero `.xeiron` lleva el modelo de texto, la torre de visión y un borrador pequeño (DFlash-2); el servidor activa cada parte según la VRAM libre. Variantes: `A2-L`, `A3-S`, `A3-L`, `A4-S`, `A4-L`. Pon el fichero en una subcarpeta de `models-export/` (por ejemplo `models-export/muse-glimmer-1.5-30b/`).
 
-**Requisito:** una versión de `transformers` que incluya `muse_glimmer` (probado con la 5.25.0). La fijada en `requirements.txt` (5.14.1) no la incluye. Usa un entorno virtual aparte para Muse: con la 5.25.0 las variantes MTP de Qwen3.8-27B cargan pero fallan al generar.
-
-Para que los demás modelos sigan con la versión fijada, crea un entorno aparte `.venv-muse` (el lanzador de abajo lo usa si existe):
-
-```bat
-python -m venv .venv-muse
-.venv-muse\Scripts\python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
-.venv-muse\Scripts\python -m pip install -r requirements.txt
-.venv-muse\Scripts\python -m pip install transformers==5.25.0
-```
+**Requisito:** el `.venv` habitual de `setup.bat`; `requirements.txt` fija `transformers` 5.25.0, que incluye `muse_glimmer`. Si tu entorno tiene una versión anterior, ejecuta `.venv\Scripts\python -m pip install -r requirements.txt`.
 
 ```bat
 scripts-transformer\server\launch_server_auto.bat Muse-Glimmer-1.5-30B-A2-L

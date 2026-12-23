@@ -26,6 +26,7 @@ Activar: `activar()` (o XEIRON_FUSION_LLM=1 donde lo lea el motor). Solo actua c
 """
 from __future__ import annotations
 
+import inspect
 import os
 
 import torch
@@ -334,6 +335,9 @@ def _parchear() -> None:
     _ORIG.update({"norm": C.Qwen3RMSNorm.forward, "mlp": C.Qwen3MLP.forward, "attn": C.Qwen3Attention.forward,
                   "capa": C.Qwen3DecoderLayer.forward})
     o_norm, o_mlp, o_attn, o_capa = _ORIG["norm"], _ORIG["mlp"], _ORIG["attn"], _ORIG["capa"]
+    # transformers 5.25 llama "cache" a lo que antes era past_key_values
+    kw_attn = "cache" if "cache" in inspect.signature(o_attn).parameters else "past_key_values"
+    kw_capa = "cache" if "cache" in inspect.signature(o_capa).parameters else "past_key_values"
 
     def f_norm(self, hidden_states):
         if not _ok(hidden_states) or self.weight.dtype != hidden_states.dtype:
@@ -348,7 +352,8 @@ def _parchear() -> None:
         rd = proyecciones([self.down_proj], act) if _SLICE > 0 else None
         return rd[0] if rd is not None else self.down_proj(act)
 
-    def f_attn(self, hidden_states, position_embeddings, attention_mask, past_key_values=None, **kwargs):
+    def f_attn(self, hidden_states, position_embeddings, attention_mask, past_key_values=None, cache=None, **kwargs):
+        past_key_values = cache if cache is not None else past_key_values
         # DECODIFICACION (1 token, cache estatica de HF): norma q/k + RoPE fusionados y atencion split-KV de Code_Triton/atencion_decode.py, que lee SOLO
         # las posiciones validas (la ruta SDPA de HF recorre los max_len huecos y copia K,V a 32 cabezas con repeat_kv en cada token).
         if (_DEC and _ATTN and hidden_states.shape[1] == 1 and hidden_states.shape[0] == 1 and past_key_values is not None
@@ -400,7 +405,7 @@ def _parchear() -> None:
                 vacia = False
         if not _ATTN or not vacia or not _ok(hidden_states) or self.q_norm.weight.dtype != hidden_states.dtype or self.head_dim % 2:
             with _sdpa_ctx(hidden_states.shape[1]):
-                return o_attn(self, hidden_states, position_embeddings, attention_mask, past_key_values, **kwargs)
+                return o_attn(self, hidden_states, position_embeddings, attention_mask, **{kw_attn: past_key_values}, **kwargs)
         B, T, _ = hidden_states.shape
         D = self.head_dim
         Hq, Hk = self.config.num_attention_heads, self.config.num_key_value_heads
@@ -434,15 +439,16 @@ def _parchear() -> None:
         return (ro[0] if ro is not None else self.o_proj(out)), w
 
     def f_capa(self, hidden_states, attention_mask=None, position_ids=None, past_key_values=None, use_cache=False,
-               position_embeddings=None, **kwargs):
+               position_embeddings=None, cache=None, **kwargs):
+        past_key_values = cache if cache is not None else past_key_values
         if _SALTAR_ULTIMA and self.self_attn.layer_idx == self.self_attn.config.num_hidden_layers - 1:
             return hidden_states   # text encoder: ni Z-Image (hidden_states[-2]) ni Krea2 (capas hasta la 35) consumen la salida de la ultima capa
         if not _ok(hidden_states) or self.input_layernorm.weight.dtype != hidden_states.dtype:
             return o_capa(self, hidden_states, attention_mask=attention_mask, position_ids=position_ids,
-                          past_key_values=past_key_values, use_cache=use_cache, position_embeddings=position_embeddings, **kwargs)
+                          **{kw_capa: past_key_values}, use_cache=use_cache, position_embeddings=position_embeddings, **kwargs)
         h = rms(hidden_states, self.input_layernorm.weight, self.input_layernorm.variance_epsilon)
         a, _ = self.self_attn(hidden_states=h, attention_mask=attention_mask, position_ids=position_ids,
-                              past_key_values=past_key_values, use_cache=use_cache, position_embeddings=position_embeddings, **kwargs)
+                              **{kw_attn: past_key_values}, use_cache=use_cache, position_embeddings=position_embeddings, **kwargs)
         h2, n = add_rms(hidden_states, a, self.post_attention_layernorm.weight, self.post_attention_layernorm.variance_epsilon)
         return h2 + self.mlp(n)
 
@@ -458,12 +464,12 @@ def activar(forzar: bool = False) -> bool:
     if not forzar and os.environ.get("XEIRON_FUSION_LLM", "1") == "0":
         return False
     import transformers
-    if not transformers.__version__.startswith("5.14."):
-        # Los parches replican el forward de Qwen3 de transformers 5.14; con otra version (p. ej. 5.25, que renombra past_key_values
-        # a cache) generan texto sin sentido SIN dar error. Mejor no fusionar que fusionar mal.
+    if not transformers.__version__.startswith(("5.14.", "5.25.")):
+        # Los parches replican el forward de Qwen3 de transformers 5.14 y 5.25; con otra version podrian generar texto sin
+        # sentido SIN dar error. Mejor no fusionar que fusionar mal.
         import warnings
-        warnings.warn(f"fusion_qwen3_te: transformers {transformers.__version__} no es 5.14.x (fijado en requirements.txt); "
-                      "fusion desactivada. Instala la version fijada para recuperar la velocidad.", RuntimeWarning, stacklevel=2)
+        warnings.warn(f"fusion_qwen3_te: transformers {transformers.__version__} no es 5.14.x ni 5.25.x; "
+                      "fusion desactivada. El modelo funciona igual, sin la fusion de kernels.", RuntimeWarning, stacklevel=2)
         return False
     _parchear()
     return True

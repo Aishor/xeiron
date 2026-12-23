@@ -40,7 +40,7 @@ scripts-transformer\qwen3-vl-4b\chat_qwen3_vl_4b.bat "Explain what a text encode
 scripts-transformer\qwen3-vl-4b\chat_qwen3_vl_4b.bat "Describe the image in two sentences." photo.png
 ```
 
-Close any XEIRON server that is using the GPU first. Use the pinned `transformers==5.14.1`: with another version the Qwen3 fusion switches itself off with a warning and decoding is slower.
+Close any XEIRON server that is using the GPU first. Use the pinned `transformers==5.25.0`: the Qwen3 fusion works with 5.14 and 5.25; with another version it switches itself off with a warning and decoding is slower.
 
 ## What was measured
 
@@ -95,7 +95,7 @@ scripts-transformer\qwen3-vl-4b\chat_qwen3_vl_4b.bat "Explica qué es un codific
 scripts-transformer\qwen3-vl-4b\chat_qwen3_vl_4b.bat "Describe la imagen en dos frases." foto.png
 ```
 
-Cierra antes cualquier servidor XEIRON que tenga la GPU ocupada. Usa `transformers==5.14.1`, la versión fijada: con otra, la fusión de Qwen3 se apaga sola con un aviso y la decodificación va más lenta.
+Cierra antes cualquier servidor XEIRON que tenga la GPU ocupada. Usa `transformers==5.25.0`, la versión fijada: la fusión de Qwen3 funciona con 5.14 y 5.25; con otra se apaga sola con un aviso y la decodificación va más lenta.
 
 ## Qué se ha medido
 

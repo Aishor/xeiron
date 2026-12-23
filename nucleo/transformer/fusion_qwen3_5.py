@@ -33,6 +33,7 @@ Fuera del caso rapido (T>1, sin estado, CPU, dtype distinto) cada pieza cae al f
 """
 from __future__ import annotations
 
+import inspect
 import os
 
 import torch
@@ -460,6 +461,9 @@ def _parchear() -> None:
     _ORIG.update({"norm": M.Qwen3_5RMSNorm.forward, "capa": M.Qwen3_5DecoderLayer.forward, "mlp": M.Qwen3_5MLP.forward,
                   "gdn": M.Qwen3_5GatedDeltaNet.forward, "attn_fn": M.ALL_ATTENTION_FUNCTIONS})
     o_norm, o_capa, o_mlp, o_gdn = _ORIG["norm"], _ORIG["capa"], _ORIG["mlp"], _ORIG["gdn"]
+    # transformers 5.25 llama "cache" a lo que antes era past_key_values (capa y atencion) y cache_params (GDN)
+    kw_capa = "cache" if "cache" in inspect.signature(o_capa).parameters else "past_key_values"
+    kw_gdn = "cache" if "cache" in inspect.signature(o_gdn).parameters else "cache_params"
 
     def f_norm(self, x):
         if not _NORM or not _ok(x):
@@ -471,25 +475,27 @@ def _parchear() -> None:
             return o_mlp(self, x)
         return self.down_proj(silu_mul(self.gate_proj(x), self.up_proj(x)))
 
-    def f_gdn(self, hidden_states, cache_params=None, attention_mask=None, **kwargs):
+    def f_gdn(self, hidden_states, cache_params=None, attention_mask=None, cache=None, **kwargs):
+        cache_params = cache if cache is not None else cache_params
         if (_GDN and _ok(hidden_states) and hidden_states.shape[0] == 1 and 1 <= hidden_states.shape[1] <= 4
                 and cache_params is not None and cache_params.has_previous_state(self.layer_idx)):
             r = _gdn_paso(self, hidden_states, cache_params) if hidden_states.shape[1] == 1 else _gdn_paso_multi(self, hidden_states, cache_params)
             if r is not None:
                 return r
-        return o_gdn(self, hidden_states, cache_params=cache_params, attention_mask=attention_mask, **kwargs)
+        return o_gdn(self, hidden_states, attention_mask=attention_mask, **{kw_gdn: cache_params}, **kwargs)
 
-    def f_capa(self, hidden_states, position_embeddings, attention_mask=None, position_ids=None, past_key_values=None, **kwargs):
+    def f_capa(self, hidden_states, position_embeddings, attention_mask=None, position_ids=None, past_key_values=None, cache=None, **kwargs):
+        past_key_values = cache if cache is not None else past_key_values
         if not _NORM or not _ok(hidden_states):
             return o_capa(self, hidden_states, position_embeddings, attention_mask=attention_mask, position_ids=position_ids,
-                          past_key_values=past_key_values, **kwargs)
+                          **{kw_capa: past_key_values}, **kwargs)
         residual = hidden_states
         h = rms1p(hidden_states, self.input_layernorm.weight, self.input_layernorm.eps)
         if self.block_type == "linear_attention":
-            h = self.linear_attn(hidden_states=h, cache_params=past_key_values, attention_mask=attention_mask, **kwargs)
+            h = self.linear_attn(hidden_states=h, attention_mask=attention_mask, **{kw_gdn: past_key_values}, **kwargs)
         else:
             h, _ = self.self_attn(hidden_states=h, attention_mask=attention_mask, position_ids=position_ids,
-                                  past_key_values=past_key_values, position_embeddings=position_embeddings, **kwargs)
+                                  position_embeddings=position_embeddings, **{kw_capa: past_key_values}, **kwargs)
         h2, n = add_rms1p(residual, h, self.post_attention_layernorm.weight, self.post_attention_layernorm.eps)
         return h2 + self.mlp(n)
 
