@@ -211,11 +211,14 @@ def cargar_modelo_xeiron(xeiron_path: str, base_model_path: str, device: str = "
             print(f"[OK] Esqueleto arquitectural instanciado sobre 'meta' (sin memoria real) desde config ({loader.__name__}).")
             break
         except Exception as e_cfg:
+            # Probar ANTES from_config con las demas clases: con Muse-Glimmer AutoModelForCausalLM falla y el
+            # from_pretrained de esa clase leia el denso de 55 GB (varios minutos) para nada (2026-12-20).
+            errores.append(f"{loader.__name__} (from_config: {e_cfg})")
+    if modelo is None:
+        for loader in loaders:
             try:
-                # Ultimo recurso si from_config falla bajo 'meta' (no deberia ocurrir
-                # con clases estandar como Qwen3_5ForCausalLM): esto SI materializa el
-                # modelo denso completo desde disco. Para modelos grandes (varias
-                # decenas de GB) puede agotar la RAM antes de llegar a inyectar CEQ v11.
+                # Ultimo recurso si from_config falla bajo 'meta' con TODAS las clases: esto SI materializa el
+                # modelo denso completo desde disco. Para modelos grandes puede agotar la RAM antes de inyectar CEQ v11.
                 print("[!] from_config bajo 'meta' fallo; probando from_pretrained "
                       "(esto materializa el modelo denso completo -- puede agotar RAM en modelos grandes).")
                 modelo = loader.from_pretrained(
@@ -228,12 +231,20 @@ def cargar_modelo_xeiron(xeiron_path: str, base_model_path: str, device: str = "
                 print(f"[OK] Esqueleto cargado vía from_pretrained ({loader.__name__}).")
                 break
             except Exception as e_pre:
-                errores.append(f"{loader.__name__} (from_config: {e_cfg} | from_pretrained: {e_pre})")
+                errores.append(f"{loader.__name__} (from_pretrained: {e_pre})")
 
     if modelo is None:
         raise RuntimeError(f"No se pudo instanciar el modelo Qwen3.5. Detalles:\n" + "\n".join(errores))
 
+    tiene_vision_xeiron = any(k.startswith("model.vision_tower.") for k in reader.keys())
     reader.close()  # cargar_modelo() vuelve a abrir el reader internamente
+
+    # Muse-Glimmer solo texto: evita que _materializar_solo_meta() reserve ~3,85 GB vacios para la torre de vision excluida.
+    if str(getattr(config, "model_type", "")) == "muse_glimmer" and not tiene_vision_xeiron and hasattr(modelo, "model"):
+        modelo.model.vision_tower = None
+        modelo.model.vision_adapter = None
+        modelo.model.vision_projection = None
+        print("[OK] Muse-Glimmer solo texto: modulos de vision vacios liberados antes de cargar.")
 
     target_device = "cuda" if (device == "auto" and torch.cuda.is_available()) or device == "cuda" else "cpu"
     if stream_layers:
@@ -265,6 +276,7 @@ def cargar_modelo_xeiron(xeiron_path: str, base_model_path: str, device: str = "
                     mod._buffers[nombre] = buf.to(target_device)
 
     modelo.eval()
+    modelo.requires_grad_(False)
     if str(getattr(modelo.config, "model_type", "")).startswith("gemma4") and target_device != "cpu":
         from nucleo.transformer.Code_Triton.gemma_fusion import instalar     # kernels elementwise fusionados (opt-out XEIRON_SIN_FUSION=1)
         if instalar():
@@ -296,6 +308,34 @@ def cargar_modelo_xeiron(xeiron_path: str, base_model_path: str, device: str = "
             _DQ._GEMM_INT8 = True
             _DQ._GEMM_INT8_MIN_T = int(os.environ.get("XEIRON_GEMM_INT8_MIN_T", "1024"))
             print(f"[OK] GEMM int8 automatico (>= {_DQ._GEMM_INT8_MIN_T} tokens).")
+    if str(getattr(modelo.config, "model_type", "")) == "muse_glimmer" and target_device != "cpu":
+        from nucleo.transformer import fusion_muse_glimmer
+        if fusion_muse_glimmer.instalar():
+            print("[OK] Fusion de kernels de Muse-Glimmer instalada.")
+        if "PYTORCH_CUDA_ALLOC_CONF" not in os.environ and os.environ.get("XEIRON_EXPANDABLE", "1") == "1":
+            # Segmentos ampliables para lo que se asigne a partir de aqui (cache KV, prefill): sin ellos el A4-S con trozo 2048
+            # se quedaba sin VRAM por ~300 MiB reservados e inservibles (fragmentacion; medido 2026-12-20). XEIRON_EXPANDABLE=0 lo apaga.
+            try:
+                torch.cuda.memory._set_allocator_settings("expandable_segments:True")
+                print("[OK] Asignador CUDA con segmentos ampliables.")
+            except Exception as _e:
+                print(f"[!] No se pudo activar expandable_segments: {_e}")
+        if os.environ.get("XEIRON_UNIFICAR_ESCALAS", "1") == "1":
+            # Escalas de q/k/v/gate y gate/up en un solo tensor por grupo: gemm_xeiron_cat ya no las copia (~250 MiB menos en el 30B).
+            from nucleo.transformer.Code_Triton import gemm_xeiron as _GK
+            n_u = 0
+            for _m in modelo.modules():
+                _cls = type(_m).__name__
+                if _cls == "MuseGlimmerTextMLP":
+                    n_u += _GK.unificar_escalas((_m.gate_proj, _m.up_proj))
+                elif _cls == "MuseGlimmerTextAttention":
+                    n_u += _GK.unificar_escalas((_m.q_proj, _m.k_proj, _m.v_proj, _m.gate_proj))
+            print(f"[OK] Escalas unificadas en {n_u} grupos de proyecciones.")
+        if "XEIRON_GEMM_INT8" not in os.environ:
+            from nucleo.transformer.Code_Triton import dequantizer as _DQ
+            _DQ._GEMM_INT8 = True
+            _DQ._GEMM_INT8_MIN_T = int(os.environ.get("XEIRON_GEMM_INT8_MIN_T", "128"))
+            print(f"[OK] GEMM int8 automatico para Muse-Glimmer (>= {_DQ._GEMM_INT8_MIN_T} tokens).")
     return tokenizer, modelo
 
 
@@ -422,12 +462,12 @@ def ejecutar_benchmark(tokenizer, modelo, xeiron_name: str, max_tokens: int, tem
         ]
 
         if hasattr(tokenizer, "apply_chat_template"):
-            # enable_thinking=False: Qwen3 salta directo a la respuesta (bloque
-            # <think></think> vacio ya cerrado en el propio template), en vez de
-            # gastar el presupuesto de --max-tokens en razonamiento interno que
-            # puede cortarse a mitad sin llegar nunca a la respuesta real.
-            input_text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
-                                                          enable_thinking=enable_thinking)
+            if str(getattr(modelo.config, "model_type", "")) == "muse_glimmer":
+                kw_tpl = {"reasoning_effort": "low"} if not enable_thinking else {}
+                input_text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kw_tpl)
+            else:
+                input_text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
+                                                              enable_thinking=enable_thinking)
         else:
             input_text = f"<|im_start|>system\nEres un asistente útil.<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
 
@@ -632,8 +672,12 @@ def modo_interactivo_grafo(tokenizer, modelo, xeiron_name: str, max_tokens: int,
             continue
 
         history.append({"role": "user", "content": user_input})
-        input_text = tokenizer.apply_chat_template(history, tokenize=False, add_generation_prompt=True,
-                                                    enable_thinking=enable_thinking)
+        if str(getattr(modelo.config, "model_type", "")) == "muse_glimmer":
+            kw_tpl = {"reasoning_effort": "low"} if not enable_thinking else {}
+            input_text = tokenizer.apply_chat_template(history, tokenize=False, add_generation_prompt=True, **kw_tpl)
+        else:
+            input_text = tokenizer.apply_chat_template(history, tokenize=False, add_generation_prompt=True,
+                                                        enable_thinking=enable_thinking)
         ids = tokenizer(input_text, return_tensors="pt").input_ids.to(dec.dev)
 
         print(f"\n[XEIRON {xeiron_name}] > ", end="", flush=True)

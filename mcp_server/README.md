@@ -18,9 +18,10 @@ Esto permite que Claude Code, y cualquier otro agente compatible con MCP, pueda:
 |---|---|
 | `xeiron_list_models` | Lista modelos .xeiron con certificado de calidad |
 | `xeiron_model_info` | Información de un modelo (bits/peso, SQNR medio, tamaño, SHA-256, arquitectura) |
-| `xeiron_load_model` / `xeiron_unload_model` | Carga un modelo de lenguaje en VRAM / lo descarga. Al cargar, opcionales `variant`, `vision` y `ctx` (recarga si ya estaba cargado con otras opciones) |
+| `xeiron_load_model` / `xeiron_unload_model` | Carga un modelo de lenguaje en VRAM / lo descarga. Al cargar, opcionales `variant`, `vision`, `ctx` y `perfil` (recarga si ya estaba cargado con otras opciones) |
 | `xeiron_chat` | Envía un prompt a un modelo LLM local y recibe la respuesta. `imagenes=[rutas]` adjunta imágenes (necesita visión activa) |
 | `xeiron_tarea` | Delega una tarea sobre archivos: pasas rutas y una instrucción, el servidor los lee y devuelve solo la respuesta |
+| `xeiron_refinar` | Dos pasadas: el modelo ligero hace el borrador y el pesado lo revisa; el servidor cambia de modelo solo |
 | `xeiron_telemetry` | Telemetría en vivo del servidor (GPU, VRAM, tok/s) |
 | `xeiron_generate_image` | Pendiente: todavía no genera nada, solo devuelve cómo preparar ComfyUI con el plugin de XEIRON |
 | `xeiron_agente_lanzar` | Lanza un agente que planifica, busca, edita y prueba solo en una carpeta |
@@ -48,8 +49,26 @@ verlas: el conector lo advierte en la respuesta.
 
 **Variables del servidor** (las lee `launch_server.bat`, también cuando el MCP lo arranca solo): `XEIRON_VARIANT`,
 `XEIRON_VISION` (`off|demanda|residente`) y `XEIRON_VISION_MAX_PX` (defecto 1048576 = 1024 tokens por imagen).
-Equivalen a `--variant`, `--vision` y `--vision-max-px`. El panel (puerto 8765) tiene selectores de MTP/KV y
-visión junto a «Cargar».
+Equivalen a `--variant`, `--vision` y `--vision-max-px`. Son preferencias
+comunes a todos los modelos: si con uno no caben, se reducen solas; `auto` deja decidir al servidor.
+
+### Ficha de carga por modelo
+
+Panel (puerto 8765) → Modelos → **Ajustes**. Contexto, visión, borrador, caché a 4 bits y razonamiento pueden ir en
+automático o fijados a mano, con perfiles (`auto`, `rapido`, `contexto`, `imagenes`, `calidad` y los que guardes).
+
+- **Automático:** al cargar mide la memoria libre de la tarjeta, deja un margen (256 MiB, o 768 si lleva la pantalla;
+  `XEIRON_VRAM_RESERVA_MB` lo cambia) y elige lo mayor que quepa.
+- **A mano:** se respeta. Si no cabe, no carga nada y dice qué sí cabría; se puede forzar (`force` en `/xeiron/load`).
+- La estimación está ajustada con medidas de Muse-Glimmer y Qwen3.8-27B en una tarjeta de 16 GB. Con otros modelos es más gruesa: deja
+  512 MiB más de margen y solo avisa.
+- Se guarda en `models-export/fichas_modelos.json`, fuera de git.
+
+**Modelo ligero y pesado:** cualquier cliente puede pedir `xeiron-light` o `xeiron-heavy`. El servidor termina la
+respuesta en curso, descarga un modelo y carga el otro (~20-35 s). Se eligen en el panel; en automático son el menor y
+el mayor que caben, sin contar los de calidad certificada inferior a 12 dB. Rutas: `/xeiron/ficha/{modelo}`, `/xeiron/plan/{modelo}` y `/xeiron/roles`.
+
+`scripts-transformer/server/launch_server_auto.bat [modelo]` arranca el servidor con todo en automático.
 
 ### Qué hace el agente
 
@@ -94,7 +113,10 @@ de entorno con su mismo nombre:
 python -m mcp_server.panel
 ```
 
-Se abre en `http://127.0.0.1:8765`. Además de la monitorización:
+Se abre en `http://127.0.0.1:8765`. El idioma (español o inglés) se elige arriba a la derecha y se recuerda en ese navegador; la
+primera vez se toma el del navegador. Los textos están en `panel_web/idioma.js`: al añadir uno al panel, añade allí su línea.
+
+Además de la monitorización:
 
 | Pestaña | Qué hace |
 |---|---|

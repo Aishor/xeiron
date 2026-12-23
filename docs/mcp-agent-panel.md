@@ -49,9 +49,9 @@ Add this to your MCP client's configuration (for Claude Code, the project's `.mc
 
 If the launcher cannot find the project it prints a message saying so; the `XEIRON_RAIZ` variable can also point to it. The extension is Windows only.
 
-**This route has not been tested yet**: the steps above follow the standard Claude Desktop extension flow, so a menu name may differ in your version. The bundle's manifest lists only 6 of the 13 tools; that list is informational, and the server itself exposes all 13 (not yet checked from Claude Desktop).
+**This route has not been tested yet**: the steps above follow the standard Claude Desktop extension flow, so a menu name may differ in your version. The bundle's manifest lists only 6 of the 14 tools; that list is informational, and the server itself exposes all 14 (not yet checked from Claude Desktop).
 
-## The 13 tools
+## The 14 tools
 
 | Tool | What it does |
 |---|---|
@@ -61,6 +61,7 @@ If the launcher cannot find the project it prints a message saying so; the `XEIR
 | `xeiron_unload_model` | frees the VRAM of a loaded model |
 | `xeiron_chat` | sends a prompt to a local model and returns the answer, with tokens per second and peak VRAM |
 | `xeiron_tarea` | **delegates** a task on files: you pass paths and an instruction (summarise, extract, classify, draft), the server reads the files and returns only the answer |
+| `xeiron_refinar` | two passes on files: the light model drafts, the heavy one reviews |
 | `xeiron_telemetry` | live GPU, VRAM, loaded models and average tokens per second |
 | `xeiron_generate_image` | placeholder: it does not generate anything yet, it only returns how to set up ComfyUI with the XEIRON plugin |
 | `xeiron_agente_lanzar` | starts the local agent on a task, in the background |
@@ -147,9 +148,9 @@ Añade esto a la configuración MCP de tu cliente (en Claude Code, el `.mcp.json
 
 Si el lanzador no encuentra el proyecto, lo dice con un mensaje; la variable `XEIRON_RAIZ` también puede apuntar a él. La extensión es solo para Windows.
 
-**Esta vía no se ha probado todavía**: los pasos siguen el flujo estándar de extensiones de Claude Desktop, así que el nombre de algún menú puede diferir en tu versión. El manifiesto del paquete lista solo 6 de las 13 herramientas; esa lista es informativa y el servidor expone las 13 (aún sin comprobar desde Claude Desktop).
+**Esta vía no se ha probado todavía**: los pasos siguen el flujo estándar de extensiones de Claude Desktop, así que el nombre de algún menú puede diferir en tu versión. El manifiesto del paquete lista solo 6 de las 14 herramientas; esa lista es informativa y el servidor expone las 14 (aún sin comprobar desde Claude Desktop).
 
-## Las 13 herramientas
+## Las 14 herramientas
 
 | Herramienta | Qué hace |
 |---|---|
@@ -159,6 +160,7 @@ Si el lanzador no encuentra el proyecto, lo dice con un mensaje; la variable `XE
 | `xeiron_unload_model` | libera la VRAM de un modelo cargado |
 | `xeiron_chat` | manda un prompt a un modelo local y devuelve la respuesta, con tokens por segundo y VRAM de pico |
 | `xeiron_tarea` | **delega** una tarea sobre archivos: pasas rutas y una instrucción (resumir, extraer, clasificar, redactar), el servidor lee los archivos y devuelve solo la respuesta |
+| `xeiron_refinar` | dos pasadas sobre archivos: el modelo ligero redacta, el pesado revisa |
 | `xeiron_telemetry` | GPU, VRAM, modelos cargados y tokens por segundo medios, en vivo |
 | `xeiron_generate_image` | pendiente: todavía no genera nada, solo devuelve cómo preparar ComfyUI con el plugin de XEIRON |
 | `xeiron_agente_lanzar` | lanza el agente local con una tarea, en segundo plano |

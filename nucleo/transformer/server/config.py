@@ -26,6 +26,12 @@ def _proyecto_raiz() -> Path:
     return Path(__file__).resolve().parent.parent.parent.parent
 
 
+def _sin_auto(variable: str, defecto):
+    """Valor de la variable; vacía o "auto" = defecto (lo decide perfiles.py al cargar cada modelo)."""
+    v = os.environ.get(variable, "")
+    return defecto if v.lower() in ("", "auto") else v
+
+
 @dataclass
 class ServerConfig:
     """Configuración completa del servidor de inferencia."""
@@ -51,6 +57,10 @@ class ServerConfig:
     # Se usa para decidir si cabe un modelo antes de intentar cargarlo.
     max_vram_gb: float = field(default_factory=lambda: float(os.environ.get("XEIRON_MAX_VRAM_GB", "15.0")))
 
+    # Margen (MiB) que el cálculo automático deja sin usar. None = 256, o 768 si la tarjeta también lleva la pantalla.
+    vram_reserva_mb: Optional[float] = field(default_factory=lambda: float(os.environ["XEIRON_VRAM_RESERVA_MB"])
+                                             if os.environ.get("XEIRON_VRAM_RESERVA_MB") else None)
+
     # ── Inferencia ──
     # Longitud máxima de secuencia para el DecodificadorGrafo (KV-cache estático)
     max_seq_len: int = 4096
@@ -63,16 +73,17 @@ class ServerConfig:
     #   mtp     : decodificación especulativa con la capa MTP del modelo (Qwen3.8-27B: ~44 -> ~74 tok/s)
     #   kv4     : cache KV de atención completa a 4 bits (~4x más contexto en la misma VRAM)
     #   mtp-kv4 : las dos a la vez
+    #   dflash  : especulativa con el borrador DFlash-2 (solo Muse-Glimmer; XEIRON_DFLASH_DRAFT = .xeiron del borrador)
     # Si el modelo no tiene capa MTP (o no es Qwen3.8-27B) se cae solo a la variante sin MTP.
-    variante: str = field(default_factory=lambda: os.environ.get("XEIRON_VARIANT", "normal"))
+    variante: str = field(default_factory=lambda: _sin_auto("XEIRON_VARIANT", "normal"))
     # Contexto total (prompt + generación) para el que se reserva la cache; None = max_seq_len (65536 con kv4)
-    ctx: Optional[int] = field(default_factory=lambda: int(os.environ["XEIRON_CTX"]) if os.environ.get("XEIRON_CTX") else None)
+    ctx: Optional[int] = field(default_factory=lambda: int(_sin_auto("XEIRON_CTX", 0)) or None)
     # Borradores MTP por ciclo (0..3 o auto) y formato de la capa MTP (bf16|8|6|5|4)
     mtp_k: str = field(default_factory=lambda: os.environ.get("XEIRON_MTP_K", "2"))
     mtp_bits: Optional[str] = field(default_factory=lambda: os.environ.get("XEIRON_MTP_BITS") or None)
     # Vision: solo si el .xeiron lleva la torre integrada (visual.*). off = no se carga | demanda = pesos en RAM, suben a la GPU solo
     # para codificar cada imagen | residente = siempre en la GPU. max_px = area maxima de la imagen (1024*1024 = 1024 tokens).
-    vision: str = field(default_factory=lambda: os.environ.get("XEIRON_VISION", "off"))
+    vision: str = field(default_factory=lambda: _sin_auto("XEIRON_VISION", "off"))
     vision_max_px: int = field(default_factory=lambda: int(os.environ.get("XEIRON_VISION_MAX_PX", str(1024 * 1024))))
     # Reutilizar el prefijo del prompt entre peticiones (agentes que reenvían el historial: 14-45 s -> ~1 s por turno).
     # Solo actúa con la cache KV a 4 bits (variantes kv4 / mtp-kv4); XEIRON_PREFIX_CACHE=0 lo apaga.
@@ -98,8 +109,8 @@ class ServerConfig:
 
     def __post_init__(self):
         os.environ["XEIRON_GEMM_INT8"] = "1" if self.gemm_int8 else "0"      # antes de importar el dequantizer
-        if self.variante not in ("normal", "mtp", "kv4", "mtp-kv4"):
-            raise ValueError(f"variante '{self.variante}' no valida (normal | mtp | kv4 | mtp-kv4)")
+        if self.variante not in ("normal", "mtp", "kv4", "mtp-kv4", "dflash"):
+            raise ValueError(f"variante '{self.variante}' no valida (normal | mtp | kv4 | mtp-kv4 | dflash)")
         if self.vision not in ("off", "demanda", "residente"):
             raise ValueError(f"vision '{self.vision}' no valida (off | demanda | residente)")
         self.models_dir = Path(self.models_dir)

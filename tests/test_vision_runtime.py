@@ -117,11 +117,15 @@ def test_mensajes_con_y_sin_vision():
     assert api._normalizar_mensajes([api.ChatMessage(role="user", content="hola")], vision=True)[0]["content"] == "hola"
 
 
-def test_necesita_recarga():
+def test_necesita_recarga(tmp_path, monkeypatch):
     from nucleo.transformer.server.model_manager import LoadedModel, ModelInfo, ModelManager
-    from pathlib import Path
+    from nucleo.transformer.server.config import ServerConfig
+    from nucleo.transformer.server.perfiles import Fichas, de_peticion
+    monkeypatch.delenv("XEIRON_VARIANT", raising=False)
+    monkeypatch.delenv("XEIRON_VISION", raising=False)
     g = ModelManager.__new__(ModelManager)
-    info = ModelInfo("m", Path("m.xeiron"))
-    g.registry, g.loaded = {"m": info}, {"m": LoadedModel(info, None, None, None, pedido=("mtp-kv4", "off", 8192))}
-    assert not g.necesita_recarga("m") and not g.necesita_recarga("m", vision="off")
+    g.config, g.fichas = ServerConfig(variante="mtp-kv4", vision="off", ctx=8192), Fichas(tmp_path / "f.json")
+    info = ModelInfo("m", tmp_path / "m.xeiron")
+    g.registry, g.loaded = {"m": info}, {"m": LoadedModel(info, None, None, None, pedido=de_peticion("mtp-kv4", None, 8192))}
+    assert not g.necesita_recarga("m") and not g.necesita_recarga("m", variante="mtp-kv4")
     assert g.necesita_recarga("m", vision="demanda") and g.necesita_recarga("m", variante="kv4") and g.necesita_recarga("m", ctx=4096)

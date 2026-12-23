@@ -504,6 +504,14 @@ class DecodificadorMTP:
         return g, salida
 
     def _capturar_todo(self, n: int):
+        from nucleo.transformer.Code_Cpp import gemv_int8_dispatch as gd
+        antes, gd.FILAS = gd.FILAS, True      # la verificacion son 2..4 filas: kernel GEMV de 4 salidas por lectura de x
+        try:
+            self._capturar_grafos(n)
+        finally:
+            gd.FILAS = antes
+
+    def _capturar_grafos(self, n: int):
         self._preparar_estado()
         assert self._conv[0].shape[-1] >= self.T, "conv_kernel_size < tokens por verificacion"
         self.pb.fill_(n)

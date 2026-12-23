@@ -43,7 +43,7 @@ One line per feature, with the page that explains it. "Not tested" means exactly
 
 | Feature | Details |
 |---|---|
-| 13 MCP tools: chat, delegate on files, load models, telemetry, agents (image generation is still a placeholder) | [MCP tool reference](mcp-tools.md) |
+| 14 MCP tools: chat, delegate on files, load models, telemetry, agents (image generation is still a placeholder) | [MCP tool reference](mcp-tools.md) |
 | Local coding agent: read or edit mode, optional tests, real diff in its report | [The local agent](mcp-agent-panel.md#the-local-agent) |
 | Persistent agent memory | [The local agent](mcp-agent-panel.md#the-local-agent) |
 | Setup for Claude Code, Codex and Antigravity | [MCP server README](../mcp_server/README.md) (in Spanish) |
@@ -117,7 +117,7 @@ Una línea por característica, con la página que la explica. "No probado" sign
 
 | Característica | Detalles |
 |---|---|
-| 13 herramientas MCP: chat, delegación en archivos, carga de modelos, telemetría, agentes (la generación de imagen aún está pendiente) | [Referencia de herramientas MCP](mcp-tools.md) |
+| 14 herramientas MCP: chat, delegación en archivos, carga de modelos, telemetría, agentes (la generación de imagen aún está pendiente) | [Referencia de herramientas MCP](mcp-tools.md) |
 | Agente de codificación local: modo lectura o edición, pruebas opcionales, diff real en su informe | [El agente local](mcp-agent-panel.md#the-local-agent) |
 | Memoria persistente del agente | [El agente local](mcp-agent-panel.md#the-local-agent) |
 | Configuración para Claude Code, Codex y Antigravity | [README del servidor MCP](../mcp_server/README.md) (en español) |

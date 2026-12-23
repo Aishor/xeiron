@@ -127,7 +127,7 @@ def _gemm_xeiron_kernel(
     xq_ptr, xs_ptr, xsum_ptr,                   # activacion cuantizada
     packed_ptr, centers_ptr, gravity_ptr, sub_ptr, tabla_ptr, wq_ptr,
     bias_ptr, out_ptr,
-    T, N, K,
+    T, N, K, LDO,
     BITS: tl.constexpr, NSUB: tl.constexpr, ASYM: tl.constexpr, CONJUNTA: tl.constexpr,
     PRE: tl.constexpr, HAY_BIAS: tl.constexpr, GX: tl.constexpr,
     BT: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr, GRUPO: tl.constexpr,
@@ -209,7 +209,7 @@ def _gemm_xeiron_kernel(
             acc += su[:, None] * ce[None, :]
     if HAY_BIAS:
         acc += tl.load(bias_ptr + rn_c).to(tl.float32)[None, :]
-    tl.store(out_ptr + rt_c[:, None] * N + rn_c[None, :], acc.to(tl.bfloat16), mask=mt[:, None] & (rn < N)[None, :])
+    tl.store(out_ptr + rt_c[:, None] * LDO + rn_c[None, :], acc.to(tl.bfloat16), mask=mt[:, None] & (rn < N)[None, :])
 
 
 # --------------------------------------------------------------------------------------------------------------------------------
@@ -301,7 +301,8 @@ def gemm_xeiron(capa, x2d: torch.Tensor, x_cuantizada=None, predecodificar: bool
     sub = capa.sub_scales if capa.sub_blocks else capa.centers
     wq = xq  # puntero de relleno en modo fusionado
     if predecodificar:
-        wq = torch.empty(N, K, dtype=torch.int8, device=x2d.device)
+        # Mismo bufer que gemm_xeiron_cat: un solo scratch int8 en vez de uno por GEMM (antes down_proj y gate+up convivian en VRAM).
+        wq = _scratch_wq(N * K, x2d.device)[:N * K].view(N, K)
         _predecodificar_kernel[(N * (K // BLOQUE),)](capa.packed_bytes, sub, tabla, wq, BITS=bits, NSUB=capa.sub_blocks,
                                                      ASYM=capa.asym, CONJUNTA=conjunta, num_warps=2)
     out = torch.empty(T, N, dtype=torch.bfloat16, device=x2d.device)
@@ -312,7 +313,7 @@ def gemm_xeiron(capa, x2d: torch.Tensor, x_cuantizada=None, predecodificar: bool
         # En modo predecodificado la GEMM no decodifica: formato fijo en los constexpr -> un solo binario para todos los formatos.
         fb, fs, fa, fc = (4, 0, False, True) if predecodificar else (bits, capa.sub_blocks, capa.asym, conjunta)
         _gemm_xeiron_kernel[(triton.cdiv(T, BT) * triton.cdiv(N, BN),)](
-            xq, xs, xsum, capa.packed_bytes, capa.centers, capa.gravity, sub, tabla, wq, bias, out, T, N, K,
+            xq, xs, xsum, capa.packed_bytes, capa.centers, capa.gravity, sub, tabla, wq, bias, out, T, N, K, N,
             BITS=fb, NSUB=fs, ASYM=fa, CONJUNTA=fc, PRE=predecodificar, HAY_BIAS=capa.bias is not None, GX=gx,
             BT=BT, BN=BN, BK=BK, GRUPO=8, num_warps=nw, num_stages=ns)
 
@@ -357,6 +358,7 @@ def gemm_xeiron(capa, x2d: torch.Tensor, x_cuantizada=None, predecodificar: bool
 # Medido (Qwen3-4B, 512 tokens, 5070 Ti): q+k+v por separado 326 us -> concatenadas 108 us (cada GEMM estrecho cuesta ~110 us de suelo).
 _WQ_SCRATCH: Dict = {}
 _CAT_CACHE: Dict = {}
+_CAT_SCRATCH_MIB = int(os.environ.get("XEIRON_CAT_SCRATCH_MIB", "160"))
 
 
 def gemm_xeiron_cat(capas, x2d: torch.Tensor, origen=None):
@@ -375,29 +377,53 @@ def gemm_xeiron_cat(capas, x2d: torch.Tensor, origen=None):
     xq, xs, xsum = _cuantizar_x(x2d, origen, gx)
     Ns = [c.out_features for c in capas]
     N = sum(Ns)
-    wq = _WQ_SCRATCH.get(x2d.device)
-    if wq is None or wq.numel() < N * K:
-        wq = torch.empty(N * K, dtype=torch.int8, device=x2d.device)
-        _WQ_SCRATCH[x2d.device] = wq
-    off = 0
-    for c, n in zip(capas, Ns):
-        sub = c.sub_scales if c.sub_blocks else c.centers
-        _predecodificar_kernel[(n * (K // BLOQUE),)](c.packed_bytes, sub, tabla, wq[off * K:(off + n) * K], BITS=bits, NSUB=c.sub_blocks,
-                                                     ASYM=c.asym, CONJUNTA=conjunta, num_warps=2)
-        off += n
-    wq2 = wq[:N * K].view(N, K)
     clave_cat = tuple(id(c) for c in capas)
     gc = _CAT_CACHE.get(clave_cat)
     if gc is None:
+        # Sin unificar_escalas previa: copia concatenada (duplica gravity/centers en VRAM). Con unificar_escalas ya no hay copia.
         gc = (torch.cat([c.gravity for c in capas]), torch.cat([c.centers for c in capas]), list(capas))   # refs fuertes: ids estables
         _CAT_CACHE[clave_cat] = gc
     grav, cent = gc[0], gc[1]
     out = torch.empty(T, N, dtype=torch.bfloat16, device=x2d.device)
+    NB = K // 256
 
+    # Tramos de capas consecutivas cuyo peso int8 predecodificado quepa en XEIRON_CAT_SCRATCH_MIB (0 = todo junto, como antes).
+    # Cada tramo: predecodificar en el scratch y UN GEMM que escribe su franja de columnas de `out` (LDO = N). Resultado identico:
+    # cada elemento de salida recorre K igual; solo cambia cuantas filas de W hay en VRAM a la vez (gate+up del 30B: 254 -> 127 MiB).
+    limite = _CAT_SCRATCH_MIB * 1024 * 1024
+    tramos, actual, filas = [], [], 0
+    for c, n in zip(capas, Ns):
+        if actual and limite > 0 and (filas + n) * K > limite:
+            tramos.append((actual, filas))
+            actual, filas = [], 0
+        actual.append((c, n))
+        filas += n
+    tramos.append((actual, filas))
+    wq = _scratch_wq(max(f for _, f in tramos) * K, x2d.device)
+
+    col = 0
+    for tramo, Nt in tramos:
+        off = 0
+        for c, n in tramo:
+            sub = c.sub_scales if c.sub_blocks else c.centers
+            _predecodificar_kernel[(n * (K // BLOQUE),)](c.packed_bytes, sub, tabla, wq[off * K:(off + n) * K], BITS=bits,
+                                                         NSUB=c.sub_blocks, ASYM=c.asym, CONJUNTA=conjunta, num_warps=2)
+            off += n
+        wq2 = wq[:Nt * K].view(Nt, K)
+        cent_t = cent.view(-1)[col * NB:(col + Nt) * NB]      # el kernel indexa plano: bloque = fila * NB + b
+        grav_t = grav.view(-1)[col * NB:(col + Nt) * NB]
+        out_t = out[:, col:]
+        if not _gemm_cat_tramo(xq, xs, xsum, cent_t, grav_t, wq2, out_t, T, Nt, K, N, gx):
+            return None
+        col += Nt
+    return out
+
+
+def _gemm_cat_tramo(xq, xs, xsum, cent, grav, wq2, out, T, N, K, LDO, gx) -> bool:
     def lanzar(cfg):
         BT, BN, BK, nw, ns = cfg
         _gemm_xeiron_kernel[(triton.cdiv(T, BT) * triton.cdiv(N, BN),)](
-            xq, xs, xsum, xq, cent, grav, xq, xq, wq2, out, out, T, N, K,
+            xq, xs, xsum, xq, cent, grav, xq, xq, wq2, out, out, T, N, K, LDO,
             BITS=4, NSUB=0, ASYM=False, CONJUNTA=True, PRE=True, HAY_BIAS=False, GX=gx,
             BT=BT, BN=BN, BK=BK, GRUPO=8, num_warps=nw, num_stages=ns)
 
@@ -427,11 +453,46 @@ def gemm_xeiron_cat(capas, x2d: torch.Tensor, origen=None):
             if ms < mejor_ms:
                 mejor, mejor_ms = c, ms
         if mejor is None:
-            return None
+            return False
         cfg = _CONFIG_CACHE[clave] = mejor
         _guardar_cfg_disco(repr(clave), mejor)
     lanzar(cfg)
-    return out
+    return True
+
+
+def _scratch_wq(numel: int, device) -> torch.Tensor:
+    """Bufer int8 unico por dispositivo para el peso predecodificado (gemm_xeiron y gemm_xeiron_cat); crece al maximo pedido."""
+    wq = _WQ_SCRATCH.get(device)
+    if wq is None or wq.numel() < numel:
+        _WQ_SCRATCH.pop(device, None)
+        del wq
+        wq = torch.empty(numel, dtype=torch.int8, device=device)
+        _WQ_SCRATCH[device] = wq
+    return wq
+
+
+def unificar_escalas(capas) -> bool:
+    """Guarda gravity y centers de varias proyecciones (misma entrada) en UN tensor concatenado y deja en cada capa una vista de su
+    tramo. gemm_xeiron_cat usa ese tensor sin copiarlo (antes duplicaba ~250 MiB en Muse-Glimmer-30B). Llamar al cargar, ANTES de
+    capturar ningun CUDA Graph (cambia la direccion de los buffers). Valores identicos: solo cambia donde viven."""
+    clave = tuple(id(c) for c in capas)
+    if clave in _CAT_CACHE or len(capas) < 2:
+        return False
+    g0, c0 = capas[0].gravity, capas[0].centers
+    if not all(c.gravity.device == g0.device and c.gravity.dtype == g0.dtype and c.gravity.shape[1:] == g0.shape[1:]
+               and c.centers.dtype == c0.dtype and c.centers.shape[1:] == c0.shape[1:] for c in capas):
+        return False
+    grav = torch.cat([c.gravity for c in capas])
+    cent = torch.cat([c.centers for c in capas])
+    og = oc = 0
+    for c in capas:
+        ng, nc = c.gravity.shape[0], c.centers.shape[0]
+        c._buffers["gravity"] = grav[og:og + ng]
+        c._buffers["centers"] = cent[oc:oc + nc]
+        og += ng
+        oc += nc
+    _CAT_CACHE[clave] = (grav, cent, list(capas))
+    return True
 
 
 # Autoajuste persistente: la compilacion de Triton ya se guarda en disco, pero el autoajuste (15 configuraciones x formas) se repetia

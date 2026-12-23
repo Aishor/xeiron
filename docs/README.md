@@ -22,7 +22,7 @@ Index of every page in this repository. Start with the [main README](../README.m
 |---|---|
 | [Local LLM server](local-llm-server.md) | APIs, security, environment variables, decoding variants, Cline |
 | [MCP server, local agent and panel](mcp-agent-panel.md) | setup, the coding agent, the monitoring panel |
-| [MCP tool reference](mcp-tools.md) | the 13 tools, one by one |
+| [MCP tool reference](mcp-tools.md) | the 14 tools, one by one |
 | [ComfyUI plugin](../Plugin_ComfyUI/README.md) | nodes and workflows (in Spanish) |
 | [Verify your downloads](../scripts/verify-xeiron/README.md) | hash and signature checks (in Spanish) |
 
@@ -70,7 +70,7 @@ When you add or change a feature, update its page and [Features](features.md) in
 |---|---|
 | [Servidor LLM local](local-llm-server.md) | APIs, seguridad, variables de entorno, variantes de decodificación, Cline |
 | [Servidor MCP, agente local y panel](mcp-agent-panel.md) | configuración, el agente de codificación, el panel de monitorización |
-| [Referencia de herramientas MCP](mcp-tools.md) | las 13 herramientas, una por una |
+| [Referencia de herramientas MCP](mcp-tools.md) | las 14 herramientas, una por una |
 | [Plugin de ComfyUI](../Plugin_ComfyUI/README.md) | nodos y flujos de trabajo (en español) |
 | [Verifica tus descargas](../scripts/verify-xeiron/README.md) | comprobaciones de hash y firma (en español) |
 

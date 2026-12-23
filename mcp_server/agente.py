@@ -820,6 +820,7 @@ class Agente:
         firmas: list = []
         lecturas, objetado = 0, set()
         t0 = time.monotonic()
+        razonaba = getattr(self.cliente, "razonar", False)
         max_salida = MAX_SALIDA_RAZONANDO if getattr(self.cliente, "razonar", False) else MAX_SALIDA_TURNO
 
         for paso in range(1, self.max_pasos + 1):
@@ -840,6 +841,8 @@ class Agente:
                     continue
                 self.estado.update(estado="error", motivo=str(e))
                 return
+            if razonaba:                        # el reintento sin razonar es de un solo turno
+                self.cliente.razonar = True
             self.estado["tokens_entrada"] += turno["prompt_tokens"]
             self.estado["tokens_salida"] += turno["completion_tokens"]
             llamadas = turno["tool_calls"] or (llamadas_en_texto(turno["text"]) if self.modo_llamadas != "nativo" else [])
@@ -868,6 +871,9 @@ class Agente:
                 mensajes += [{"role": "assistant", "content": turno["text"]},
                              {"role": "user", "content": "Tu respuesta llegó vacía o cortada. Sigue con la tarea "
                                                          "usando herramientas, o da el informe final de forma breve."}]
+                if truncado and not texto and razonaba:      # gasto todo el turno razonando: repetirlo igual vuelve a cortarse
+                    self.cliente.razonar = False
+                    self._registrar(tipo="sin_razonar", paso=paso)
                 errores_seguidos += 1
                 if errores_seguidos >= PARADA_ERRORES:
                     self.estado.update(estado="bloqueado", motivo="Demasiadas respuestas vacías o cortadas seguidas.")

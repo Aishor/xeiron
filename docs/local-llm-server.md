@@ -75,6 +75,37 @@ The four Qwen3.8-27B files carry text, the MTP layer and a vision tower. MTP and
 
 **Prefix reuse** matters for agents: an agent resends its whole history each turn. The server keeps the state of the already processed prefix, so the next turn only processes what is new (1–2 s instead of about 10 s in the measured agent runs).
 
+## Muse-Glimmer-1.5-30B
+
+Each `.xeiron` file carries the text model, the vision tower and a small draft model (DFlash-2); the server turns each part on according to the free VRAM. Variants: `A2-L`, `A3-S`, `A3-L`, `A4-S`, `A4-L`. Put the file in a subfolder of `models-export/` (for example `models-export/muse-glimmer-1.5-30b/`).
+
+**Requirement:** a `transformers` version that includes `muse_glimmer` (tested with 5.25.0). The version pinned in `requirements.txt` (5.14.1) does not include it. Use a separate virtual environment for Muse: with 5.25.0 the MTP variants of Qwen3.8-27B load but fail to generate.
+
+To keep the other models on the pinned version, make a separate environment `.venv-muse` (the launcher below uses it if it exists):
+
+```bat
+python -m venv .venv-muse
+.venv-muse\Scripts\python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+.venv-muse\Scripts\python -m pip install -r requirements.txt
+.venv-muse\Scripts\python -m pip install transformers==5.25.0
+```
+
+```bat
+scripts-transformer\server\launch_server_auto.bat Muse-Glimmer-1.5-30B-A2-L
+```
+
+This sets `XEIRON_VARIANT`, `XEIRON_CTX` and `XEIRON_VISION` to `auto`: context, vision and draft come from the free memory of the card. To fix them, use `--ctx`, `--vision off|demanda|residente` and `--variant normal` (no draft) or `--variant dflash` (with draft).
+
+On a 16 GB card (RTX 5070 Ti), with context 8192 and no vision:
+
+| Variant | With draft |
+|---|---|
+| `A2-L`, `A3-S`, `A3-L` | fit (`A3-L` very tightly, 15,752 MiB) |
+| `A4-S` | does not fit: it only loads with `"force": true` in `POST /xeiron/load` (text only, context 4096), overflows into system memory and is very slow |
+| `A4-L` | does not fit: the server refuses to load it |
+
+`A3-L` with draft, text only: context 32768 peaks at 15,318 MiB, 65536 at 15,798 MiB (very tight), 102400 does not fit. With draft and on-demand vision at once, an image request to `A3-L` fails (error 500): turn one of them off (`--variant normal` or `--vision off`). `A2-L` answered an image request with both on.
+
 ## What was measured
 
 All of this on **one RTX 5070 Ti (16 GB), Windows**; other cards and systems will differ.
@@ -178,6 +209,37 @@ Los cuatro ficheros del Qwen3.8-27B llevan texto, la capa MTP y una torre de vis
 `GET /v1/models` indica `has_mtp`, `has_vision` y la visión en uso. Tamaños, VRAM y calidad: [Qwen3.8-27B](qwen3.8-27b.md#espanol).
 
 **La reutilización de prefijo** importa para los agentes: un agente reenvía todo su historial en cada turno. El servidor conserva el estado del prefijo ya procesado, así que el turno siguiente solo procesa lo nuevo (1–2 s en lugar de unos 10 s en las pruebas de agente medidas).
+
+## Muse-Glimmer-1.5-30B
+
+Cada fichero `.xeiron` lleva el modelo de texto, la torre de visión y un borrador pequeño (DFlash-2); el servidor activa cada parte según la VRAM libre. Variantes: `A2-L`, `A3-S`, `A3-L`, `A4-S`, `A4-L`. Pon el fichero en una subcarpeta de `models-export/` (por ejemplo `models-export/muse-glimmer-1.5-30b/`).
+
+**Requisito:** una versión de `transformers` que incluya `muse_glimmer` (probado con la 5.25.0). La fijada en `requirements.txt` (5.14.1) no la incluye. Usa un entorno virtual aparte para Muse: con la 5.25.0 las variantes MTP de Qwen3.8-27B cargan pero fallan al generar.
+
+Para que los demás modelos sigan con la versión fijada, crea un entorno aparte `.venv-muse` (el lanzador de abajo lo usa si existe):
+
+```bat
+python -m venv .venv-muse
+.venv-muse\Scripts\python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+.venv-muse\Scripts\python -m pip install -r requirements.txt
+.venv-muse\Scripts\python -m pip install transformers==5.25.0
+```
+
+```bat
+scripts-transformer\server\launch_server_auto.bat Muse-Glimmer-1.5-30B-A2-L
+```
+
+Pone `XEIRON_VARIANT`, `XEIRON_CTX` y `XEIRON_VISION` en `auto`: contexto, visión y borrador salen de la memoria libre de la tarjeta. Para fijarlos: `--ctx`, `--vision off|demanda|residente` y `--variant normal` (sin borrador) o `--variant dflash` (con borrador).
+
+En una tarjeta de 16 GB (RTX 5070 Ti), con contexto 8192 y sin visión:
+
+| Variante | Con borrador |
+|---|---|
+| `A2-L`, `A3-S`, `A3-L` | caben (`A3-L` muy justa, 15.752 MiB) |
+| `A4-S` | no cabe: solo carga con `"force": true` en `POST /xeiron/load` (solo texto, contexto 4096), desborda a la memoria del sistema y va muy lenta |
+| `A4-L` | no cabe: el servidor se niega a cargarla |
+
+`A3-L` con borrador y solo texto: con contexto 32768 el pico es 15.318 MiB, con 65536 15.798 MiB (muy justo), 102400 no cabe. Con borrador y visión bajo demanda a la vez, una petición con imagen a `A3-L` falla (error 500): apaga uno (`--variant normal` o `--vision off`). `A2-L` respondió a una imagen con los dos activos.
 
 ## Qué se ha medido
 

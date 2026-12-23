@@ -21,6 +21,10 @@ from __future__ import annotations
 import torch
 from transformers.cache_utils import StaticLayer
 
+# Prefill desde cache vacia dentro de un CUDA Graph (Muse-Glimmer, decode_grafo_cuda._prefill_muse_grafo): el llamador garantiza que la
+# cache esta vacia, asi que update() no lee el contador con int() (sincroniza y el grafo lo congelaria) y la atencion global usa T.
+DESDE_CERO = False
+
 
 class CapaAnillo(StaticLayer):
     is_sliding = True
@@ -53,8 +57,18 @@ class CapaAnillo(StaticLayer):
             self.values.index_copy_(2, idx, value_states)
             self.cumulative_length.add_(1)
             return self.keys, self.values
-        if int(self.cumulative_length) != 0:
-            raise NotImplementedError("CapaAnillo: el prefill debe empezar con la cache vacia")
+        c = 0 if DESDE_CERO else int(self.cumulative_length)
+        if c != 0:
+            prev_n = min(c, W)
+            prev_idx = (torch.arange(c - prev_n, c, device=self.device)) % W
+            k_out = torch.cat((self.keys[:, :, prev_idx], key_states), dim=2)
+            v_out = torch.cat((self.values[:, :, prev_idx], value_states), dim=2)
+            n = min(T, W)
+            pos = torch.arange(c + T - n, c + T, device=self.device)
+            self.keys.index_copy_(2, pos % W, key_states[:, :, T - n:])
+            self.values.index_copy_(2, pos % W, value_states[:, :, T - n:])
+            self.cumulative_length.fill_(c + T)
+            return k_out, v_out
         n = min(T, W)
         pos = torch.arange(T - n, T, device=self.device)
         self.keys.index_copy_(2, pos % W, key_states[:, :, T - n:])

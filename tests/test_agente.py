@@ -505,3 +505,18 @@ def test_memoria_no_cuenta_como_lectura_ni_como_edicion(obra, mem):
     a = correr(obra, g, modo="edicion", memoria=mem, max_pasos=12)
     assert "lecturas sin cambiar nada" not in avisos(g)      # guardar recuerdos no es explorar
     assert a.estado["estado"] == "terminado" and len(mem.listar()) == 8
+
+
+def test_turno_gastado_razonando_se_reintenta_sin_razonar(obra):
+    class Razonador(Guion):
+        razonar = True
+
+        def __call__(self, *a):
+            self.modos = getattr(self, "modos", []) + [self.razonar]
+            return super().__call__(*a)
+
+    corte = turno(finish="length", salida=ag.MAX_SALIDA_RAZONANDO)
+    g = Razonador(corte, turno(llamadas=[llamada("list_dir", path=".")]), turno("Fin."))
+    a = correr(obra, g)
+    assert g.modos == [True, False, True]      # solo el reintento va sin razonar
+    assert a.estado["estado"] == "terminado"

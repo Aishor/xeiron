@@ -21,7 +21,8 @@ La plantilla de chat de Qwen3.8 ya sabe renderizar `tools=` en el prompt y pide 
 
 Este modulo hace la mitad que faltaba: convertir ese texto en `tool_calls` de OpenAI (parse_tool_calls) y,
 en streaming, dejar pasar el texto normal sin filtrar el marcador a medias (ToolStreamSplitter).
-Tambien se entiende el formato JSON de Qwen3 (`<tool_call>{"name": ..., "arguments": {...}}</tool_call>`).
+Tambien se entiende el formato JSON de Qwen3 (`<tool_call>{"name": ..., "arguments": {...}}</tool_call>`) y el de Muse-Glimmer
+(`<atem:function_calls><atem:invoke name="..."><atem:parameter name="...">valor</atem:parameter></atem:invoke></atem:function_calls>`).
 """
 from __future__ import annotations
 
@@ -32,8 +33,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 TOOL_ABRE = "<tool_call>"
 TOOL_CIERRA = "</tool_call>"
+ATEM_ABRE = "<atem:function_calls>"
+ATEM_CIERRA = "</atem:function_calls>"
+MARCAS = (TOOL_ABRE, ATEM_ABRE)
 
-_RE_BLOQUE = re.compile(r"<tool_call>(.*?)(?:</tool_call>|\Z)", re.DOTALL)
+_RE_BLOQUE = re.compile(r"<tool_call>(.*?)(?:</tool_call>|\Z)|<atem:function_calls>(.*?)(?:</atem:function_calls>|\Z)", re.DOTALL)
+_RE_INVOKE = re.compile(r'<atem:invoke name="([^"]+)"\s*>(.*?)(?:</atem:invoke>|\Z)', re.DOTALL)
+_RE_PARAM_ATEM = re.compile(r'<atem:parameter name="([^"]+)"\s*>(.*?)</atem:parameter>', re.DOTALL)
 _RE_FUNCION = re.compile(r"<function=([^>\s]+)\s*>(.*?)(?:</function>|\Z)", re.DOTALL)
 _RE_PARAM = re.compile(r"<parameter=([^>\s]+)\s*>(.*?)(?:</parameter>|(?=<parameter=)|(?=</function>)|\Z)", re.DOTALL)
 
@@ -98,6 +104,16 @@ def _parse_bloque(cuerpo: str, tools: Optional[List[dict]]) -> Optional[dict]:
     return None
 
 
+def _parse_atem(cuerpo: str, tools: Optional[List[dict]]) -> List[dict]:
+    """Llamadas de Muse. Los valores 'string' van tal cual (la plantilla avisa de que no se recortan espacios)."""
+    res = []
+    for nombre, interior in _RE_INVOKE.findall(cuerpo):
+        esquema = _esquema_params(tools, nombre)
+        res.append(_llamada(nombre, {k: v if (esquema.get(k) or {}).get("type") == "string" else _valor(v, esquema.get(k))
+                                     for k, v in _RE_PARAM_ATEM.findall(interior)}))
+    return res
+
+
 def parse_tool_calls(texto: str, tools: Optional[List[dict]] = None,
                      cortado: bool = False) -> Tuple[str, List[dict]]:
     """(texto_sin_llamadas, [tool_call de OpenAI]). Un bloque sin parsear se conserva como texto para no perder la respuesta.
@@ -109,13 +125,18 @@ def parse_tool_calls(texto: str, tools: Optional[List[dict]] = None,
     trozos: List[str] = []
     ultimo = 0
     for m in _RE_BLOQUE.finditer(texto):
-        incompleto = cortado and not m.group(0).rstrip().endswith(TOOL_CIERRA)
-        c = None if incompleto else _parse_bloque(m.group(1), tools)
-        trozos.append(texto[ultimo:m.start()])
-        if c is None:
-            trozos.append(m.group(0))
+        incompleto = cortado and not m.group(0).rstrip().endswith((TOOL_CIERRA, ATEM_CIERRA))
+        if incompleto:
+            cs = []
+        elif m.group(2) is not None:
+            cs = _parse_atem(m.group(2), tools)
         else:
-            llamadas.append(c)
+            c = _parse_bloque(m.group(1), tools)
+            cs = [c] if c else []
+        trozos.append(texto[ultimo:m.start()])
+        if not cs:
+            trozos.append(m.group(0))
+        llamadas.extend(cs)
         ultimo = m.end()
     trozos.append(texto[ultimo:])
     return "".join(trozos).strip(), llamadas
@@ -139,7 +160,7 @@ class ToolStreamSplitter:
             self.bloque += pieza
             return ""
         self._pendiente += pieza
-        i = self._pendiente.find(TOOL_ABRE)
+        i = min((p for p in map(self._pendiente.find, MARCAS) if p >= 0), default=-1)
         if i >= 0:
             fuera = self._pendiente[:i]
             self.bloque = self._pendiente[i:]
@@ -147,8 +168,8 @@ class ToolStreamSplitter:
             self.en_llamada = True
             return fuera
         # retener el sufijo mas largo que sea prefijo del marcador
-        for n in range(min(len(TOOL_ABRE) - 1, len(self._pendiente)), 0, -1):
-            if TOOL_ABRE.startswith(self._pendiente[-n:]):
+        for n in range(min(max(map(len, MARCAS)) - 1, len(self._pendiente)), 0, -1):
+            if any(x.startswith(self._pendiente[-n:]) for x in MARCAS):
                 fuera, self._pendiente = self._pendiente[:-n], self._pendiente[-n:]
                 return fuera
         fuera, self._pendiente = self._pendiente, ""

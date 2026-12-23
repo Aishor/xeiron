@@ -1,4 +1,5 @@
 .venv/
+.venv-muse/
 logs/*
 !logs/README.md
 __pycache__/

@@ -152,6 +152,11 @@ def cargar_torre(xeiron: str, info: Dict[str, Any], device: str = "cuda") -> nn.
     return m.eval()
 
 
+def _huella(im) -> int:
+    huella = int.from_bytes(hashlib.sha256(f"{im.width}x{im.height}".encode() + im.tobytes()).digest()[:8], "big") >> 22
+    return huella | (1 << 41)                                                   # id >= BASE_ID y < 2^62 siempre
+
+
 class VisionQwen35:
     def __init__(self, modelo, xeiron: str, max_len: int, modo: str = "demanda", max_pixeles: int = 1024 * 1024, device: str = "cuda"):
         if modo not in ("demanda", "residente"):
@@ -218,6 +223,18 @@ class VisionQwen35:
     # ---- por peticion ------------------------------------------------------------------------------------
     def preparar(self, datos: bytes) -> ImagenPreparada:
         """Decodifica, ajusta y trocea una imagen (CPU)."""
+        from PIL import Image
+        im = self._leer(datos)
+        h, w = medida_ajustada(im.height, im.width, self.factor, self.min_px, self.max_px)
+        if (w, h) != im.size:
+            im = im.resize((w, h), Image.BICUBIC)
+        r = self.proc(images=[im], return_tensors="pt")
+        grid = tuple(int(v) for v in r["image_grid_thw"][0])
+        return ImagenPreparada(_huella(im), r["pixel_values"], grid, grid[0] * grid[1] * grid[2] // self.fusion ** 2)
+
+    @staticmethod
+    def _leer(datos: bytes):
+        """Bytes -> PIL RGB, orientada y sin transparencia."""
         from PIL import Image, ImageOps
         try:
             im = Image.open(io.BytesIO(datos))
@@ -233,14 +250,7 @@ class VisionQwen35:
             raise
         except Exception as e:
             raise ErrorImagen(f"no se pudo leer la imagen: {type(e).__name__}") from None
-        h, w = medida_ajustada(im.height, im.width, self.factor, self.min_px, self.max_px)
-        if (w, h) != im.size:
-            im = im.resize((w, h), Image.BICUBIC)
-        r = self.proc(images=[im], return_tensors="pt")
-        grid = tuple(int(v) for v in r["image_grid_thw"][0])
-        huella = int.from_bytes(hashlib.sha256(f"{w}x{h}".encode() + im.tobytes()).digest()[:8], "big") >> 22
-        huella |= 1 << 41                                                       # id >= BASE_ID y < 2^62 siempre
-        return ImagenPreparada(huella, r["pixel_values"], grid, grid[0] * grid[1] * grid[2] // self.fusion ** 2)
+        return im
 
     def expandir(self, ids: List[int], imagenes: Sequence[ImagenPreparada]) -> Tuple[List[int], torch.Tensor, int]:
         """Sustituye cada <|image_pad|> por los ids de su imagen. Devuelve (ids, posiciones 3D, desfase)."""
@@ -270,8 +280,7 @@ class VisionQwen35:
                 if self.modo == "demanda":
                     self.torre.to(self.dev)
                 for im in faltan:
-                    g = torch.tensor([im.grid], device=self.dev)
-                    v = self.torre.visual(im.pixeles.to(self.dev, torch.bfloat16), grid_thw=g).pooler_output
+                    v = self._codificar(im)
                     if v.shape[0] != im.n_tokens or not bool(torch.isfinite(v).all()):
                         raise RuntimeError("la torre de vision devolvio una salida no valida")
                     self._vec[im.huella] = v.to("cpu", torch.bfloat16)
@@ -289,6 +298,10 @@ class VisionQwen35:
         self.fijar_posiciones(posiciones, desfase)
         return time.perf_counter() - t0
 
+    def _codificar(self, im: ImagenPreparada) -> torch.Tensor:
+        g = torch.tensor([im.grid], device=self.dev)
+        return self.torre.visual(im.pixeles.to(self.dev, torch.bfloat16), grid_thw=g).pooler_output
+
     def fijar_posiciones(self, posiciones: Optional[torch.Tensor], desfase: int) -> None:
         if posiciones is None:
             if not self._lineal:
@@ -300,3 +313,106 @@ class VisionQwen35:
         nueva[:, :n] = posiciones
         self.tabla.copy_(nueva)
         self._lineal = False
+
+
+class VisionMuse(VisionQwen35):
+    """Muse-Glimmer: las posiciones son de una dimension (no hay tabla RoPE) y el prompt lleva <|image_start|> N*<|patch|>
+    <|image_end|> por imagen. La plantilla deja un solo <|patch|> por imagen; aqui se expande."""
+
+    def __init__(self, modelo, tokenizer, xeiron: str, max_len: int, modo: str = "demanda", max_pixeles: int = 1024 * 1024,
+                 device: str = "cuda"):
+        if modo not in ("demanda", "residente"):
+            raise ValueError(f"modo de vision '{modo}' no valido")
+        self.info = info_vision(xeiron)
+        if not self.info:
+            raise RuntimeError(f"{xeiron} no lleva torre de vision")
+        self.m, self.modo, self.dev, self.max_len = modelo, modo, torch.device(device), int(max_len)
+        from transformers.models.muse_glimmer.image_processing_muse_glimmer import MuseGlimmerImageProcessor
+        p = {k: v for k, v in self.info["preprocesador"].items() if k != "image_processor_type"}
+        lado = p["patch_size"] * p["merge_size"]
+        p["max_image_tokens"] = max(1, min(int(p["max_image_tokens"]), int(max_pixeles) // (lado * lado)))
+        self.merge = int(p["merge_size"])
+        self.proc = MuseGlimmerImageProcessor(**p)
+        self.id_imagen, self.id_ini, self.id_fin = (tokenizer.convert_tokens_to_ids(t)
+                                                    for t in ("<|patch|>", "<|image_start|>", "<|image_end|>"))
+        self.torre = cargar_torre_muse(xeiron, self.info, device)
+        if modo == "demanda":
+            self.torre.to("cpu")
+            torch.cuda.empty_cache()
+        self._vec, self._en_uso = OrderedDict(), set()
+        self._instalar()
+
+    def _instalar(self) -> None:
+        emb = self.m.get_input_embeddings()
+        self._orig = emb_orig = emb.forward
+
+        def emb_forward(ids):
+            mask = ids >= BASE_ID
+            if not bool(mask.any()):
+                return emb_orig(ids)
+            out = emb_orig(ids.masked_fill(mask, self.id_imagen)).clone()
+            out[mask] = self._vectores(ids[mask].tolist()).to(out.device, out.dtype)
+            return out
+
+        emb.forward = emb_forward
+
+    def desinstalar(self) -> None:
+        self.m.get_input_embeddings().forward = self._orig
+        self.torre = None
+        self._vec.clear()
+
+    def preparar(self, datos: bytes) -> ImagenPreparada:
+        im = self._leer(datos)
+        r = self.proc(images=[im], return_tensors="pt")
+        grid = tuple(int(v) for v in r["image_grid_thw"][0])
+        return ImagenPreparada(_huella(im), r["pixel_values"], grid, grid[0] * grid[1] * grid[2] // self.merge ** 2)
+
+    def expandir(self, ids: List[int], imagenes: Sequence[ImagenPreparada]) -> Tuple[List[int], None, int]:
+        huecos = sum(1 for t in ids if t == self.id_imagen)
+        if huecos != len(imagenes):
+            raise ErrorImagen(f"{huecos} huecos de imagen en el prompt y {len(imagenes)} imagenes")
+        sal, it = [], iter(imagenes)
+        for t in ids:
+            if t != self.id_imagen:
+                sal.append(t)
+                continue
+            im = next(it)
+            base = im.huella << BITS_INDICE
+            sal.extend([self.id_ini, *range(base, base + im.n_tokens), self.id_fin])
+        return sal, None, 0
+
+    def _codificar(self, im: ImagenPreparada) -> torch.Tensor:
+        g = torch.tensor([im.grid], device=self.dev)
+        h = self.torre.visual(im.pixeles.to(self.dev, torch.bfloat16), grid_thw=g).last_hidden_state
+        v = self.torre.visual.head["projection"](self.torre.visual.adapter(h))
+        return self.torre.norma(v)
+
+    def fijar_posiciones(self, posiciones, desfase: int) -> None:
+        pass
+
+
+def cargar_torre_muse(xeiron: str, info: Dict[str, Any], device: str = "cuda") -> nn.Module:
+    from accelerate import init_empty_weights
+    from transformers.models.muse_glimmer.configuration_muse_glimmer import MuseGlimmerConfig
+    from transformers.models.muse_glimmer.modeling_muse_glimmer import MuseGlimmerRMSNorm
+    from nucleo.common.reader import XeironReader
+    from nucleo.transformer.Code_Triton.dequantizer import LinearCliffordPolar, cargar_modelo
+    from nucleo.transformer.tools.vision_muse import TorreMuse
+    cfg = MuseGlimmerConfig(**{k: v for k, v in info["config"].items() if k != "model_type"})
+    with init_empty_weights():
+        m = TorreMuse(cfg)
+    r = XeironReader(str(xeiron), verify_sha256=False)
+    faltan = [n for n, _ in m.named_parameters() if not r.has_tensor(n)]
+    r.close()
+    if faltan:
+        raise RuntimeError(f"faltan {len(faltan)} tensores de vision en {xeiron}: {faltan[:3]}")
+    cargar_modelo(m, str(xeiron), device=device, verify_sha=False)
+    for mod in m.modules():
+        for n, b in list(mod._buffers.items()):
+            if b is not None and b.device.type != torch.device(device).type:
+                mod._buffers[n] = b.to(device)
+        if isinstance(mod, LinearCliffordPolar):
+            mod.sin_gemm_int8 = True
+    m.norma = MuseGlimmerRMSNorm(eps=cfg.text_config.rms_norm_eps, with_scale=False)
+    m.requires_grad_(False)
+    return m.eval()

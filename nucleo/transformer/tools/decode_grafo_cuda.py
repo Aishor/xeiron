@@ -50,12 +50,31 @@ class DecodificadorGrafo:
         from nucleo.transformer.tools.cache_anillo import CapaAnillo
         try:
             from nucleo.transformer.Code_Triton.gemma_fusion import activa as _fusion_activa
-            con_anillo = _fusion_activa() and not os.environ.get("XEIRON_SIN_ANILLO")
+            con_anillo_g = _fusion_activa()
         except Exception:
-            con_anillo = False
+            con_anillo_g = False
+        try:
+            from nucleo.transformer.fusion_muse_glimmer import activa as _fusion_muse_activa
+            con_anillo_m = _fusion_muse_activa()
+        except Exception:
+            con_anillo_m = False
+        con_anillo = (con_anillo_g or con_anillo_m) and not os.environ.get("XEIRON_SIN_ANILLO")
+        kv_dtype = os.environ.get("XEIRON_KV_DTYPE", "bf16").lower()
+        kv_scope = os.environ.get("XEIRON_KV_SCOPE", "global").lower()
+        usar_kv_cuant = con_anillo_m and kv_dtype in ("int8", "fp8", "int4")
+        if usar_kv_cuant:
+            from nucleo.transformer.tools.cache_kv_cuant import CapaAnilloCuant, StaticLayerCuant
         for i, capa in enumerate(self.cache.layers):
             if getattr(capa, "is_sliding", False):
-                self.cache.layers[i] = CapaAnillo(capa.max_cache_len, largo_mascara=max_len, tam=int(os.environ.get("XEIRON_ANILLO_TAM", 0))) if con_anillo else StaticLayer(max_cache_len=max_len)
+                if con_anillo:
+                    if usar_kv_cuant and kv_scope == "all":
+                        self.cache.layers[i] = CapaAnilloCuant(capa.max_cache_len, largo_mascara=max_len, modo=kv_dtype, tam=int(os.environ.get("XEIRON_ANILLO_TAM", 0)))
+                    else:
+                        self.cache.layers[i] = CapaAnillo(capa.max_cache_len, largo_mascara=max_len, tam=int(os.environ.get("XEIRON_ANILLO_TAM", 0)))
+                else:
+                    self.cache.layers[i] = StaticLayer(max_cache_len=max_len)
+            elif usar_kv_cuant:
+                self.cache.layers[i] = StaticLayerCuant(max_cache_len=max_len, modo=kv_dtype)
         self.inp = torch.zeros(1, 1, dtype=torch.long, device=self.dev)
         self.pos = torch.zeros(1, dtype=torch.long, device=self.dev)
         import sys as _sys
@@ -94,6 +113,18 @@ class DecodificadorGrafo:
             self.inp_emb = torch.zeros(1, 1, self.emb.weight.shape[1], dtype=self.emb.weight.dtype, device=self.dev)
         self.grafo: Optional[torch.cuda.CUDAGraph] = None
         self.logits: Optional[torch.Tensor] = None
+        self._sin_mascara_muse = (
+            not kv4
+            and getattr(modelo.config, "model_type", "") == "muse_glimmer"
+            and con_anillo_m
+        )
+        if self._sin_mascara_muse and self.dev.type == "cuda":
+            libre_vram, _ = torch.cuda.mem_get_info(self.dev)
+            if libre_vram < int(2.5 * (1024 ** 3)):
+                self.trozo = min(self.trozo, int(os.environ.get("XEIRON_TROZO_PREFILL", "512")))
+                if "XEIRON_GEMM_INT8_MIN_T" not in os.environ:
+                    from nucleo.transformer.Code_Triton import dequantizer as _dq
+                    _dq._GEMM_INT8_MIN_T = 0          # poca VRAM: tampoco los prompts cortos por la ruta bf16 (507 MiB)
         self._sin_mascara_qwen3 = False
         _ft = _sys.modules.get("nucleo.transformer.fusion_qwen3_te")
         if (not kv4 and _ft is not None and bool(getattr(_ft, "_ORIG", None))
@@ -107,6 +138,21 @@ class DecodificadorGrafo:
         if os.environ.get("XEIRON_PREFILL_GRAFO", "1") != "0" and not kv4 and self._sin_mascara_qwen3 and not self.emb_cpu:
             cubos_str = os.environ.get("XEIRON_PREFILL_GRAFO_CUBOS", "32,64,128,256")
             self._prefill_cubos = tuple(sorted({int(x) for x in cubos_str.split(",") if x.strip() and 0 < int(x) <= max_len}))
+        # Muse-Glimmer: prefill corto (desde cache vacia) en CUDA Graph por cubos de longitud. Con 512 tokens la GPU esperaba a la CPU el
+        # 37 % del tiempo (2.344 lanzamientos; sonda_prefill_corto.py, 2026-12-20). Solo con las caches estandar (CapaAnillo/StaticLayer).
+        self._muse_cubos: tuple[int, ...] = ()
+        if (self._sin_mascara_muse and os.environ.get("XEIRON_PREFILL_GRAFO", "1") != "0"
+                and all(type(c) in (CapaAnillo, StaticLayer) for c in self.cache.layers)):
+            vent = min((c.ventana for c in self.cache.layers if isinstance(c, CapaAnillo)), default=max_len)
+            cubos_str = os.environ.get("XEIRON_PREFILL_GRAFO_CUBOS_MUSE", "128,256,512")
+            self._muse_cubos = tuple(sorted({int(x) for x in cubos_str.split(",")
+                                             if x.strip() and 0 < int(x) <= min(max_len, vent, self.trozo)}))
+        if self._sin_mascara_muse and all(type(c) is CapaAnillo for c in self.cache.layers if getattr(c, "anillo", False)):
+            from nucleo.transformer.tools.prefijo_anillo import PrefijoAnillo
+            self._prefijo = PrefijoAnillo(self.cache)
+        self._muse_grafos: Optional[dict[int, torch.cuda.CUDAGraph]] = None
+        self._muse_hid: dict[int, torch.Tensor] = {}
+        self._muse_refs = None
         self._prefill_grafos: Optional[dict[int, torch.cuda.CUDAGraph]] = None
         self._prefill_hid: dict[int, torch.Tensor] = {}
         self._prefill_ids: Optional[torch.Tensor] = None
@@ -117,7 +163,10 @@ class DecodificadorGrafo:
 
     def _fijar_token(self, token: int) -> None:
         if self.emb_cpu:
-            self.inp_emb.copy_(self.emb.weight[token].view(1, 1, -1), non_blocking=True)
+            v = self.emb.weight[token].view(1, 1, -1)
+            if hasattr(self.emb, "embed_norm") and self.emb.embed_norm is not None:
+                v = self.emb.embed_norm(v)
+            self.inp_emb.copy_(v, non_blocking=True)
         else:
             self.inp.fill_(token)
 
@@ -126,6 +175,10 @@ class DecodificadorGrafo:
             from nucleo.transformer.tools.kv4_modelo import MASCARA_NULA
             out = self.m(**self._entrada_paso(), past_key_values=self.cache, position_ids=self.pos.view(1, 1),
                          attention_mask=MASCARA_NULA, use_cache=True, logits_to_keep=1)
+            return out.logits[:, -1, :]
+        if self._sin_mascara_muse:
+            out = self.m(**self._entrada_paso(), cache=self.cache, position_ids=self.pos.view(1, 1),
+                         attention_mask={"full_attention": None, "sliding_attention": None}, use_cache=True, logits_to_keep=1)
             return out.logits[:, -1, :]
         if self._sin_mascara_qwen3:
             out = self.m(**self._entrada_paso(), past_key_values=self.cache, position_ids=self.pos.view(1, 1),
@@ -185,12 +238,99 @@ class DecodificadorGrafo:
             grafos[B] = g
         self._prefill_grafos = grafos
 
+    def _fwd_muse_cubo(self, B: int) -> torch.Tensor:
+        return self.m.model(inputs_embeds=self._muse_emb[:, :B], cache=self.cache,
+                            position_ids=self._muse_pos[:B].unsqueeze(0),
+                            attention_mask={"full_attention": None, "sliding_attention": None},
+                            use_cache=True).last_hidden_state
+
+    def _capturar_muse_grafos(self) -> None:
+        """Un grafo por cubo B: prefill de B tokens desde cache vacia. El relleno (B - n tokens al final) no altera 0..n-1 (mascara
+        causal) y tras el replay los contadores de la cache se fijan a n: el decode sobrescribe desde n y enmascara lo demas."""
+        from nucleo.transformer.tools import cache_anillo as _ca
+        from nucleo.transformer.Code_Triton import gemm_xeiron as _gk
+        max_c = self._muse_cubos[-1]
+        H = self.m.config.get_text_config().hidden_size
+        self._muse_emb = torch.zeros(1, max_c, H, dtype=torch.bfloat16, device=self.dev)
+        self._muse_pos = torch.arange(max_c, device=self.dev)
+        pool = torch.cuda.graph_pool_handle()
+        grafos: dict[int, torch.cuda.CUDAGraph] = {}
+        # 3 cubos x 3 anchos de K = 9 formas de x: con el tope de 4 la cache de buffers se vaciaria A MITAD de la captura y un grafo ya
+        # capturado apuntaria a memoria liberada.
+        _gk._XBUF_MAX = max(_gk._XBUF_MAX, 4 * len(self._muse_cubos) + 8)
+        _ca.DESDE_CERO = True
+        try:
+            for B in reversed(self._muse_cubos):            # el mayor primero: reserva el scratch del GEMM a su tamano maximo
+                s = torch.cuda.Stream()
+                s.wait_stream(torch.cuda.current_stream())
+                with torch.cuda.stream(s):                     # calentamiento: autoajuste del GEMM, compilacion Triton, buffers por forma
+                    for _ in range(2):
+                        self.cache.reset()
+                        self._fwd_muse_cubo(B)
+                torch.cuda.current_stream().wait_stream(s)
+                self.cache.reset()
+                g = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(g, pool=pool):
+                    self._muse_hid[B] = self._fwd_muse_cubo(B)
+                grafos[B] = g
+        finally:
+            _ca.DESDE_CERO = False
+        # Los buffers que el grafo usa (x cuantizada por forma, scratch del peso int8) viven en dicts que el resto del codigo vacia:
+        # se guardan aqui para que su memoria no se reutilice mientras existan los grafos.
+        self._muse_refs = (list(_gk._XBUF.values()), dict(_gk._WQ_SCRATCH))
+        self._muse_grafos = grafos
+
+    def _prefill_muse_grafo(self, input_ids: torch.Tensor) -> torch.Tensor:
+        n = input_ids.shape[1]
+        if self._muse_grafos is None:
+            try:
+                self._capturar_muse_grafos()
+            except (torch.OutOfMemoryError, RuntimeError) as e:
+                if "out of memory" not in str(e).lower():
+                    raise
+                # Sin sitio para los grafos (contexto grande en 16 GB): se sigue por el camino normal, sin grafo de prefill.
+                print(f"[!] Sin VRAM para los grafos del prefill ({str(e)[:80]}); prefill sin grafo.")
+                self._muse_cubos, self._muse_grafos, self._muse_hid, self._muse_refs = (), None, {}, None
+                torch.cuda.synchronize()
+                torch.cuda.empty_cache()
+                return None
+        B = next(c for c in self._muse_cubos if c >= n)
+        e = self.emb(input_ids.cpu() if self.emb_cpu else input_ids.to(self.dev))
+        self._muse_emb[:, :n].copy_(e, non_blocking=True)
+        if n < B:
+            self._muse_emb[:, n:B].zero_()
+        self.cache.reset()
+        self._muse_grafos[B].replay()
+        for c in self.cache.layers:
+            c.cumulative_length.fill_(n)
+        from nucleo.transformer.Code_Triton import gemm_xeiron as _gk
+        from nucleo.transformer.Code_Cpp.gemv_int8_dispatch import invalidar_cache_x
+        _gk._ULTIMA_X.clear()                  # el replay reescribio los buffers de x sin que lo sepa la cache por identidad
+        invalidar_cache_x()
+        cfg = self.m.config.get_text_config()
+        lg = self.m.lm_head(self._muse_hid[B][:, n - 1:n])[:, -1, :]
+        lg = torch.tanh(lg * cfg.output_multiplier / cfg.final_logit_softcapping) * cfg.final_logit_softcapping
+        return lg
+
     @property
     def soporta_prefijo(self) -> bool:
         return self._prefijo is not None
 
+    @torch.no_grad()
     def _prefill(self, input_ids: torch.Tensor, reutilizar: bool = False) -> torch.Tensor:
         n = input_ids.shape[1]
+        pm = self._prefijo if (self._sin_mascara_muse and reutilizar) else None      # prefijo en modelos con anillo (Muse)
+        ids_m = input_ids[0].tolist() if pm is not None else None
+        p_m = pm.abrir(ids_m) if pm is not None else 0
+        if self._muse_cubos and p_m == 0 and n <= self._muse_cubos[-1]:
+            if self._prefijo is not None and pm is None:
+                self._prefijo.invalidar()
+            lg = self._prefill_muse_grafo(input_ids)
+            if lg is not None:
+                if pm is not None:
+                    pm.guardar(n)
+                    pm.cerrar(ids_m)
+                return lg
         if self._prefill_cubos and not reutilizar and n <= self._prefill_cubos[-1]:
             if self._prefill_grafos is None:
                 self._capturar_prefill_grafos()
@@ -211,9 +351,9 @@ class DecodificadorGrafo:
         ids = input_ids[0].tolist() if pf is not None else None
         # prefijo ya procesado (K/V a 4 bits + estados GDN restaurados): solo se calculan los tokens nuevos
         p = pf.abrir(ids, False) if pf is not None else 0
-        if self._prefijo is not None and pf is None:
+        if self._prefijo is not None and pf is None and pm is None:
             self._prefijo.invalidar()               # un prefill sin reutilizacion deja un estado que el registro ya no describe
-        if p == 0:
+        if p == 0 and p_m == 0:
             self.cache.reset()
         if self.kv4:
             # prefill por trozos: la atencion de cada trozo lee el pasado cuantizado y escribe el suyo
@@ -241,15 +381,41 @@ class DecodificadorGrafo:
         # intermedios (W predecodificado + x cuantizada + activaciones). StaticCache + mascara causal => mismo resultado salvo
         # redondeo. XEIRON_PREFILL_TROZOS=0 vuelve a la pasada unica.
         paso = self.trozo if os.environ.get("XEIRON_PREFILL_TROZOS", "1") == "1" else n
-        for s in range(0, n, paso):
-            e = min(s + paso, n)
+        cortes = list(range(p_m, n, paso)) + [n]
+        if self._sin_mascara_muse and len(cortes) > 2 and cortes[-1] - cortes[-2] < 128 <= paso // 2:
+            # Un ultimo trozo de < 128 tokens no usa el GEMM int8 sino la ruta bf16, que reserva 507 MiB (gate+up densos): el A4-S a
+            # 100K se quedaba sin VRAM segun la longitud del prompt. Se le pasan tokens del trozo anterior.
+            cortes[-2] = n - 128
+        for s, e in zip(cortes[:-1], cortes[1:]):
+            if self._sin_mascara_muse and self.abortar is not None and self.abortar.is_set():
+                from nucleo.transformer.tools.prefijo_cache import PrefillInterrumpido
+                raise PrefillInterrumpido()
+            if pm is not None and s == cortes[-2] and s > p_m:
+                pm.guardar(s)                          # si cambia el final del prompt (o al capturar el grafo) solo se relee el ultimo trozo
             ids_t = input_ids[:, s:e]
             entrada = ({"inputs_embeds": self.emb(ids_t.cpu()).to(self.dev)} if self.emb_cpu
                        else {"input_ids": ids_t.to(self.dev)})
-            out = self.m(**entrada, past_key_values=self.cache,
-                         cache_position=torch.arange(s, e, device=self.dev), use_cache=True, logits_to_keep=1)
+            if self._sin_mascara_muse:
+                out = self.m(**entrada, cache=self.cache,
+                             position_ids=torch.arange(s, e, device=self.dev).unsqueeze(0),
+                             attention_mask={"full_attention": None, "sliding_attention": None},
+                             use_cache=True, logits_to_keep=1)
+            else:
+                out = self.m(**entrada, past_key_values=self.cache,
+                             cache_position=torch.arange(s, e, device=self.dev), use_cache=True, logits_to_keep=1)
         lg = out.logits[:, -1, :]
+        if pm is not None:
+            pm.guardar(n)
+            pm.cerrar(ids_m)
         del out, entrada
+        if self._sin_mascara_muse:
+            try:
+                from nucleo.transformer.Code_Triton import gemm_xeiron as _gk
+                _gk._WQ_SCRATCH.clear()
+                from nucleo.transformer import fusion_qwen3_te as _fq
+                _fq._SCRATCH.clear()      # peso bf16 de los prompts de < 128 tokens (507 MiB): no retenerlo
+            except Exception:
+                pass
         torch.cuda.empty_cache()              # como en kv4: el asignador retenia ~1 GB de bloques del prefill (desglose_vram 2026-11-27)
         return lg
 
@@ -260,7 +426,7 @@ class DecodificadorGrafo:
                 n_borradores=None, reutilizar: bool = False) -> torch.Tensor:
         """n_borradores: se ignora (misma firma que DecodificadorMTP.generar). on_token(id): callback opcional, llamado tras cada token nuevo -- para streaming en vivo
         (el bucle de decode ya es secuencial, decodificar y mostrar cada token no cuesta throughput).
-        reutilizar (solo kv4): aprovecha el prefijo del prompt anterior si el nuevo empieza igual (agentes que reenvian el historial)."""
+        reutilizar (kv4 y Muse): aprovecha el prefijo del prompt anterior si el nuevo empieza igual (agentes que reenvian el historial)."""
         n = input_ids.shape[1]
         if n + max_new_tokens > self.max_len:
             raise ValueError(f"prompt ({n}) + max_new_tokens ({max_new_tokens}) > max_len ({self.max_len})")

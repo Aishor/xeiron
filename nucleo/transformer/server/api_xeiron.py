@@ -20,11 +20,13 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Optional, List
+from typing import Any, Dict, Optional, List
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+
+from nucleo.transformer.server import perfiles
 
 router = APIRouter(prefix="/xeiron", tags=["xeiron"])
 
@@ -50,6 +52,21 @@ class LoadRequest(BaseModel):
     variant: Optional[str] = None      # normal | mtp | kv4 | mtp-kv4
     vision: Optional[str] = None       # off | demanda | residente
     ctx: Optional[int] = None
+    profile: Optional[str] = None      # perfil de la ficha (auto, rapido, contexto, imagenes, calidad o uno propio)
+    draft: Optional[str] = None        # borrador: si | no | auto
+    force: bool = False                # cargar aunque la cuenta diga que no cabe
+
+class FichaRequest(BaseModel):
+    """ajustes sustituye a los fijados a mano; los que falten (o valgan "auto") los decide el servidor al cargar."""
+    perfil: Optional[str] = None
+    ajustes: Optional[Dict[str, Any]] = None
+    guardar_como: Optional[str] = None
+    borrar_perfil: Optional[str] = None
+
+class RolesRequest(BaseModel):
+    """Modelo que responde a "xeiron-light" y a "xeiron-heavy". "" = automático."""
+    ligero: Optional[str] = None
+    pesado: Optional[str] = None
 
 class UnloadRequest(BaseModel):
     model_id: str
@@ -115,6 +132,76 @@ async def model_detail(model_id: str):
     }
 
 
+def _ficha(info) -> dict:
+    f = _manager.fichas.ficha(info.model_id)
+    ajustes = _manager.ajustes_de(info)
+    cap = info.capacidades
+    d = {"model_id": info.model_id, **f, "perfiles": _manager.fichas.perfiles(info.model_id), "efectivos": ajustes,
+         "servidor": perfiles.del_servidor(_manager.config),
+         "admite": {"vision": cap.vision, "borrador": cap.borrador, "kv4": cap.kv4, "ctx_max": cap.ctx_max},
+         "calibrado": cap.calibrado, "plan": _manager.plan_de(info, ajustes).a_dict(), "cargado": None}
+    cargado = _manager.get_loaded(info.model_id)
+    if cargado is not None:
+        d["cargado"] = {"ctx": cargado.ctx, "vision": cargado.vision_modo, "variant": cargado.variante,
+                        "vram_mb": round(cargado.vram_mb), "avisos": cargado.avisos, "al_dia": cargado.pedido == ajustes}
+    return d
+
+
+def _llm(model_id: str):
+    info = _manager.get_model_info(model_id)
+    if info is None or info.capacidades is None:
+        raise HTTPException(status_code=404, detail=f"Modelo no encontrado: {model_id}")
+    if info.model_type != "llm":
+        raise HTTPException(status_code=400, detail=f"{model_id} no es un modelo de texto: no tiene ficha de carga.")
+    return info
+
+
+@router.get("/ficha/{model_id}")
+def get_ficha(model_id: str):
+    """Preferencias de carga del modelo, sus perfiles y qué se cargaría AHORA con la memoria libre (plan)."""
+    return _ficha(_llm(model_id))
+
+
+@router.post("/ficha/{model_id}")
+def set_ficha(model_id: str, req: FichaRequest):
+    """Guarda la ficha. Se aplica en la próxima carga (o con /xeiron/load si ya está cargado)."""
+    info = _llm(model_id)
+    try:
+        _manager.fichas.guardar(info.model_id, req.perfil, req.ajustes, req.guardar_como, req.borrar_perfil)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _ficha(info)
+
+
+@router.post("/plan/{model_id}")
+def plan(model_id: str, req: FichaRequest):
+    """Qué se cargaría con estos ajustes, sin guardar ni cargar nada."""
+    info = _llm(model_id)
+    try:
+        aj = _manager.fichas.efectivos(info.model_id, perfiles.del_servidor(_manager.config),
+                                       perfiles.limpiar(req.ajustes, con_auto=True), req.perfil)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _manager.plan_de(info, aj).a_dict()
+
+
+@router.get("/roles")
+def get_roles():
+    """Modelos ligero y pesado: el elegido por el usuario y el que se usaría ahora."""
+    return {"elegidos": _manager.fichas.roles(), "en_uso": {r: _manager.modelo_de_rol(r) for r in perfiles.ROLES},
+            "alias": perfiles.ROLES}
+
+
+@router.post("/roles")
+def set_roles(req: RolesRequest):
+    cambios = {}
+    for rol, valor in (("ligero", req.ligero), ("pesado", req.pesado)):
+        if valor is not None:
+            cambios[rol] = _llm(valor).model_id if valor else ""
+    _manager.fichas.guardar_roles(cambios)
+    return get_roles()
+
+
 @router.post("/load")
 async def load_model(req: LoadRequest):
     """Carga un modelo LLM en VRAM. Solo para modelos de tipo 'llm'."""
@@ -122,18 +209,23 @@ async def load_model(req: LoadRequest):
     if info is None:
         raise HTTPException(status_code=404, detail=f"Modelo no encontrado: {req.model_id}")
 
-    op = dict(variante=req.variant, vision=req.vision, ctx=req.ctx)
-    if _manager.necesita_recarga(req.model_id, **op) and _queue is not None and _queue.ocupado(req.model_id):
+    op = dict(variante=req.variant, vision=req.vision, ctx=req.ctx, perfil=req.profile, borrador=req.draft)
+    try:
+        recarga = _manager.necesita_recarga(req.model_id, **op)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if recarga and _queue is not None and _queue.ocupado(req.model_id):
         raise HTTPException(status_code=409, detail="El modelo está generando: espera a que termine para cambiar sus opciones.")
     try:
-        loaded = await _manager.load_model(req.model_id, **op)
+        loaded = await _manager.load_model(req.model_id, **op, forzar=req.force, aplicar_ficha=True)
         return {
             "status": "loaded",
-            "model_id": req.model_id,
+            "model_id": loaded.info.model_id,
             "vram_mb": round(loaded.vram_mb, 1),
             "variant": loaded.variante,
             "vision": loaded.vision_modo,
             "ctx": loaded.ctx,
+            "avisos": loaded.avisos,
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -144,6 +236,8 @@ async def load_model(req: LoadRequest):
 @router.post("/unload")
 async def unload_model(req: UnloadRequest):
     """Descarga un modelo de VRAM para liberar recursos."""
+    if _manager.is_loaded(req.model_id) and _queue is not None and _queue.ocupado(req.model_id):
+        raise HTTPException(status_code=409, detail="El modelo está generando: espera a que termine para descargarlo.")
     success = await _manager.unload_model(req.model_id)
     if not success:
         raise HTTPException(status_code=404, detail=f"Modelo no está cargado: {req.model_id}")

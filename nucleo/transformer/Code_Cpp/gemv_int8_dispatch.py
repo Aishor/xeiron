@@ -91,6 +91,10 @@ def _usa_residuo(capa, bits: int) -> bool:
 
 # Bloques de tokens: 9..64 se sirven con los kernels de 16/32/64 filas (relleno con ceros). Ver gemv_int8_v2.cuh.
 BLOQUE_MAX = 64
+# Kernels anchos (1024 hilos, ver gemv_int8_v2.cuh) para T = 4, 8 y 16. Se decide al capturar el grafo; lo activa decode_dflash_muse.
+ANCHO = False
+# Kernels de 4 filas de salida por lectura de x (2b y 3b) tambien para T = 2..4: lo activa decode_mtp al capturar la verificacion.
+FILAS = False
 
 
 def _filas_kernel(T: int) -> int:
@@ -120,7 +124,13 @@ def intentar_gemv_int8(capa, x2d: torch.Tensor, out_dtype: torch.dtype = torch.f
         kq = _kernel("quant_x_had64_int8_256_res" if res else "quant_x_had64_int8_256")
     else:
         kq = _kernel("quant_x_int8_256_res" if res else "quant_x_int8_256")
-    kg = _kernel(("gemv_int8r_v2_%db_t%d" if res else "gemv_int8_v2_%db_t%d") % (bits, TK))
+    ancho = ANCHO and not res and TK in (4, 8, 16)
+    kg = _kernel(("gemv_int8r_v2_%db_t%d" if res else "gemv_int8w_v2_%db_t%d" if ancho else "gemv_int8_v2_%db_t%d") % (bits, TK))
+    filas = ((ancho or (FILAS and not res and TK in (2, 3, 4, 8, 16))) and bits in (2, 3) and capa.out_features % 4 == 0 and os.environ.get("XEIRON_GEMV_FILAS", "1") == "1")
+    if filas and bits == 2 and not ancho and TK < 4 and capa.in_features > capa.out_features:
+        filas = False           # 2b exacto con T = 2..3 y capa ancha (down_proj): el kernel de una fila es un 5-10 % mas rapido
+    if filas:
+        kg = _kernel(("gemv_int8f_v2_%db_t%d" if ancho else "gemv_int8fx_v2_%db_t%d") % (bits, TK))
     if kq is None or kg is None:
         return None
     dev = x2d.device
@@ -169,7 +179,13 @@ def intentar_gemv_int8(capa, x2d: torch.Tensor, out_dtype: torch.dtype = torch.f
     ag += [ctypes.c_float(s_lut), ctypes.c_void_p(out.data_ptr()), ctypes.c_int(IN), ctypes.c_int(OUT),
            ctypes.c_int(nsub_flags)]
     args = [_p(v) for v in ag]
-    launch_kernel(kg, (_grid(kg, args, bits, TK, IN, OUT, res), 1, 1), (256, 1, 1), args)
+    if filas:                      # warps persistentes: cada uno toma 4 filas
+        hilos = 256 if TK == 16 or (not ancho and IN > OUT) else 512
+        launch_kernel(kg, (max(1, min(_N_SM, (OUT // 4 + hilos // 32 - 1) // (hilos // 32))), 1, 1), (hilos, 1, 1), args)
+    elif ancho:
+        launch_kernel(kg, (max(1, min(_N_SM, (OUT + 31) // 32)), 1, 1), (1024, 1, 1), args)
+    else:
+        launch_kernel(kg, (_grid(kg, args, bits, TK, IN, OUT, res), 1, 1), (256, 1, 1), args)
     return out if TK == T else out[:T]
 
 

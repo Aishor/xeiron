@@ -752,8 +752,8 @@ def compilar_modelo_clifford_variante(
                  "attn.to_q": "attn_in", "attn.to_k": "attn_in", "attn.to_v": "attn_in", "attn.to_gate": "attn_in", "attn.to_out.0": "attn_out_in",
                  "ff.gate": "ffn_in", "ff.up": "ffn_in", "ff.down": "ffn_hid_in"}
     _RE_GRUPO = re.compile(r"^((?:layers|context_refiner|noise_refiner|transformer_blocks)\.\d+)\.(attention\.to_[qkv]|attention\.to_out\.0|feed_forward\.w[123]|attn\.to_(?:q|k|v|gate)|attn\.to_out\.0|ff\.(?:gate|up|down))\.weight$")
-    _RE_GRUPO_LLM = re.compile(r"^((?:model|language_model)\.layers\.\d+)\.(self_attn\.[qkvo]_proj|mlp\.(?:gate|up|down)_proj|linear_attn\.in_proj_(?:qkv|z|a|b)|linear_attn\.out_proj)\.weight$")
-    _GRUPO_LLM = {"self_attn.q_proj": "attn_in", "self_attn.k_proj": "attn_in", "self_attn.v_proj": "attn_in", "self_attn.o_proj": "attn_out_in",
+    _RE_GRUPO_LLM = re.compile(r"^((?:model\.language_model|model|language_model)\.layers\.\d+)\.(self_attn\.(?:[qkvo]|gate)_proj|mlp\.(?:gate|up|down)_proj|linear_attn\.in_proj_(?:qkv|z|a|b)|linear_attn\.out_proj)\.weight$")
+    _GRUPO_LLM = {"self_attn.q_proj": "attn_in", "self_attn.k_proj": "attn_in", "self_attn.v_proj": "attn_in", "self_attn.gate_proj": "attn_in", "self_attn.o_proj": "attn_out_in",
                   "mlp.gate_proj": "ffn_in", "mlp.up_proj": "ffn_in", "mlp.down_proj": "ffn_hid_in",
                   # Qwen3.5/3.8 hibrido (atencion lineal Gated DeltaNet): las 4 entradas comparten x; out_proj recibe la salida de la recurrencia
                   "linear_attn.in_proj_qkv": "attn_in", "linear_attn.in_proj_z": "attn_in", "linear_attn.in_proj_a": "attn_in",
@@ -763,6 +763,10 @@ def compilar_modelo_clifford_variante(
     _RE_GRUPO_VIS = re.compile(r"^(visual\.(?:blocks\.\d+|deepstack_merger_list\.\d+|merger))\.(attn\.qkv|attn\.proj|mlp\.linear_fc[12]|linear_fc[12])\.weight$")
     _GRUPO_VIS = {"attn.qkv": "attn_in", "attn.proj": "attn_out_in", "mlp.linear_fc1": "ffn_in", "mlp.linear_fc2": "ffn_hid_in",
                   "linear_fc1": "merger_fc1_in", "linear_fc2": "merger_fc2_in"}
+    # Torre de vision de Muse-Glimmer (vision_muse.py): q/k/v comparten la entrada; adaptador y proyeccion llevan su propio grupo.
+    _RE_GRUPO_VISM = re.compile(r"^(visual\.(?:layers\.\d+|adapter|head))\.(attn\.[qkv]_proj|attn\.proj|mlp\.fc[12]|fc[12]|projection)\.weight$")
+    _GRUPO_VISM = {"attn.q_proj": "attn_in", "attn.k_proj": "attn_in", "attn.v_proj": "attn_in", "attn.proj": "attn_out_in",
+                   "mlp.fc1": "ffn_in", "mlp.fc2": "ffn_hid_in", "fc1": "fc1_in", "fc2": "fc2_in", "projection": "projection_in"}
 
     # Codificador AFINADO GPTQ por planos (codec_afinado.py): H completa por bloque, un fichero <bloque>.pt por bloque
     # (capturar_activaciones_z_image.py --por-bloque). Se cachea el ultimo bloque leido (los tensores de un bloque van seguidos).
@@ -955,6 +959,8 @@ def compilar_modelo_clifford_variante(
                             _H_gptq = _gptq_h_de(_ml.group(1), _GRUPO_LLM[_ml.group(2)])
                         elif _mv:   # torre de vision de Qwen3-VL (capturar_h_vision.py)
                             _H_gptq = _gptq_h_de(_mv.group(1), _GRUPO_VIS[_mv.group(2)])
+                        elif _mvm := _RE_GRUPO_VISM.match(k):   # torre de vision de Muse-Glimmer
+                            _H_gptq = _gptq_h_de(_mvm.group(1), _GRUPO_VISM[_mvm.group(2)])
                         if _H_gptq is not None and _H_gptq.shape[0] != shape[1]:
                             _H_gptq = None
                     if _H_gptq is not None:

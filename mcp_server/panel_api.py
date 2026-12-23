@@ -237,9 +237,9 @@ def servidor_estado() -> dict:
 # clave -> (tipo, extra). int/float: (mín, máx); enum: valores
 ESPEC = {
     "XEIRON_HOST": ("enum", ["127.0.0.1", "0.0.0.0"]), "XEIRON_PORT": ("int", (1, 65535)),
-    "XEIRON_AUTO_LOAD": ("texto", None), "XEIRON_VARIANT": ("enum", ["normal", "mtp", "kv4", "mtp-kv4"]),
+    "XEIRON_AUTO_LOAD": ("texto", None), "XEIRON_VARIANT": ("enum", ["auto", "normal", "mtp", "kv4", "mtp-kv4", "dflash"]),
     "XEIRON_CTX": ("int", (1024, 262144)), "XEIRON_MTP_K": ("int", (0, 3)),
-    "XEIRON_VISION": ("enum", ["off", "demanda", "residente"]), "XEIRON_VISION_MAX_PX": ("int", (65536, 16777216)),
+    "XEIRON_VISION": ("enum", ["auto", "off", "demanda", "residente"]), "XEIRON_VISION_MAX_PX": ("int", (65536, 16777216)),
     "XEIRON_MAX_VRAM_GB": ("float", (1, 256)), "XEIRON_MAX_SEQ_LEN": ("int", (512, 262144)),
     "XEIRON_DEFAULT_MAX_TOKENS": ("int", (16, 65536)), "XEIRON_PREFIX_CACHE": ("bool", None),
     "XEIRON_THINKING": ("bool", None), "XEIRON_GEMM_INT8": ("bool", None), "XEIRON_FUSION_Q35": ("bool", None),

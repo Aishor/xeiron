@@ -20,6 +20,7 @@ The text encoder, VAE and scheduler come from the original model. Quality, speed
 | Model | Variants | File size | Served by the local server | Page |
 |---|---|---|---|---|
 | Qwen3.8-27B (text, MTP, vision) | `A3-S`, `A3-L`, `A3-G16`, `A4-S` | 11.78 to 14.83 GB | yes; MTP and KV4 only for this model | [Qwen3.8-27B](qwen3.8-27b.md) |
+| Muse-Glimmer-1.5-30B (text, vision, draft) | `A2-L`, `A3-S`, `A3-L`, `A4-S`, `A4-L` | 11.8 to 19.0 GB | yes; needs a newer `transformers` | [Local server](local-llm-server.md#muse-glimmer-15-30b) |
 | Qwen3-4B (Z-Image-Turbo text encoder) | `A3-S` to `A8-S` | see repository | run with `chat_qwen3_4b.bat` | [Text encoders](text-encoders.md) |
 | Qwen3-VL-4B (Krea-2-Turbo text encoder) | text only and `-VL-` (with vision) | see repository | not supported yet | [Text encoders](text-encoders.md) |
 
@@ -67,6 +68,7 @@ El codificador de texto, el VAE y el planificador (scheduler) provienen del mode
 | Modelo | Variantes | Tamaño de archivo | Servido por el servidor local | Página |
 |---|---|---|---|---|
 | Qwen3.8-27B (texto, MTP, visión) | `A3-S`, `A3-L`, `A3-G16`, `A4-S` | 11.78 a 14.83 GB | sí; MTP y KV4 solo para este modelo | [Qwen3.8-27B](qwen3.8-27b.md) |
+| Muse-Glimmer-1.5-30B (texto, visión, borrador) | `A2-L`, `A3-S`, `A3-L`, `A4-S`, `A4-L` | 11,8 a 19,0 GB | sí; necesita un `transformers` más nuevo | [Servidor local](local-llm-server.md#muse-glimmer-15-30b) |
 | Qwen3-4B (codificador de texto de Z-Image-Turbo) | `A3-S` a `A8-S` | ver repositorio | se ejecuta con `chat_qwen3_4b.bat` | [Codificadores de texto](text-encoders.md) |
 | Qwen3-VL-4B (codificador de texto de Krea-2-Turbo) | solo texto y `-VL-` (con visión) | ver repositorio | aún no compatible | [Codificadores de texto](text-encoders.md) |
 

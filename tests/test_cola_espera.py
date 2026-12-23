@@ -23,7 +23,7 @@ from nucleo.transformer.server.inference_queue import ColaLlena, InferenceQueue
 
 def _cola(**kw):
     """Cola con una generacion falsa: cada peticion espera a su evento y devuelve su nombre."""
-    mgr = SimpleNamespace(get_loaded=lambda m: object(), config=SimpleNamespace(thinking=False))
+    mgr = SimpleNamespace(get_loaded=lambda m: object(), get_model_info=lambda m: None, config=SimpleNamespace(thinking=False))
     cola = InferenceQueue(mgr, None, **kw)
     puertas, entradas = {}, []
 

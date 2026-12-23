@@ -21,16 +21,18 @@ cargado a la vez. El diseño lo declara explícitamente como restricción, no lo
 """
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import gc
 import json
+import os
 import re
 import sys
 import time
 import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, Dict, List, Any
+from typing import Optional, Dict, List, Any, Callable
 
 import torch
 
@@ -41,6 +43,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from nucleo.common.reader import XeironReader
+from nucleo.transformer.server import perfiles
 from nucleo.transformer.server.config import ServerConfig
 from nucleo.transformer.server.telemetry import TelemetryMonitor
 
@@ -70,7 +73,9 @@ class ModelInfo:
 
     # Partes opcionales dentro del mismo .xeiron (se activan o no al cargar)
     has_mtp: bool = False
+    has_dflash: bool = False
     has_vision: bool = False
+    capacidades: Any = None          # perfiles.Capacidades: tamaños por parte, para estimar la memoria
 
 
 @dataclass
@@ -85,7 +90,12 @@ class LoadedModel:
     variante: str = "normal"         # variante de decodificación realmente en uso (puede degradar la pedida)
     ctx: int = 0                     # contexto total (prompt + generación) reservado en la cache
     vision: Any = None               # VisionQwen35 (nucleo/transformer/vision_runtime.py) o None si está apagada
-    pedido: tuple = ()               # (variante, vision, ctx) con que se pidió: para saber si hay que recargar
+    pedido: dict = field(default_factory=dict)      # ajustes con que se pidió: para saber si hay que recargar
+    pensar: Optional[bool] = None    # razonamiento fijado en la ficha (None = el del servidor)
+    ocupa_mb: float = 0.0            # VRAM que dejó de estar libre al cargarlo (pesos, cache, grafos y contexto CUDA)
+    reservado_mb: float = 0.0        # torch.cuda.memory_reserved() justo después de cargar
+    plan: Any = None                 # perfiles.Plan elegido al cargar
+    avisos: List[str] = field(default_factory=list)
 
     @property
     def vision_modo(self) -> str:
@@ -127,6 +137,8 @@ def _clasificar_modelo(arch: Dict) -> str:
     if "causal" in transformer_cls or "causal" in model_type:
         return "llm"
     if "qwen" in model_type and "te" not in model_type:
+        return "llm"
+    if "muse_glimmer" in model_type:       # multimodal; su TOC no trae vocab_size en la raíz
         return "llm"
 
     # Detección de text encoder
@@ -348,6 +360,10 @@ class ModelManager:
         self.telemetry = telemetry
         self.registry: Dict[str, ModelInfo] = {}
         self.loaded: Dict[str, LoadedModel] = {}
+        self.fichas = perfiles.Fichas(Path(config.models_dir) / "fichas_modelos.json")
+
+        self._carga = asyncio.Lock()                            # una carga o cambio de modelo a la vez
+        self.ocupado: Callable[[str], bool] = lambda _id: False  # lo pone InferenceQueue: ¿está respondiendo?
 
         # Escanear modelos al inicio
         self._scan_models()
@@ -397,7 +413,7 @@ class ModelManager:
             model_type = _clasificar_modelo(arch)
             stem_lower = xeiron_path.stem.lower()
             if model_type == "unknown":
-                if "qwen" in stem_lower and "-te" not in stem_lower:
+                if ("qwen" in stem_lower or "muse-glimmer" in stem_lower) and "-te" not in stem_lower:
                     model_type = "llm"
                 elif any(kw in stem_lower for kw in ("turbo", "z-image", "krea", "minimax")):
                     if "-te" in stem_lower:
@@ -443,7 +459,7 @@ class ModelManager:
                         numel *= s
                     num_params += numel
 
-            return ModelInfo(
+            info = ModelInfo(
                 model_id=_normalizar_id_modelo(xeiron_path.name),
                 xeiron_path=xeiron_path,
                 file_size_bytes=xeiron_path.stat().st_size,
@@ -458,8 +474,16 @@ class ModelManager:
                 quality_report=quality,
                 has_embedded_config=has_embedded,
                 has_mtp=any(k.startswith("mtp.") for k in tensors),
+                has_dflash=any(k.startswith("dflash.") for k in tensors),
                 has_vision=any(k.startswith("visual.") for k in tensors) and bool((toc.get("cuantizacion") or {}).get("vision_integrada")),
             )
+            cfg_json = config_files.get("config.json")
+            try:
+                cfg_json = json.loads(cfg_json) if isinstance(cfg_json, (str, bytes)) else cfg_json
+            except ValueError:
+                cfg_json = None
+            info.capacidades = perfiles.capacidades(info, tensors, cfg_json if isinstance(cfg_json, dict) else None)
+            return info
         finally:
             reader.close()
 
@@ -482,7 +506,11 @@ class ModelManager:
         """
         if not model_id:
             return None
-        
+
+        rol = next((r for r, alias in perfiles.ROLES.items() if alias == model_id.lower().split(":")[0]), None)
+        if rol:
+            return self.registry.get(self.modelo_de_rol(rol) or "")
+
         # 1. Coincidencia directa
         if model_id in self.registry:
             return self.registry[model_id]
@@ -530,73 +558,157 @@ class ModelManager:
         """IDs de modelos actualmente cargados."""
         return list(self.loaded.keys())
 
-    def _config_carga(self, variante=None, vision=None, ctx=None) -> ServerConfig:
-        """Configuración de ESTA carga: la del servidor con lo que haya pedido el cliente por encima."""
-        cambios = {k: v for k, v in (("variante", variante), ("vision", vision), ("ctx", ctx)) if v is not None}
-        return dataclasses.replace(self.config, **cambios) if cambios else self.config
+    @staticmethod
+    def no_soportado(info: ModelInfo) -> str:
+        """Motivo por el que ESTE entorno de Python no sabe abrir el modelo ("" si sabe). launch_server.bat usa .venv, cuya
+        versión de transformers no trae Muse-Glimmer: sin esto se descargaba el modelo actual antes de fallar."""
+        tipo = getattr(info.capacidades, "arquitectura", "")
+        if not tipo:
+            return ""
+        try:
+            from transformers.models.auto.configuration_auto import CONFIG_MAPPING_NAMES
+        except ImportError:
+            return ""
+        if tipo in CONFIG_MAPPING_NAMES:
+            return ""
+        return (f"Este servidor no sabe abrir {info.model_id}: su versión de transformers no incluye '{tipo}'. "
+                "Arráncalo con launch_server_auto.bat.")
 
-    def necesita_recarga(self, model_id: str, variante=None, vision=None, ctx=None) -> bool:
+    def modelo_de_rol(self, rol: str) -> Optional[str]:
+        """Modelo elegido por el usuario para 'ligero' o 'pesado'. Sin elegir: el de menos y el de más peso entre los que
+        caben enteros en esta tarjeta con 16K de contexto y tienen una calidad mínima certificada."""
+        elegido = self.fichas.roles().get(rol)
+        if elegido in self.registry:
+            return elegido                                       # si este entorno no sabe abrirlo, load_model lo explica
+        total = self.telemetry.gpu_info().vram_total_mb * 0.975 or None      # el controlador se queda ~2,5 %
+        caben = [i for i in self.registry.values() if i.model_type == "llm" and i.capacidades is not None and not self.no_soportado(i) and
+                 perfiles.planificar(i.capacidades, {"ctx": min(16384, i.capacidades.ctx_max)}, total, self._reserva(i.capacidades)).cabe]
+        if not caben:
+            return None
+        caben = [i for i in caben if not i.sqnr_db_avg or i.sqnr_db_avg >= perfiles.SQNR_MINIMO_ROL] or caben
+        return (min if rol == "ligero" else max)(caben, key=lambda i: i.capacidades.pesos_mb).model_id
+
+    def ajustes_de(self, info: ModelInfo, variante=None, vision=None, ctx=None, perfil=None, borrador=None) -> Dict[str, Any]:
+        """Ajustes de ESTA carga: servidor < perfil de la ficha < ficha a mano < lo que pide la llamada. Lo ausente es automático."""
+        pide = perfiles.de_peticion(variante, vision, ctx)
+        pide.update(perfiles.limpiar({"borrador": borrador}, con_auto=True))
+        return self.fichas.efectivos(info.model_id, perfiles.del_servidor(self.config), pide, perfil)
+
+    def _libre_mb(self, descargando: bool) -> Optional[float]:
+        """VRAM libre real; descargando=True suma lo que este proceso soltaría al descargar sus modelos."""
+        gpu = self.telemetry.gpu_info()
+        if not gpu.vram_total_mb:
+            return None
+        propia = 0.0
+        if not (descargando and self.loaded) and torch.cuda.is_initialized():
+            # Tras la primera carga el contexto CUDA (~300 MiB, medido) y lo que guarda el asignador siguen ahí y se reutilizan
+            propia = 300.0 + (0.0 if self.loaded else torch.cuda.memory_reserved() / 2**20)
+        if descargando and self.loaded:                          # lo medido al cargar + lo que haya crecido desde entonces
+            propia = sum(m.ocupa_mb for m in self.loaded.values())
+            if torch.cuda.is_available():
+                propia += max(0.0, torch.cuda.memory_reserved() / 2**20 - max(m.reservado_mb for m in self.loaded.values()))
+        return min(gpu.vram_total_mb, gpu.vram_free_mb + propia)
+
+    def _reserva(self, cap) -> float:
+        # sin medidas de esa familia la estimación es más gruesa: se deja más margen
+        base = self.config.vram_reserva_mb
+        if base is None:
+            base = 768.0 if self.telemetry.lleva_pantalla() else 256.0
+        return base + (0.0 if cap.calibrado else 512.0)
+
+    def plan_de(self, info: ModelInfo, ajustes: Dict[str, Any], descargando: bool = True) -> perfiles.Plan:
+        cap = info.capacidades
+        plan = perfiles.planificar(cap, ajustes, self._libre_mb(descargando), self._reserva(cap))
+        motivo = self.no_soportado(info)
+        if motivo:
+            plan.cabe = False
+            plan.avisos.insert(0, motivo)
+        return plan
+
+    def necesita_recarga(self, model_id: str, **op) -> bool:
+        """¿Está cargado con ajustes distintos de los que saldrían ahora (ficha + lo pedido)?"""
         cargado = self.get_loaded(model_id)
-        if cargado is None or (variante is None and vision is None and ctx is None):
+        if cargado is None:
             return False
-        v, i, c = cargado.pedido
-        return (variante or v, vision or i, ctx or c) != cargado.pedido
+        nuevos = self.ajustes_de(cargado.info, **op)
+        # mismos valores, pero al cargar se redujeron por venir del servidor y ahora los pide el usuario
+        exige = getattr(cargado.plan, "reducido", False) and bool(cargado.pedido.blandos - nuevos.blandos)
+        return nuevos != cargado.pedido or exige
 
     async def load_model(self, model_id: str, variante: Optional[str] = None, vision: Optional[str] = None,
-                         ctx: Optional[int] = None) -> LoadedModel:
+                         ctx: Optional[int] = None, perfil: Optional[str] = None, borrador: Optional[str] = None,
+                         forzar: bool = False, aplicar_ficha: bool = False) -> LoadedModel:
+        """Carga (o devuelve) un modelo; ver _load_model. Las cargas van de una en una."""
+        async with self._carga:
+            return await self._load_model(model_id, variante, vision, ctx, perfil, borrador, forzar, aplicar_ficha)
+
+    async def _esperar_libre(self, model_id: str, limite_s: float = 1800.0) -> None:
+        """No se descarga un modelo a mitad de una respuesta: se espera a que acabe y se vacíe su cola."""
+        t0 = time.monotonic()
+        while self.ocupado(model_id):
+            if time.monotonic() - t0 > limite_s:
+                raise RuntimeError(f"{model_id} sigue ocupado tras {limite_s / 60:.0f} min: no se cambia de modelo.")
+            await asyncio.sleep(0.1)
+
+    async def _load_model(self, model_id, variante, vision, ctx, perfil, borrador, forzar, aplicar_ficha) -> LoadedModel:
         """
         Carga un modelo LLM .xeiron en VRAM.
 
-        Flujo:
-        1. Verifica que el modelo existe en el registro
-        2. Si ya está cargado, lo devuelve directamente
-        3. Verifica VRAM disponible
-        4. Si hay otro modelo grande cargado → lo descarga primero
-        5. Carga el modelo usando cargar_modelo_xeiron()
-        6. Crea DecodificadorGrafo
-        7. Registra en self.loaded
+        Los ajustes salen de la ficha del modelo y de lo que pida la llamada; lo que quede en automático lo decide
+        perfiles.planificar() con la memoria libre en ese momento. Si lo fijado a mano no cabe, ValueError con una
+        alternativa ANTES de descargar nada (forzar=True lo carga igual).
 
         LIMITACIÓN: Solo un modelo LLM grande a la vez en GPU de 16GB.
 
-        variante / vision / ctx: solo para esta carga (None = lo configurado en el servidor). Si el modelo ya está cargado con
-        otros valores, se recarga.
+        Si el modelo ya está cargado con otros valores, se recarga cuando la llamada trae opciones o aplicar_ficha=True.
         """
-        cfg = self._config_carga(variante, vision, ctx)         # valida antes de tocar nada
         info = self.get_model_info(model_id)
         if info is None:
             raise ValueError(f"Modelo no encontrado en el registro: {model_id}")
+        op = dict(variante=variante, vision=vision, ctx=ctx, perfil=perfil, borrador=borrador)
+        ajustes = self.ajustes_de(info, **op)                    # valida antes de tocar nada
 
         canonical_id = info.model_id
 
-        if self.necesita_recarga(canonical_id, variante, vision, ctx):
-            print(f"[*] {canonical_id} está cargado con otras opciones: se recarga.")
-            await self.unload_model(canonical_id)
+        recargar = (aplicar_ficha or any(v is not None for v in op.values())) and self.necesita_recarga(canonical_id, **op)
 
         # Ya cargado → devolver directamente
-        if canonical_id in self.loaded:
+        if canonical_id in self.loaded and not recargar:
             print(f"[*] Modelo {canonical_id} ya está cargado en VRAM.")
             return self.loaded[canonical_id]
         if info.model_type != "llm":
             raise ValueError(f"Solo se pueden cargar modelos LLM directamente. "
                              f"{model_id} es de tipo '{info.model_type}'.")
 
-        # Estimar VRAM requerida (bytes del .xeiron + overhead de KV-cache ~1-2GB)
-        vram_requerida_gb = (info.file_size_bytes / (1024**3)) + 1.5
-        vram_libre = self.telemetry.vram_libre_gb()
+        motivo = self.no_soportado(info)
+        if motivo:
+            raise ValueError(motivo)
 
-        # Si no cabe Y hay otro modelo cargado → descargar el otro
-        if vram_libre < vram_requerida_gb and self.loaded:
+        # Decidir con la memoria libre. Los otros modelos solo se descargan si al hacerlo cabe algo mejor.
+        plan = self.plan_de(info, ajustes, descargando=True)
+        if not plan.cabe:
+            mensaje = (" ".join(plan.avisos) + " " + perfiles.alternativa(
+                info.capacidades, self._libre_mb(True), self._reserva(info.capacidades)))
+            if info.capacidades.calibrado and not forzar:
+                raise ValueError(mensaje)
+            print(f"[!] {mensaje} Se carga igualmente.")
+        sin_descargar = self.plan_de(info, ajustes, descargando=False)
+        if recargar or (self.loaded and not (sin_descargar.cabe and sin_descargar.a_dict() == plan.a_dict() | {
+                "presupuesto_mb": round(sin_descargar.presupuesto_mb)})):
+            while any(self.ocupado(i) for i in self.loaded):     # todos libres antes de descargar ninguno
+                for cargado_id in list(self.loaded.keys()):
+                    await self._esperar_libre(cargado_id)
             for cargado_id in list(self.loaded.keys()):
                 print(f"[*] Descargando modelo {cargado_id} para liberar VRAM...")
                 await self.unload_model(cargado_id)
-
-        # Verificar de nuevo tras descargar
-        vram_libre = self.telemetry.vram_libre_gb()
-        if vram_libre < vram_requerida_gb * 0.7:  # Margen del 30%
-            print(f"[!] VRAM insuficiente: {vram_libre:.1f} GB libre, "
-                  f"modelo necesita ~{vram_requerida_gb:.1f} GB")
-            # Continuamos igualmente — el sistema operativo puede usar swap,
-            # o el modelo puede caber con streaming de capas
+            if not ("ctx" in ajustes and plan.cabe):             # la cuenta buena es con la memoria ya liberada
+                plan = self.plan_de(info, ajustes, descargando=False)
+        for a in plan.avisos:
+            print(f"[!] {a}")
+        cfg = dataclasses.replace(self.config, ctx=plan.ctx, vision=plan.vision, variante=perfiles.variante_de(
+            plan.borrador, plan.kv4, "muse" in info.model_id.lower()))
+        print(f"[*] Memoria: ~{plan.estimado_mb / 1024:.1f} GB estimados de {plan.presupuesto_mb / 1024:.1f} GB utilizables → "
+              f"contexto {plan.ctx}, visión {plan.vision}, variante {cfg.variante}")
 
         print(f"\n{'='*80}")
         print(f"[*] CARGANDO MODELO: {model_id}")
@@ -607,6 +719,7 @@ class ModelManager:
         print(f"{'='*80}")
 
         t0 = time.perf_counter()
+        libre_antes = self._libre_mb(descargando=False) or 0.0
         tokenizer, model, base_model_path = self._load_llm(info)
         elapsed = time.perf_counter() - t0
 
@@ -614,10 +727,21 @@ class ModelManager:
         decoder = None
         variante, ctx = "normal", cfg.max_seq_len
         # La visión se conecta ANTES de crear el decodificador: los CUDA Graphs capturan su tabla de posiciones
-        torre = self._crear_vision(info, model, cfg)
+        torre = self._crear_vision(info, model, cfg, tokenizer)
         if torch.cuda.is_available():
             try:
-                decoder, variante, ctx = self._crear_decodificador(info, model, base_model_path, cfg)
+                try:
+                    decoder, variante, ctx = self._crear_decodificador(info, model, base_model_path, cfg)
+                except torch.cuda.OutOfMemoryError:
+                    if ("ctx" in ajustes and "ctx" not in ajustes.blandos) or cfg.ctx <= 4096:
+                        raise
+                if decoder is None:                              # fuera del except: la excepción retiene los tensores
+                    gc.collect()
+                    torch.cuda.empty_cache()
+                    cfg = dataclasses.replace(cfg, ctx=max(4096, cfg.ctx // 4))
+                    plan.avisos.append(f"Falta de memoria con {plan.ctx} tokens de contexto: se ha reintentado con {cfg.ctx}.")
+                    print(f"[!] {plan.avisos[-1]}")
+                    decoder, variante, ctx = self._crear_decodificador(info, model, base_model_path, cfg)
                 print(f"[OK] Decodificador '{variante}' listo (contexto {ctx} tokens).")
                 self._calentar(decoder, tokenizer)
             except Exception as e:
@@ -627,6 +751,11 @@ class ModelManager:
         # Registrar VRAM usada
         gpu_info = self.telemetry.gpu_info()
         vram_usado = gpu_info.vram_used_mb
+        if gpu_info.vram_total_mb and gpu_info.vram_free_mb < 200:
+            # Windows no da error: pasa a memoria compartida y va 10-40 veces más lento
+            plan.avisos.append("La tarjeta ha quedado llena: puede desbordar a la memoria del sistema y ir muy lento. "
+                               "Baja el contexto o quita visión/borrador.")
+            print(f"[!] {plan.avisos[-1]}")
 
         loaded = LoadedModel(
             info=info,
@@ -638,7 +767,12 @@ class ModelManager:
             variante=variante,
             ctx=ctx,
             vision=torre,
-            pedido=(cfg.variante, cfg.vision, cfg.ctx),
+            pedido=ajustes,
+            pensar={"si": True, "no": False}.get(ajustes.get("razonamiento")),
+            plan=plan,
+            ocupa_mb=max(0.0, libre_antes - gpu_info.vram_free_mb),
+            reservado_mb=torch.cuda.memory_reserved() / 2**20 if torch.cuda.is_available() else 0.0,
+            avisos=plan.avisos,
         )
         self.loaded[canonical_id] = loaded
 
@@ -695,7 +829,7 @@ class ModelManager:
         kv4 = cfg.usa_kv4 and "qwen3.8-27b" in info.model_id.lower()
         return cfg.ctx or (65536 if kv4 else cfg.max_seq_len)
 
-    def _crear_vision(self, info: ModelInfo, modelo, cfg: ServerConfig):
+    def _crear_vision(self, info: ModelInfo, modelo, cfg: ServerConfig, tokenizer=None):
         """Torre de visión del propio .xeiron si se ha pedido; None si está apagada o el fichero no la lleva."""
         if cfg.vision == "off":
             if info.has_vision:
@@ -704,9 +838,10 @@ class ModelManager:
         if not info.has_vision:
             print(f"[!] {info.model_id} no lleva torre de visión: sigue solo con texto.")
             return None
-        from nucleo.transformer.vision_runtime import VisionQwen35
+        from nucleo.transformer.vision_runtime import VisionMuse, VisionQwen35
         t0 = time.perf_counter()
-        v = VisionQwen35(modelo, str(info.xeiron_path), self._ctx_de(info, cfg), cfg.vision, cfg.vision_max_px)
+        resto = (str(info.xeiron_path), self._ctx_de(info, cfg), cfg.vision, cfg.vision_max_px)
+        v = VisionMuse(modelo, tokenizer, *resto) if "muse" in info.model_id.lower() else VisionQwen35(modelo, *resto)
         print(f"[OK] Visión activada en modo '{cfg.vision}' ({time.perf_counter() - t0:.1f}s).")
         return v
 
@@ -723,6 +858,17 @@ class ModelManager:
             print(f"[!] Variante '{cfg.variante}' solo está validada para Qwen3.8-27B; {info.model_id} usa 'normal'.")
             kv4 = mtp = False
         ctx = self._ctx_de(info, cfg)
+        if cfg.variante == "dflash":
+            if "muse" in info.model_id.lower():
+                borrador = os.environ.get("XEIRON_DFLASH_DRAFT") or (str(info.xeiron_path) if info.has_dflash else None) or next(
+                    (str(p) for p in sorted((Path(info.xeiron_path).parent / "dflash2").glob("*_3b.xeiron"))), None)
+                if borrador and Path(borrador).is_file():
+                    from nucleo.transformer.tools.decode_dflash_muse import DecodificadorDFlashMuse
+                    print(f"[*] Borrador DFlash-2: {borrador}")
+                    return DecodificadorDFlashMuse(modelo, borrador, max_len=ctx), "dflash", ctx
+                print("[!] Sin borrador DFlash-2 (XEIRON_DFLASH_DRAFT o <modelo>/dflash2/*_3b.xeiron); se sigue sin especulacion.")
+            else:
+                print(f"[!] Variante 'dflash' solo existe para Muse-Glimmer; {info.model_id} usa 'normal'.")
         ruta_mtp = None
         if mtp:
             try:
@@ -783,7 +929,7 @@ class ModelManager:
         """Tampones de los kernels que viven en los módulos y apuntan a tensores del modelo descargado. Solo con todo descargado:
         los CUDA Graphs de un modelo vivo tienen capturadas esas direcciones."""
         for modulo, nombres in (("nucleo.transformer.Code_Cpp.gemv_int8_dispatch", ("_XBUF", "_ULTIMA_X")),
-                                ("nucleo.transformer.Code_Triton.gemm_xeiron", ("_XBUF", "_ULTIMA_X", "_WQ_SCRATCH")),
+                                ("nucleo.transformer.Code_Triton.gemm_xeiron", ("_XBUF", "_ULTIMA_X", "_WQ_SCRATCH", "_CAT_CACHE")),
                                 ("nucleo.transformer.Code_Triton.dequantizer", ("_ROTACION_PREVIA",))):
             m = sys.modules.get(modulo)
             for n in nombres:

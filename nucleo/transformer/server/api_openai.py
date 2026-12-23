@@ -143,7 +143,7 @@ def _contenido_con_imagenes(content) -> Union[str, List[Dict[str, Any]]]:
 def _escapar_hueco(content):
     """Un texto que contenga el token de imagen tal cual (código fuente, p. ej.) no debe contar como hueco de imagen."""
     if isinstance(content, str):
-        return content.replace("<|image_pad|>", "<| image_pad |>")
+        return content.replace("<|image_pad|>", "<| image_pad |>").replace("<|patch|>", "<| patch |>")
     return [{**p, "text": _escapar_hueco(p["text"])} if "text" in p else p for p in content]
 
 
@@ -188,6 +188,10 @@ def _normalizar_mensajes(msgs: List[ChatMessage], vision: bool = False) -> List[
                 llamadas.append({"id": c.get("id") if isinstance(c, dict) else None, "type": "function",
                                  "function": {"name": f.get("name", ""), "arguments": _argumentos_dict(f.get("arguments"))}})
             msg["tool_calls"] = llamadas
+        if rol == "tool":                    # la plantilla de Muse exige saber a que llamada responde (la de Qwen lo ignora)
+            for campo in ("tool_call_id", "name"):
+                if getattr(m, campo, None):
+                    msg[campo] = getattr(m, campo)
         salida.append(msg)
     if any(sistema):
         salida.insert(0, {"role": "system", "content": "\n\n".join(s for s in sistema if s)})

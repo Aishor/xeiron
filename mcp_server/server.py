@@ -45,6 +45,7 @@ import functools
 import logging
 import re
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Optional
@@ -584,6 +585,35 @@ def xeiron_tarea(
 
 
 @mcp.tool()
+def xeiron_refinar(instruccion: str, archivos: list[str], salida: str = "", max_tokens: int = 4096) -> str:
+    """
+    Trabajo en dos pasadas con dos modelos locales: el LIGERO escribe un borrador y el PESADO lo revisa contra los
+    mismos archivos y entrega la versión final. El servidor cambia de modelo solo (~25-45 s por cambio) y deja cargado
+    el pesado. Los modelos se eligen en el panel (Modelos → ligero y pesado).
+
+    Args:
+        instruccion: qué hay que hacer con los archivos
+        archivos: rutas de archivos de texto (deben caber también en el contexto del modelo pesado, que es menor)
+        salida: opcional, archivo NUEVO donde guardar la versión final
+        max_tokens: máximo de tokens de cada pasada
+    """
+    if salida and (Path(salida) if Path(salida).is_absolute() else _ROOT / salida).exists():
+        return f"Error: {salida} ya existe; elige otro nombre (no se sobrescribe)."
+    with tempfile.TemporaryDirectory() as tmp:
+        borrador = Path(tmp) / "borrador.md"
+        r = xeiron_tarea(instruccion, archivos, salida=str(borrador), max_tokens=max_tokens, model="xeiron-light")
+        if r.startswith("Error") or not borrador.is_file():
+            return f"Falló el borrador del modelo ligero. {r}"
+        final = xeiron_tarea(
+            "Revisa borrador.md, escrito por otro modelo para este encargo:\n" + instruccion +
+            "\n\nCorrige lo que no cuadre con los demás archivos, completa lo que falte y devuelve SOLO la versión final completa.",
+            [*archivos, str(borrador)], salida=salida, max_tokens=max_tokens, model="xeiron-heavy")
+        if final.startswith("Error"):
+            return f"Falló la revisión del modelo pesado: {final}\n\nBorrador del ligero, sin revisar:\n{borrador.read_text(encoding='utf-8')}"
+        return final
+
+
+@mcp.tool()
 def xeiron_model_info(model: str) -> str:
     """
     Muestra información detallada de un modelo .xeiron, incluyendo su
@@ -622,17 +652,19 @@ def xeiron_model_info(model: str) -> str:
 
 
 @mcp.tool()
-def xeiron_load_model(model: str, variant: str = "", vision: str = "", ctx: int = 0) -> str:
+def xeiron_load_model(model: str, variant: str = "", vision: str = "", ctx: int = 0, perfil: str = "") -> str:
     """
     Carga un modelo LLM en VRAM (la carga en frío del 27B tarda ~35 s). Si ya está cargado con otras
-    opciones, lo recarga (~25-45 s). Lo que dejes vacío usa los valores del servidor.
+    opciones, lo recarga (~25-45 s). Lo que dejes vacío sale de la ficha del modelo (panel → Modelos → Ajustes)
+    o, si está en automático, lo elige el servidor según la memoria libre de la tarjeta.
 
     Args:
-        model: ID del modelo (ver xeiron_list_models)
+        model: ID del modelo (ver xeiron_list_models), o xeiron-light / xeiron-heavy
+        perfil: auto | rapido | contexto | imagenes | calidad, o un perfil propio del usuario
         variant: normal | kv4 (MTP desconectada) · mtp | mtp-kv4 (MTP conectada; defecto del servidor)
         vision: off (defecto, la torre no ocupa VRAM) | demanda (pesos en RAM, suben a la GPU solo al
             codificar una imagen; recomendada) | residente (siempre en GPU, ~240 MiB fijos más)
-        ctx: contexto en tokens (0 = el del servidor). Con visión residente y ctx grande la VRAM va muy justa
+        ctx: contexto en tokens (0 = automático). Con visión residente y ctx grande la VRAM va muy justa
             en G16 y A3-L; A4-S solo cabe con ctx ~8192 en 16 GB
     """
     cuerpo: dict = {"model_id": model}
@@ -642,6 +674,8 @@ def xeiron_load_model(model: str, variant: str = "", vision: str = "", ctx: int 
         cuerpo["vision"] = vision
     if ctx:
         cuerpo["ctx"] = ctx
+    if perfil:
+        cuerpo["profile"] = perfil
     fallo = _asegurar_servidor()
     if fallo:
         return f"Error: {fallo}"
@@ -650,12 +684,12 @@ def xeiron_load_model(model: str, variant: str = "", vision: str = "", ctx: int 
         e = result["error"]
         if e.startswith("HTTP 409"):
             e += " (el modelo está generando: espera a que termine para cambiar sus opciones)"
-        elif e.startswith("HTTP 400"):
-            e += " (valor no válido: variant = normal|kv4|mtp|mtp-kv4; vision = off|demanda|residente)"
+        elif e.startswith("HTTP 400") and "No cabe" not in e:
+            e += " (valor no válido: variant = normal|kv4|mtp|mtp-kv4|dflash; vision = off|demanda|residente)"
         return f"Error: {e}"
     return (f"Cargado {result.get('model_id', model)} ({result.get('vram_mb', 0):.0f} MB VRAM) │ "
             f"variante: {result.get('variant', '?')} │ visión: {result.get('vision', 'off')} │ "
-            f"ctx: {result.get('ctx', '?')}")
+            f"ctx: {result.get('ctx', '?')}" + "".join(f"\nAVISO: {a}" for a in result.get("avisos") or []))
 
 
 @mcp.tool()

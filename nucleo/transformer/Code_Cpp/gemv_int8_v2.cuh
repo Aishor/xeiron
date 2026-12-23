@@ -113,7 +113,7 @@ extern "C" __global__ void quant_x_had64_int8_256_res(const uint16_t* __restrict
 
 // Cuerpo comun: BITS 3 o 4, T tokens. Los 8 u32 de pesos int8 (w[]) se calculan una vez por lane e
 // iteracion y se reutilizan para cada token.
-template <int BITS, int T, int RES>
+template <int BITS, int T, int RES, int CENTRO = 0>
 __device__ __forceinline__ void gemv_cuerpo(const int8_t* __restrict__ xq, const float* __restrict__ xs,
                                             const float* __restrict__ xsum, const uint8_t* __restrict__ packed,
                                             const uint16_t* __restrict__ centers, const uint16_t* __restrict__ gravity,
@@ -217,7 +217,8 @@ __device__ __forceinline__ void gemv_cuerpo(const int8_t* __restrict__ xq, const
                 int subi = 16;
                 if (NSUB > 0) subi = ((__ldg(sub + blk * 4 + (sb >> 1)) >> ((sb & 1) * 4)) & 0xF) + 1;
                 const float gs = s_lut * f16f(__ldg(gravity + blk)) * 0.0625f;
-                const float cen = f16f(__ldg(centers + blk)) * center_mask;
+                const float cen = CENTRO ? 0.0f : f16f(__ldg(centers + blk)) * center_mask;
+                const float gsb = gs * (float) subi;
 
                 #pragma unroll
                 for (int t = 0; t < T; ++t) {
@@ -228,7 +229,7 @@ __device__ __forceinline__ void gemv_cuerpo(const int8_t* __restrict__ xq, const
                     d = __dp4a((int) w[2], (int) xa.z, d); d = __dp4a((int) w[3], (int) xa.w, d);
                     d = __dp4a((int) w[4], (int) xb.x, d); d = __dp4a((int) w[5], (int) xb.y, d);
                     d = __dp4a((int) w[6], (int) xb.z, d); d = __dp4a((int) w[7], (int) xb.w, d);
-                    const float dx = __ldg(xs + (t * nblk + j) * 8 + sb), sx = __ldg(xsum + t * nblk + j);   // escala de x por lane (grupo de 32)
+                    const float dx = __ldg(xs + (t * nblk + j) * 8 + sb);   // escala de x por lane (grupo de 32)
                     float df = (float) d;
                     if (RES) {
                         // segundo plano (residuo) en xq + T*IN: d_total = d + d_res / 254
@@ -241,9 +242,20 @@ __device__ __forceinline__ void gemv_cuerpo(const int8_t* __restrict__ xq, const
                         e = __dp4a((int) w[6], (int) rb2.z, e); e = __dp4a((int) w[7], (int) rb2.w, e);
                         df = fmaf((float) e, 1.0f / 254.0f, df);
                     }
-                    acc[t] = fmaf(df * (float) subi, dx * gs, acc[t]);
-                    acc[t] = fmaf(cen, sx, acc[t]);
+                    if (CENTRO) {
+                        acc[t] = fmaf(df * gsb, dx, acc[t]);
+                    } else {
+                        acc[t] = fmaf(df * (float) subi, dx * gs, acc[t]);
+                        acc[t] = fmaf(cen, __ldg(xsum + t * nblk + j), acc[t]);
+                    }
                 }
+            }
+        }
+        if (CENTRO) {       // el termino del centro, en una pasada aparte sobre los bloques de la fila
+            for (int j = lane; j < nblk; j += 32) {
+                const float cen = f16f(__ldg(centers + rb + j));
+                #pragma unroll
+                for (int t = 0; t < T; ++t) acc[t] = fmaf(cen, __ldg(xsum + t * nblk + j), acc[t]);
             }
         }
         #pragma unroll
@@ -313,6 +325,134 @@ __device__ __forceinline__ void construir_lut_8b(uint32_t* lut, const int8_t* __
     UN_KERNEL(PRE, 6, T, RES, uint16_t, 4096, construir_lut_puntos_u16(lut, tabla, 4096)) \
     UN_KERNEL(PRE, 8, T, RES, uint32_t, 256, construir_lut_8b(lut, tabla))
 #define KERNELS_T(T) KERNELS_BITS(gemv_int8_v2, T, 0) KERNELS_BITS(gemv_int8r_v2, T, 1)
+
+// Variantes anchas (gemv_int8w_v2_*): 1024 hilos por bloque y el centro fuera del bucle. Con T = 4..16 son un 22-25 % mas rapidas en la
+// 5070 Ti (experimentos/muse_dflash/variantes_gemv16.py). Las usa la verificacion especulativa de decode_dflash_muse.
+#define UN_ANCHO(B, T, LUTT, LUTN, CONSTR) \
+    extern "C" __global__ void __launch_bounds__(1024) gemv_int8w_v2_##B##b_t##T(ARGS_GEMV) \
+    { __shared__ LUTT lut[LUTN]; CONSTR; gemv_cuerpo<B, T, 0, 1>(PASA_GEMV); }
+#define KERNELS_ANCHOS(T) \
+    UN_ANCHO(2, T, uint32_t, 256, construir_lut_2b(lut, tabla)) \
+    UN_ANCHO(3, T, uint32_t, 4096, construir_lut_3b(lut, tabla)) \
+    UN_ANCHO(4, T, uint16_t, 256, construir_lut_puntos_u16(lut, tabla, 256)) \
+    UN_ANCHO(5, T, uint16_t, 1024, construir_lut_puntos_u16(lut, tabla, 1024)) \
+    UN_ANCHO(6, T, uint16_t, 4096, construir_lut_puntos_u16(lut, tabla, 4096)) \
+    UN_ANCHO(8, T, uint32_t, 256, construir_lut_8b(lut, tabla))
+KERNELS_ANCHOS(4)
+KERNELS_ANCHOS(8)
+KERNELS_ANCHOS(16)
+
+// 2b y 3b con R = 4 filas de salida a la vez (gemv_int8f_v2_*): cada lectura de x (32 B por vector) sirve a 4 filas, no a una. Con 16
+// vectores el MLP de Muse baja de 0,246 a 0,118 ms (experimentos/muse_dflash/variantes_filas.py). OUT debe ser multiplo de 4.
+
+template <int BITS, int T, int R, int EXACTO = 0>
+__device__ __forceinline__ void gemv_filas(ARGS_GEMV)
+{
+    __shared__ uint32_t lut[BITS == 2 ? 256 : 4096];
+    if (BITS == 2) construir_lut_2b(lut, tabla); else construir_lut_3b(lut, tabla);
+    const int nsub = NSUB & 0xFF;
+    const bool out_bf16 = (NSUB & 0x100) != 0;
+    const int lane = threadIdx.x & 31, g = lane >> 3, sb = lane & 7, nblk = IN >> 8;
+    const int warps_total = gridDim.x * (blockDim.x >> 5);
+    for (int row0 = (blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5)) * R; row0 < OUT; row0 += warps_total * R) {
+        float acc[R][T];
+        #pragma unroll
+        for (int r = 0; r < R; ++r)
+            #pragma unroll
+            for (int t = 0; t < T; ++t) acc[r][t] = 0.0f;
+        for (int j = g; j < nblk; j += 4) {
+            uint32_t w[R][8];
+            float gs[R], cen[R], sc[R];      // escala, centro (solo lane sb == 0) y sub-bloques
+            #pragma unroll
+            for (int r = 0; r < R; ++r) {
+                const size_t blk = (size_t) (row0 + r) * nblk + j;
+                if (BITS == 2) {
+                    const uint2 pw = __ldg(reinterpret_cast<const uint2*>(packed) + blk * 8 + sb);
+                    #pragma unroll
+                    for (int k = 0; k < 4; ++k) { w[r][k] = lut[(pw.x >> (8 * k)) & 0xFF]; w[r][4 + k] = lut[(pw.y >> (8 * k)) & 0xFF]; }
+                } else {
+                    const uint32_t* p = reinterpret_cast<const uint32_t*>(packed) + blk * 24 + sb * 3;
+                    const uint32_t w0 = __ldg(p), w1 = __ldg(p + 1), w2 = __ldg(p + 2);
+                    const uint32_t v0 = __byte_perm(w0, 0, 0x0012), v1 = __byte_perm(w0, w1, 0x0345);
+                    const uint32_t v2 = __byte_perm(w1, w2, 0x0234), v3 = __byte_perm(w2, 0, 0x0123);
+                    w[r][0] = lut[(v0 >> 12) & 0xFFF]; w[r][1] = lut[v0 & 0xFFF];
+                    w[r][2] = lut[(v1 >> 12) & 0xFFF]; w[r][3] = lut[v1 & 0xFFF];
+                    w[r][4] = lut[(v2 >> 12) & 0xFFF]; w[r][5] = lut[v2 & 0xFFF];
+                    w[r][6] = lut[(v3 >> 12) & 0xFFF]; w[r][7] = lut[v3 & 0xFFF];
+                }
+                const int subi = nsub > 0 ? ((__ldg(sub + blk * 4 + (sb >> 1)) >> ((sb & 1) * 4)) & 0xF) + 1 : 16;
+                gs[r] = s_lut * f16f(__ldg(gravity + blk)) * 0.0625f;
+                cen[r] = EXACTO && sb == 0 ? f16f(__ldg(centers + blk)) : 0.0f;
+                sc[r] = (float) subi;
+            }
+            #pragma unroll
+            for (int t = 0; t < T; ++t) {
+                const uint4* px = reinterpret_cast<const uint4*>(xq + (size_t) t * IN + j * 256 + sb * 32);
+                const uint4 xa = __ldg(px), xb = __ldg(px + 1);
+                const float dx = __ldg(xs + (t * nblk + j) * 8 + sb);
+                #pragma unroll
+                for (int r = 0; r < R; ++r) {
+                    int d = 0;
+                    d = __dp4a((int) w[r][0], (int) xa.x, d); d = __dp4a((int) w[r][1], (int) xa.y, d);
+                    d = __dp4a((int) w[r][2], (int) xa.z, d); d = __dp4a((int) w[r][3], (int) xa.w, d);
+                    d = __dp4a((int) w[r][4], (int) xb.x, d); d = __dp4a((int) w[r][5], (int) xb.y, d);
+                    d = __dp4a((int) w[r][6], (int) xb.z, d); d = __dp4a((int) w[r][7], (int) xb.w, d);
+                    if (EXACTO) {   // mismo orden que gemv_cuerpo con CENTRO = 0: resultado identico bit a bit (MTP)
+                        acc[r][t] = fmaf((float) d * sc[r], dx * gs[r], acc[r][t]);
+                        acc[r][t] = fmaf(cen[r], __ldg(xsum + t * nblk + j), acc[r][t]);
+                    } else {        // mismo orden que los kernels anchos (CENTRO = 1): el centro va aparte
+                        acc[r][t] = fmaf((float) d * (gs[r] * sc[r]), dx, acc[r][t]);
+                    }
+                }
+            }
+        }
+        #pragma unroll
+        for (int r = 0; r < R; ++r) {
+            if (!EXACTO) {
+                const size_t rb = (size_t) (row0 + r) * nblk;
+                for (int j = lane; j < nblk; j += 32) {
+                    const float c = f16f(__ldg(centers + rb + j));
+                    #pragma unroll
+                    for (int t = 0; t < T; ++t) acc[r][t] = fmaf(c, __ldg(xsum + t * nblk + j), acc[r][t]);
+                }
+            }
+            #pragma unroll
+            for (int t = 0; t < T; ++t) {
+                float a = acc[r][t];
+                for (int o = 16; o > 0; o >>= 1) a += __shfl_xor_sync(0xffffffffu, a, o);
+                if (lane == 0) {
+                    if (out_bf16) reinterpret_cast<uint16_t*>(out)[(size_t) t * OUT + row0 + r] = f32_to_bf16(a);
+                    else reinterpret_cast<float*>(out)[(size_t) t * OUT + row0 + r] = a;
+                }
+            }
+        }
+    }
+}
+
+#define UN_FILAS(B, T, H) \
+    extern "C" __global__ void __launch_bounds__(H) gemv_int8f_v2_##B##b_t##T(ARGS_GEMV) \
+    { gemv_filas<B, T, 4>(xq, xs, xsum, packed, centers, gravity, sub, tabla, s_lut, out, IN, OUT, NSUB); }
+UN_FILAS(2, 4, 512)
+UN_FILAS(2, 8, 512)
+UN_FILAS(2, 16, 256)
+UN_FILAS(3, 4, 512)
+UN_FILAS(3, 8, 512)
+UN_FILAS(3, 16, 256)
+// exactos (mismo redondeo que gemv_int8_v2): para la verificacion del MTP
+#define UN_FILAS_X(B, T, H) \
+    extern "C" __global__ void __launch_bounds__(H) gemv_int8fx_v2_##B##b_t##T(ARGS_GEMV) \
+    { gemv_filas<B, T, 4, 1>(xq, xs, xsum, packed, centers, gravity, sub, tabla, s_lut, out, IN, OUT, NSUB); }
+UN_FILAS_X(2, 2, 512)
+UN_FILAS_X(2, 3, 512)
+UN_FILAS_X(2, 4, 512)
+UN_FILAS_X(2, 8, 512)
+UN_FILAS_X(2, 16, 256)
+UN_FILAS_X(3, 2, 512)
+UN_FILAS_X(3, 3, 512)
+UN_FILAS_X(3, 4, 512)
+UN_FILAS_X(3, 8, 512)
+UN_FILAS_X(3, 16, 256)
+
 
 KERNELS_T(1)
 KERNELS_T(2)

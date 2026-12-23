@@ -221,7 +221,7 @@ Ejemplos:
     parser.add_argument("--auto-load", type=str, default=None, help="Modelo a cargar al arranque")
     parser.add_argument("--max-vram-gb", type=float, default=None, help="VRAM máxima (GB)")
     parser.add_argument("--max-seq-len", type=int, default=None, help="Longitud máxima de secuencia")
-    parser.add_argument("--variant", choices=["normal", "mtp", "kv4", "mtp-kv4"], default=None,
+    parser.add_argument("--variant", choices=["normal", "mtp", "kv4", "mtp-kv4", "dflash"], default=None,
                         help="Decodificación: normal | mtp (especulativa) | kv4 (KV a 4 bits, ~4x contexto) | mtp-kv4. "
                              "MTP/KV4 solo Qwen3.8-27B (en otros modelos degrada a normal)")
     parser.add_argument("--ctx", type=int, default=None,
@@ -258,6 +258,7 @@ Ejemplos:
         config.max_seq_len = args.max_seq_len
     if args.variant:
         config.variante = args.variant
+        os.environ["XEIRON_VARIANT"] = args.variant      # pedido a proposito: "normal" no se confunde con el valor de fabrica
     if args.ctx:
         config.ctx = args.ctx
     if args.mtp_k is not None:
@@ -266,6 +267,7 @@ Ejemplos:
         config.mtp_bits = args.mtp_bits
     if args.vision:
         config.vision = args.vision
+        os.environ["XEIRON_VISION"] = args.vision
     if args.vision_max_px:
         config.vision_max_px = args.vision_max_px
     if args.thinking:

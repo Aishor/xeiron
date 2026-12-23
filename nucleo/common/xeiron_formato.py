@@ -221,7 +221,11 @@ def construir_indice(entries: Dict[str, Dict[str, Any]], payload_sha256: str, pa
     if not cuant.get("receta"):
         print("[!] [XEIRON] cuantizacion.receta no indicada: se escribe 'desconocida' (pasa --receta al forjador)")
         cuant["receta"] = "desconocida"
-    cuant["bpw_medio"] = bpw_medio(entries)
+    if any(cuant.get(f"{t}_integrada") for t in ("vision", "mtp", "dflash")):       # la variante nombra al modelo, no a sus anadidos
+        cuant["bpw_fichero"] = bpw_medio(entries)
+        cuant["bpw_medio"] = bpw_medio({k: v for k, v in entries.items() if not k.startswith(("visual.", "mtp.", "dflash."))})
+    else:
+        cuant["bpw_medio"] = bpw_medio(entries)
     cuant["variante"] = nombre_variante(cuant["bpw_medio"])
 
     modelo = dict(modelo or {})

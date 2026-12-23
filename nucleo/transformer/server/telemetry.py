@@ -168,6 +168,13 @@ class TelemetryMonitor:
         except Exception:
             return GPUInfo()
 
+    def lleva_pantalla(self, gpu_index: int = 0) -> bool:
+        """¿Hay un monitor activo en esta GPU? Entonces Windows y los programas le irán pidiendo memoria."""
+        try:
+            return bool(pynvml.nvmlDeviceGetDisplayActive(pynvml.nvmlDeviceGetHandleByIndex(gpu_index)))
+        except Exception:
+            return False
+
     def vram_libre_gb(self, gpu_index: int = 0) -> float:
         """VRAM libre en GB — usado por ModelManager para decidir si cabe un modelo."""
         info = self.gpu_info(gpu_index)

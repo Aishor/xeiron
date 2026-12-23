@@ -24,6 +24,7 @@ El decodificador lo elige ModelManager según la variante de producción (normal
 """
 from __future__ import annotations
 
+import os
 import sys
 import time
 import uuid
@@ -92,6 +93,51 @@ class _Detokenizador:
         return self._dec(self.pre)[len(previo):]
 
 
+class _FiltroCanales:
+    """Modelos con mensajes por destinatario (Muse-Glimmer: `<|start|>assistant to=self<|message|>...<|eom|>`): solo deja
+    pasar el cuerpo de los mensajes para el usuario (cabecera sin `to=` o con `to=user`) y las llamadas a herramientas. El razonamiento (`to=self`) y los
+    comentarios no llegan al cliente. La generacion arranca tras `<|start|>assistant`, es decir, dentro de una cabecera."""
+
+    def __init__(self, tokenizer, ids_especiales: Dict[str, int]):
+        self.tok = tokenizer
+        self.start, self.msg = ids_especiales["<|start|>"], ids_especiales["<|message|>"]
+        self.fin = {ids_especiales["<|eom|>"], ids_especiales["<|eot|>"]}
+        self.estado = "cabecera"
+        self.cab: List[int] = []
+        self.mostrar = False
+
+    @classmethod
+    def para(cls, tokenizer) -> Optional["_FiltroCanales"]:
+        ids = {}
+        for n in ("<|start|>", "<|message|>", "<|eom|>", "<|eot|>"):
+            i = tokenizer.convert_tokens_to_ids(n)
+            if not isinstance(i, int) or i < 0 or i == tokenizer.unk_token_id:
+                return None
+            ids[n] = i
+        return cls(tokenizer, ids)
+
+    def dejar(self, t: int) -> bool:
+        if self.estado == "cabecera":
+            if t == self.msg:
+                cab = self.tok.decode(self.cab, skip_special_tokens=True)
+                # se ocultan el razonamiento (self) y los comentarios; pasan el usuario y las llamadas a herramientas (to=<nombre>),
+                # cuyo cuerpo <atem:function_calls> convierte tool_calls.py
+                dest = cab.split("to=", 1)[1].split()[0] if cab.partition("to=")[2].strip() else "user"
+                self.mostrar = dest not in ("self", "commentary") or os.environ.get("XEIRON_VER_RAZONAMIENTO") == "1"    # diagnostico
+                self.estado, self.cab = "cuerpo", []
+            else:
+                self.cab.append(t)
+            return False
+        if self.estado == "cuerpo":
+            if t in self.fin:
+                self.estado = "entre"
+                return False
+            return self.mostrar
+        if t == self.start:                       # estado "entre": empieza otro mensaje
+            self.estado = "cabecera"
+        return False
+
+
 class InferenceQueue:
     """
     Cola de inferencia serial por modelo.
@@ -105,6 +151,7 @@ class InferenceQueue:
 
     def __init__(self, model_manager: ModelManager, telemetry: TelemetryMonitor, max_espera: int = 8):
         self.manager = model_manager
+        model_manager.ocupado = self.ocupado      # para no descargar un modelo a mitad de una respuesta
         self.telemetry = telemetry
         # Semáforo por modelo: limita a 1 inferencia concurrente
         self._locks: Dict[str, asyncio.Lock] = {}
@@ -117,18 +164,20 @@ class InferenceQueue:
             self._locks[model_id] = asyncio.Lock()
         return self._locks[model_id]
 
+    def _canonico(self, model_id: str) -> str:
+        """Un modelo responde a varios nombres (xeiron-light, nombre parcial...): los turnos van siempre con el de verdad."""
+        info = self.manager.get_model_info(model_id)
+        return getattr(info, "model_id", None) or model_id
+
     def en_espera(self, model_id: str) -> int:
         """Peticiones que esperan turno (sin contar la que se esta generando)."""
-        return len(self._cola.get(model_id, []))
+        return len(self._cola.get(self._canonico(model_id), []))
 
     def ocupado(self, model_id: str) -> bool:
-        """¿Hay una petición en marcha o esperando? Los turnos se guardan con el nombre que mandó cada cliente."""
-        info = self.manager.get_model_info(model_id)
-        for nombre, lock in self._locks.items():
-            otro = self.manager.get_model_info(nombre)
-            if info is not None and otro is not None and otro.model_id == info.model_id and (lock.locked() or self._cola.get(nombre)):
-                return True
-        return False
+        """¿Hay una petición en marcha o esperando?"""
+        model_id = self._canonico(model_id)
+        lock = self._locks.get(model_id)
+        return (lock is not None and lock.locked()) or bool(self._cola.get(model_id))
 
     async def _esperar_turno(self, model_id: str, lock: asyncio.Lock, heartbeat_s: Optional[float]):
         """Toma el lock. Mientras espera emite un latido con la posicion en la cola cada heartbeat_s segundos."""
@@ -186,20 +235,23 @@ class InferenceQueue:
         error del kernel...) se propagan al consumidor: ya no se devuelve una respuesta vacía en silencio.
         """
         loaded = self.manager.get_loaded(model_id)
-        if loaded is None:
+        if loaded is None and self.manager.get_model_info(model_id) is None:
             raise ValueError(f"Modelo {model_id} no está cargado. Usa /xeiron/load primero.")
 
         request_id = request_id or f"req-{uuid.uuid4().hex[:12]}"
+        model_id = self._canonico(model_id)       # dos nombres del mismo modelo no deben generar a la vez
         lock = self._get_lock(model_id)
-        if enable_thinking is None:
-            enable_thinking = bool(self.manager.config.thinking)
-
         t_llegada = time.perf_counter()
         async with contextlib.aclosing(self._esperar_turno(model_id, lock, heartbeat_s)) as turno:
             async for latido in turno:
                 yield latido
         ctx: Dict[str, Any] = {"cola_s": time.perf_counter() - t_llegada}
         try:
+            # Mientras esperaba, otra petición pudo cambiar de modelo o recargarlo: se usa el que haya ahora
+            loaded = self.manager.get_loaded(model_id) or await self.manager.load_model(model_id)
+            if enable_thinking is None:
+                pensar = getattr(loaded, "pensar", None)       # la ficha del modelo manda sobre el servidor
+                enable_thinking = bool(self.manager.config.thinking if pensar is None else pensar)
             async for chunk in self._generate(loaded, messages, request_id,
                                               max_tokens, temperature, top_p, top_k,
                                               stop, enable_thinking, tools, heartbeat_s, ctx):
@@ -223,6 +275,11 @@ class InferenceQueue:
             kw = dict(tokenize=False, add_generation_prompt=True)
             if tools:
                 kw["tools"] = tools
+            if "Reasoning strength" in (getattr(tokenizer, "chat_template", None) or ""):
+                # SOLO la plantilla de Muse ("Reasoning strength: N"); la de Qwen3.8 tambien tiene reasoning_effort
+                # pero con otros valores (xhigh/medium/low) y fallaria con "high"
+                # Muse-Glimmer: el razonamiento se gradua con reasoning_effort (low/medium/high/xhigh), no con enable_thinking
+                kw["reasoning_effort"] = (os.environ.get("XEIRON_REASONING_EFFORT", "high") if enable_thinking else "low")
             try:
                 return tokenizer.apply_chat_template(messages, enable_thinking=enable_thinking, **kw)
             except TypeError:
@@ -373,6 +430,7 @@ class InferenceQueue:
 
         # ── Yield texto al caller ──
         detok = _Detokenizador(tokenizer)
+        filtro = _FiltroCanales.para(tokenizer)
         generated_tokens = 0
         generated_text = ""
         emitido = 0                      # caracteres de generated_text ya entregados
@@ -399,6 +457,8 @@ class InferenceQueue:
                     continue             # esperar el _FIN; el decodificador ya paraba solo en el eos
 
                 generated_tokens += 1
+                if filtro is not None and not filtro.dejar(token_id):
+                    continue
                 generated_text += detok.add(token_id)
 
                 corte = parar_en_cadenas(generated_text, stops) if stops else None

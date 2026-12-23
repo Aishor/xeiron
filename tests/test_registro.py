@@ -30,7 +30,7 @@ def _cola(tmp_path, decoder):
     loaded = SimpleNamespace(
         tokenizer=_Tok(), decoder=decoder, model=SimpleNamespace(parameters=lambda: iter([SimpleNamespace(device="cpu")])),
         info=SimpleNamespace(model_id="m"))
-    mgr = SimpleNamespace(get_loaded=lambda mid: loaded, config=SimpleNamespace(thinking=False))
+    mgr = SimpleNamespace(get_model_info=lambda m: None, get_loaded=lambda mid: loaded, config=SimpleNamespace(thinking=False))
     return InferenceQueue(mgr, TelemetryMonitor(registro=RegistroPeticiones(tmp_path)))
 
 

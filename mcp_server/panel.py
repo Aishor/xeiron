@@ -428,7 +428,7 @@ class Manejador(BaseHTTPRequestHandler):
             destino = "/xeiron/load" if ruta == "/api/cargar" else "/xeiron/unload"
             cuerpo = {"model_id": modelo}
             if ruta == "/api/cargar":  # opciones opcionales; el servidor valida los valores (400 si no valen)
-                for campo in ("variant", "vision", "ctx"):
+                for campo in ("variant", "vision", "ctx", "profile", "draft", "force"):
                     if datos.get(campo) not in (None, ""):
                         cuerpo[campo] = datos[campo]
             res = e.xeiron(destino, cuerpo, timeout=600.0)
