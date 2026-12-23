@@ -56,20 +56,20 @@ If the launcher cannot find the project it prints a message saying so; the `XEIR
 | Tool | What it does |
 |---|---|
 | `xeiron_list_models` | lists the `.xeiron` models with their quality certificate |
-| `xeiron_model_info` | detailed information about one model, with the embedded quality certificate (per-layer error) |
+| `xeiron_model_info` | information about one model: bits per weight, average certified SQNR, size, SHA-256 and architecture |
 | `xeiron_load_model` | loads a language model into VRAM (the 27B takes about 35 s the first time) |
 | `xeiron_unload_model` | frees the VRAM of a loaded model |
 | `xeiron_chat` | sends a prompt to a local model and returns the answer, with tokens per second and peak VRAM |
 | `xeiron_tarea` | **delegates** a task on files: you pass paths and an instruction (summarise, extract, classify, draft), the server reads the files and returns only the answer |
 | `xeiron_telemetry` | live GPU, VRAM, loaded models and average tokens per second |
-| `xeiron_generate_image` | asks ComfyUI (with the XEIRON plugin) for an image; it returns an error with instructions if ComfyUI is not running |
+| `xeiron_generate_image` | placeholder: it does not generate anything yet, it only returns how to set up ComfyUI with the XEIRON plugin |
 | `xeiron_agente_lanzar` | starts the local agent on a task, in the background |
 | `xeiron_agente_estado` | state of an agent (running, finished, unfinished, blocked, cancelled, error) and its plan |
 | `xeiron_agente_continuar` | continues a finished agent with a new instruction, keeping its conversation, plan and permissions |
 | `xeiron_agente_cancelar` | asks the agent to stop after the current step |
 | `xeiron_agente_informe` | final report: state, the real diff of the files it touched, the commands it ran and the model's answer |
 
-`xeiron_generate_image` has not been tested through MCP.
+`xeiron_generate_image` does not connect to ComfyUI yet.
 
 
 ### Loading with MTP and vision, and the settings file
@@ -82,8 +82,9 @@ All the settings (server, MCP, agent, panel) are in [`mcp_server/config.json`](.
 You give it a task, a folder and a mode. In `lectura` mode it only reads; in `edicion` mode it can also edit and create files; with `permitir_comandos` it may run tests (pytest, `py_compile`, read-only git), never anything that uses the GPU.
 
 - **Tools it has:** plan, list a folder, find files, outline a file, search text, read a file; in edit mode edit, create and restore a file.
-- **Keeps on track:** it warns itself after 6 reads without an edit, and it clears old tool results when 70 % of the context is used instead of stopping.
-- **Checked ending:** in edit mode it is challenged once if it changed nothing, did not test after its last change, or the test failed. The report says whether the result was checked.
+- **Keeps on track:** it warns itself after 6 reads without an edit, and when 70 % of the context is used it clears old tool results, and it stops as unfinished only if that is not enough (85 %).
+- **Guard rails:** edits must match exactly one place; an edit that breaks the syntax of a `.py` or `.json` file is rejected; repeated identical calls or 5 errors in a row stop it; it cannot leave the folder or read secrets or `.git`.
+- **Checked ending:** in edit mode it is challenged once if it changed nothing; with `permitir_comandos`, also if it did not test after its last change or the test failed. The report says whether the result was checked.
 - **Always review it:** the report carries the real diff. The model's own answer is not verified: read the diff and run the tests yourself. The originals are kept in `logs/agente/<id>/originales/` so a bad change can be undone.
 - **Persistent memory:** the agent can save lessons with `recordar` and drop them with `olvidar`. They are stored as one `.md` file per memory in `memoria/agente/` (not uploaded to git). A short index (up to 2000 characters) is injected at the start of each job. `XEIRON_AGENTE_MEMORIA=<folder>` changes the location and `off` disables it. This was checked on disk: an agent saved a memory and the file was there.
 
@@ -153,20 +154,20 @@ Si el lanzador no encuentra el proyecto, lo dice con un mensaje; la variable `XE
 | Herramienta | Qué hace |
 |---|---|
 | `xeiron_list_models` | lista los modelos `.xeiron` con su certificado de calidad |
-| `xeiron_model_info` | información detallada de un modelo, con el certificado de calidad embebido (error por capa) |
+| `xeiron_model_info` | información de un modelo: bits por peso, SQNR certificado medio, tamaño, SHA-256 y arquitectura |
 | `xeiron_load_model` | carga un modelo de lenguaje en VRAM (el 27B tarda unos 35 s la primera vez) |
 | `xeiron_unload_model` | libera la VRAM de un modelo cargado |
 | `xeiron_chat` | manda un prompt a un modelo local y devuelve la respuesta, con tokens por segundo y VRAM de pico |
 | `xeiron_tarea` | **delega** una tarea sobre archivos: pasas rutas y una instrucción (resumir, extraer, clasificar, redactar), el servidor lee los archivos y devuelve solo la respuesta |
 | `xeiron_telemetry` | GPU, VRAM, modelos cargados y tokens por segundo medios, en vivo |
-| `xeiron_generate_image` | pide una imagen a ComfyUI (con el plugin de XEIRON); devuelve un error con instrucciones si ComfyUI no está en marcha |
+| `xeiron_generate_image` | pendiente: todavía no genera nada, solo devuelve cómo preparar ComfyUI con el plugin de XEIRON |
 | `xeiron_agente_lanzar` | lanza el agente local con una tarea, en segundo plano |
 | `xeiron_agente_estado` | estado de un agente (en curso, terminado, inacabado, bloqueado, cancelado, error) y su plan |
 | `xeiron_agente_continuar` | sigue un agente terminado con una instrucción nueva, conservando su conversación, plan y permisos |
 | `xeiron_agente_cancelar` | pide al agente que pare tras el paso en curso |
 | `xeiron_agente_informe` | informe final: estado, el diff real de los archivos tocados, los comandos ejecutados y la respuesta del modelo |
 
-`xeiron_generate_image` no se ha probado a través de MCP.
+`xeiron_generate_image` todavía no se conecta con ComfyUI.
 
 
 ### Cargar con MTP y visión, y el fichero de ajustes
@@ -179,8 +180,9 @@ Todos los ajustes (servidor, MCP, agente, panel) están en [`mcp_server/config.j
 Le das una tarea, una carpeta y un modo. En modo `lectura` solo lee; en modo `edicion` puede además editar y crear archivos; con `permitir_comandos` puede ejecutar pruebas (pytest, `py_compile`, git de solo lectura), nunca nada que use la GPU.
 
 - **Herramientas que tiene:** plan, listar una carpeta, buscar archivos, esquema de un archivo, buscar texto, leer un archivo; en modo edición, editar, crear y restaurar un archivo.
-- **Se mantiene en el camino:** se avisa a sí mismo tras 6 lecturas sin editar, y vacía los resultados antiguos cuando usa el 70 % del contexto en lugar de parar.
-- **Final comprobado:** en modo edición se le objeta una vez si no cambió nada, si no probó tras su último cambio o si la prueba falló. El informe dice si el resultado quedó comprobado.
+- **Se mantiene en el camino:** se avisa a sí mismo tras 6 lecturas sin editar, y al usar el 70 % del contexto vacía los resultados antiguos; solo para como inacabado si eso no basta (85 %).
+- **Protecciones:** cada edición debe coincidir en un solo sitio; se rechaza la que rompa la sintaxis de un `.py` o `.json`; se para ante llamadas idénticas repetidas o 5 errores seguidos; no puede salir de la carpeta ni leer secretos o `.git`.
+- **Final comprobado:** en modo edición se le objeta una vez si no cambió nada; con `permitir_comandos`, también si no probó tras su último cambio o si la prueba falló. El informe dice si el resultado quedó comprobado.
 - **Revísalo siempre:** el informe lleva el diff real. La respuesta del propio modelo no está verificada: lee el diff y ejecuta tú las pruebas. Los originales quedan en `logs/agente/<id>/originales/` para deshacer un cambio malo.
 - **Memoria permanente:** el agente puede guardar lecciones con `recordar` y quitarlas con `olvidar`. Se guardan como un `.md` por recuerdo en `memoria/agente/` (no se sube a git). Un índice corto (hasta 2000 caracteres) se inyecta al empezar cada encargo. `XEIRON_AGENTE_MEMORIA=<carpeta>` cambia la ruta y `off` la desactiva. Se comprobó en disco: un agente guardó un recuerdo y el archivo estaba ahí.
 

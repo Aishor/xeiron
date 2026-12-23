@@ -55,6 +55,8 @@ XEIRON stores the transformer weights of large image models in far fewer bits an
 
 ### What else is in this repository
 
+**All the documentation, in one index: [`docs/`](docs/README.md)** (features, models, MCP tools).
+
 Quantizing image models is the core of the project. Around it, the repository contains tools to **use** models on your own machine. Each one has its own page:
 
 | What | What it is for | Start here |
@@ -406,6 +408,8 @@ XEIRON guarda los pesos del transformer de modelos de imagen grandes en muchos m
 - **`.xeiron`** es el formato de fichero que contiene los pesos cuantizados.
 
 ### Qué más hay en este repositorio
+
+**Toda la documentación, en un índice: [`docs/`](docs/README.md#espanol)** (funciones, modelos, herramientas MCP).
 
 Cuantizar modelos de imagen es el núcleo del proyecto. A su alrededor, el repositorio trae herramientas para **usar** modelos en tu propia máquina. Cada una tiene su página:
 

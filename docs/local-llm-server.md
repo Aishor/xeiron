@@ -10,7 +10,7 @@ XEIRON includes a local server that loads `.xeiron` language models on your GPU 
 |---|---|---|
 | OpenAI-compatible | `/v1` (`/v1/chat/completions`, `/v1/completions`, `/v1/models`) | Cline, Continue, the OpenAI SDKs and anything that lets you set a base URL |
 | Ollama-compatible | `/api` (`/api/chat`, `/api/generate`, `/api/tags`, `/api/show`) | clients that speak the Ollama protocol |
-| XEIRON native | `/xeiron` (models, load, unload, rescan, telemetry) | the panel and the MCP server |
+| XEIRON native | `/xeiron` (models, load, unload, rescan, telemetry and its history, arena) | the panel and the MCP server |
 | WebSocket | `/ws/chat` | streaming chat from your own code |
 
 It supports tool calls (`tools` / `tool_calls`), streaming, cancelling a request from the client, and `stop` sequences. OpenAPI docs are served at `/docs` once the server is running.
@@ -26,7 +26,7 @@ The first start takes about 35 s to load the default model, `Qwen3.8-27B-A3-G16`
 ## Security
 
 - By default it listens **only on `127.0.0.1`**: nobody else on your network can reach it.
-- To open it to the network you must set **both** `XEIRON_HOST=0.0.0.0` **and** `XEIRON_API_KEY`. With a key defined, every route requires `Authorization: Bearer <key>` (`/health`, `/docs` and `/redoc` stay open; the WebSocket also asks for it).
+- To open it to the network you must set **both** `XEIRON_HOST=0.0.0.0` **and** `XEIRON_API_KEY`. With a key defined, every route requires `Authorization: Bearer <key>` (`/health`, `/docs`, `/redoc`, `/openapi.json` and `/favicon.ico` stay open; the WebSocket also asks for it).
 - Without a key, the server and the panel only accept a `Host` that is an IP address, a name without dots or a `.local`/`.localhost`/`.internal` name (protection against DNS rebinding); add other domain names with `XEIRON_HOSTS=name1,name2`. The WebSocket and every POST also reject pages from other origins.
 - Only one server can run on a port at a time: a second start aborts at once.
 
@@ -44,6 +44,10 @@ The first start takes about 35 s to load the default model, `Qwen3.8-27B-A3-G16`
 | `XEIRON_PREFIX_CACHE` | `1` | reuse the processed prefix between turns (`0` turns it off) |
 | `XEIRON_THINKING` | `0` | `1` turns on Qwen3 `<think>` reasoning (uses more tokens) |
 | `XEIRON_API_KEY` | none | see Security |
+| `XEIRON_MAX_VRAM_GB` | `15.0` | VRAM budget of the server |
+| `XEIRON_REGISTRO` | `logs/servidor` | request log, one line per request without the texts; `off` disables it |
+
+The defaults in this table are the ones `launch_server.bat` uses. If you run `python -m nucleo.transformer.server.main` yourself, some differ (for example `XEIRON_VARIANT` is `normal`).
 
 Example: `set XEIRON_VARIANT=normal && scripts-transformer\server\launch_server.bat`.
 
@@ -84,7 +88,7 @@ All of this on **one RTX 5070 Ti (16 GB), Windows**; other cards and systems wil
 ## Limits
 
 - One request at a time per model (static CUDA Graph, no batching): others wait in a queue.
-- Text only: images sent by a client are replaced by a notice.
+- Images only with Qwen3.8-27B loaded with vision; otherwise they are replaced by a notice. No video.
 - `tool_choice` forcing a specific function is not applied; the model decides.
 - On a 16 GB GPU only one large model fits: loading another unloads the previous one.
 - If a client rewrites the beginning of the history (for example when it condenses its context), that turn is processed again from scratch.
@@ -110,7 +114,7 @@ XEIRON incluye un servidor local que carga modelos de lenguaje `.xeiron` en tu G
 |---|---|---|
 | Compatible con OpenAI | `/v1` (`/v1/chat/completions`, `/v1/completions`, `/v1/models`) | Cline, Continue, los SDK de OpenAI y todo lo que deje fijar una URL base |
 | Compatible con Ollama | `/api` (`/api/chat`, `/api/generate`, `/api/tags`, `/api/show`) | clientes que hablan el protocolo de Ollama |
-| Nativa de XEIRON | `/xeiron` (modelos, cargar, descargar, reescanear, telemetría) | el panel y el servidor MCP |
+| Nativa de XEIRON | `/xeiron` (modelos, cargar, descargar, reescanear, telemetría y su historial, arena) | el panel y el servidor MCP |
 | WebSocket | `/ws/chat` | chat en streaming desde tu propio código |
 
 Admite llamadas a herramientas (`tools` / `tool_calls`), streaming, cancelar una petición desde el cliente y secuencias `stop`. Con el servidor en marcha, la documentación OpenAPI está en `/docs`.
@@ -126,7 +130,7 @@ El primer arranque tarda unos 35 s en cargar el modelo por defecto, `Qwen3.8-27B
 ## Seguridad
 
 - Por defecto escucha **solo en `127.0.0.1`**: nadie más de tu red puede llegar a él.
-- Para abrirlo a la red hay que definir **las dos cosas**: `XEIRON_HOST=0.0.0.0` **y** `XEIRON_API_KEY`. Con clave, todas las rutas exigen `Authorization: Bearer <clave>` (`/health`, `/docs` y `/redoc` quedan abiertas; el WebSocket también la pide).
+- Para abrirlo a la red hay que definir **las dos cosas**: `XEIRON_HOST=0.0.0.0` **y** `XEIRON_API_KEY`. Con clave, todas las rutas exigen `Authorization: Bearer <clave>` (`/health`, `/docs`, `/redoc`, `/openapi.json` y `/favicon.ico` quedan abiertas; el WebSocket también la pide).
 - Sin clave, el servidor y el panel solo admiten un `Host` que sea una IP, un nombre sin puntos o un nombre `.local`/`.localhost`/`.internal` (protección contra *DNS rebinding*); otros dominios se declaran con `XEIRON_HOSTS=nombre1,nombre2`. El WebSocket y cualquier POST además rechazan las webs de otro origen.
 - Solo puede haber un servidor por puerto: un segundo arranque aborta al instante.
 
@@ -144,6 +148,10 @@ El primer arranque tarda unos 35 s en cargar el modelo por defecto, `Qwen3.8-27B
 | `XEIRON_PREFIX_CACHE` | `1` | reutiliza el prefijo ya procesado entre turnos (`0` lo apaga) |
 | `XEIRON_THINKING` | `0` | `1` activa el razonamiento `<think>` de Qwen3 (gasta más tokens) |
 | `XEIRON_API_KEY` | ninguna | ver Seguridad |
+| `XEIRON_MAX_VRAM_GB` | `15.0` | presupuesto de VRAM del servidor |
+| `XEIRON_REGISTRO` | `logs/servidor` | registro de peticiones, una línea por petición sin los textos; `off` lo apaga |
+
+Los valores por defecto de esta tabla son los de `launch_server.bat`. Si arrancas tú `python -m nucleo.transformer.server.main`, algunos cambian (por ejemplo, `XEIRON_VARIANT` es `normal`).
 
 Ejemplo: `set XEIRON_VARIANT=normal && scripts-transformer\server\launch_server.bat`.
 
@@ -184,7 +192,7 @@ Todo en **una RTX 5070 Ti (16 GB), Windows**; otras tarjetas y sistemas darán o
 ## Límites
 
 - Una petición a la vez por modelo (CUDA Graph estático, sin batching): las demás esperan en cola.
-- Solo texto: las imágenes que mande un cliente se sustituyen por un aviso.
+- Imágenes solo con el Qwen3.8-27B cargado con visión; en otro caso se sustituyen por un aviso. Sin vídeo.
 - `tool_choice` que fuerce una función concreta no se aplica; decide el modelo.
 - En una GPU de 16 GB cabe un solo modelo grande: cargar otro descarga el anterior.
 - Si el cliente reescribe el principio del historial (por ejemplo al condensar su contexto), ese turno se recalcula entero.

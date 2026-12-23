@@ -13,7 +13,7 @@ The `.xeiron` files published on Hugging Face were made with the tools in this r
 3. **Bit allocation.** A *layer profile* (`models-work/Setup_files/layer_profile_*.json`) says how many bits each tensor gets, based on measured sensitivity, so important tensors get more. At 4 and 6 bits the recipe also uses an asymmetric split and nested rings, and the calibration weights the quantization error by the real signal (the *weighted encoder*).
 4. **Writing.** The compiler writes the `.xeiron` file with a per-layer quality certificate (error and SQNR in dB) embedded in its index.
 
-Recipes in this repository: **v4** for 4 and 6 bits (everything above) and **v2** for 8 bits (sensitivity-based allocation only), run by `forge.bat`. The published image-model files (`A4-S` to `A8-S`) use the later **v5-gptq** recipe, which adds a GPTQ-style compensation by planes with the full input covariance of each block, a Hadamard rotation of 64 and act-order. It takes two steps per model, `calibrar-gptq.bat` (captures `H` for every block with the BF16 model) and `forja-gptq-lote.bat` (forges the nine variants `A4-S` to `A8-S` and `A4-L` to `A7-L`), with the bit maps in `models-work/Setup_files/lote_zit` and `lote_krea` (Krea-2-Turbo). `forge.bat` is the simpler path and does not reproduce the published files bit for bit.
+Recipes in this repository: **v4** for 4 and 6 bits (everything above) and **v2** for 8 bits (Hadamard rotation and sensitivity-based allocation only), run by `forge.bat`. The published image-model files (`A4-S` to `A8-S`) use the later **v5-gptq** recipe, which adds a GPTQ-style compensation by planes with the full input covariance of each block, a Hadamard rotation of 64 and act-order. It takes two steps per model, `calibrar-gptq.bat` (captures `H` for every block with the BF16 model) and `forja-gptq-lote.bat` (forges the nine variants `A4-S` to `A8-S` and `A4-L` to `A7-L`), with the bit maps in `models-work/Setup_files/lote_zit` and `lote_krea` (Krea-2-Turbo). `forge.bat` is the simpler path and does not reproduce the published files bit for bit.
 
 ## Requirements
 
@@ -22,7 +22,7 @@ Recipes in this repository: **v4** for 4 and 6 bits (everything above) and **v2*
 - For Z-Image-Turbo, the text encoder as a single file: `models/text_encoders/qwen_3_4b.safetensors` (from `Comfy-Org/Z-Image-Turbo`, folder `split_files/text_encoders`). For Krea-2-Turbo it is already inside the model download (`models/Krea-2-Turbo/text_encoder/model.safetensors`).
 - Disk space for the original model, the calibration data and the output files.
 
-The calibration needs the dense model and generates images with it, so it is the heaviest step. Krea-2-Turbo in BF16 does not fit in 16 GB: its script runs with `--cpu-offload`, which is slow. If you already have a `.xeiron` of Krea-2-Turbo at 8 bits you can capture with it instead: set `XEIRON_CAPTURA` to its path before running `calibrar.bat`.
+The calibration needs the dense model and generates images with it, so it is the heaviest step. Krea-2-Turbo in BF16 does not fit in 16 GB: its script runs with `--cpu-offload`, which is slow. If you already have a `.xeiron` of the model (for Krea-2-Turbo, at 8 bits) you can capture with it instead: set `XEIRON_CAPTURA` to its path before running `calibrar.bat`.
 
 ## Steps (Windows)
 
@@ -92,7 +92,7 @@ Los `.xeiron` publicados en Hugging Face se hicieron con las herramientas de est
 3. **Reparto de bits.** Un *perfil de capas* (`models-work/Setup_files/layer_profile_*.json`) dice cuántos bits recibe cada tensor según su sensibilidad medida, así los tensores importantes reciben más. A 4 y 6 bits la receta usa además un reparto asimétrico y anillos anidados, y la calibración pondera el error de cuantización con la señal real (el *codificador ponderado*).
 4. **Escritura.** El compilador escribe el `.xeiron` con un certificado de calidad por capa (error y SQNR en dB) embebido en su índice.
 
-Recetas de este repositorio: **v4** para 4 y 6 bits (todo lo anterior) y **v2** para 8 bits (solo reparto por sensibilidad), que ejecuta `forge.bat`. Los ficheros publicados de los modelos de imagen (`A4-S` a `A8-S`) usan la receta posterior **v5-gptq**, que añade una compensación tipo GPTQ por planos con la covarianza completa de la entrada de cada bloque, rotación de Hadamard de 64 y act-order. Lleva dos pasos por modelo, `calibrar-gptq.bat` (captura la `H` de cada bloque con el modelo BF16) y `forja-gptq-lote.bat` (forja las nueve variantes `A4-S` a `A8-S` y `A4-L` a `A7-L`), con los mapas de bits en `models-work/Setup_files/lote_zit` y `lote_krea` (Krea-2-Turbo). `forge.bat` es el camino sencillo y no reproduce bit a bit los ficheros publicados.
+Recetas de este repositorio: **v4** para 4 y 6 bits (todo lo anterior) y **v2** para 8 bits (solo rotación de Hadamard y reparto por sensibilidad), que ejecuta `forge.bat`. Los ficheros publicados de los modelos de imagen (`A4-S` a `A8-S`) usan la receta posterior **v5-gptq**, que añade una compensación tipo GPTQ por planos con la covarianza completa de la entrada de cada bloque, rotación de Hadamard de 64 y act-order. Lleva dos pasos por modelo, `calibrar-gptq.bat` (captura la `H` de cada bloque con el modelo BF16) y `forja-gptq-lote.bat` (forja las nueve variantes `A4-S` a `A8-S` y `A4-L` a `A7-L`), con los mapas de bits en `models-work/Setup_files/lote_zit` y `lote_krea` (Krea-2-Turbo). `forge.bat` es el camino sencillo y no reproduce bit a bit los ficheros publicados.
 
 ## Requisitos
 
@@ -101,7 +101,7 @@ Recetas de este repositorio: **v4** para 4 y 6 bits (todo lo anterior) y **v2** 
 - Para Z-Image-Turbo, el codificador de texto como un único fichero: `models/text_encoders/qwen_3_4b.safetensors` (de `Comfy-Org/Z-Image-Turbo`, carpeta `split_files/text_encoders`). En Krea-2-Turbo ya viene dentro de la descarga del modelo (`models/Krea-2-Turbo/text_encoder/model.safetensors`).
 - Espacio en disco para el modelo original, los datos de calibración y los ficheros de salida.
 
-La calibración necesita el modelo denso y genera imágenes con él, así que es el paso más pesado. Krea-2-Turbo en BF16 no cabe en 16 GB: su script usa `--cpu-offload`, que es lento. Si ya tienes un `.xeiron` de Krea-2-Turbo a 8 bits, puedes capturar con él: define `XEIRON_CAPTURA` con su ruta antes de ejecutar `calibrar.bat`.
+La calibración necesita el modelo denso y genera imágenes con él, así que es el paso más pesado. Krea-2-Turbo en BF16 no cabe en 16 GB: su script usa `--cpu-offload`, que es lento. Si ya tienes un `.xeiron` del modelo (en Krea-2-Turbo, a 8 bits), puedes capturar con él: define `XEIRON_CAPTURA` con su ruta antes de ejecutar `calibrar.bat`.
 
 ## Pasos (Windows)
 
