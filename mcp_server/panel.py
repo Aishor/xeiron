@@ -40,9 +40,16 @@ from urllib.error import URLError, HTTPError
 if __package__ in (None, ""):                # ejecutado como script suelto
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from mcp_server import estadisticas, panel_api, panel_auto
+from mcp_server import analisis, equipo, estadisticas, imagenes, panel_api, panel_auto
 from mcp_server import memoria as _memoria
 from nucleo.red import host_admitido
+
+VERSION = panel_auto.version()           # la del código con el que arrancó este proceso
+
+
+class ServidorPanel(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"    # en Windows dejaría que dos paneles compartieran el puerto
+
 
 _WEB = Path(__file__).resolve().parent / "panel_web"
 _ID_AGENTE = re.compile(r"[A-Za-z0-9_]{1,40}")
@@ -204,7 +211,9 @@ def memoria_olvidar(nombre: str) -> dict:
 # Órdenes del panel que se cuentan. Las tareas y el agente ya las cuenta el decorador del MCP.
 _CONTADAS = {"servidor/arrancar": "arrancar servidor", "servidor/parar": "parar servidor", "ajustes": "guardar ajustes",
              "habilidades/guardar": "guardar habilidad", "habilidades/destilar": "proponer habilidad",
-             "programadas/guardar": "programar tarea"}
+             "programadas/guardar": "programar tarea", "agente/deshacer": "deshacer cambio del agente",
+             "orquestadores/conectar": "conectar orquestador", "orquestadores/encargar": "encargo a orquestador",
+             "imagen/generar": "generar imagen"}
 
 
 class Estado:
@@ -219,6 +228,9 @@ class Estado:
         self.error = None
         self.xeiron_ok = False
         self.lock = threading.Lock()
+        self.pc: dict = {}                        # última lectura del equipo (CPU, RAM, temperaturas...)
+        self.minuto: list = []                    # lecturas pendientes de resumir en la base de datos
+        self.t_minuto = time.time()
 
     def xeiron(self, ruta: str, cuerpo: dict | None = None, timeout: float = 10.0) -> dict:
         """GET (o POST si hay cuerpo) a XEIRON. Devuelve dict o {'error': ...}."""
@@ -232,14 +244,19 @@ class Estado:
             with urlrequest.urlopen(req, timeout=timeout) as r:
                 return json.loads(r.read().decode("utf-8"))
         except HTTPError as e:
-            return {"error": f"HTTP {e.code}: {e.reason}"}
+            try:                                        # el servidor explica el motivo en "detail" (p. ej. no cabe en memoria)
+                detalle = json.loads(e.read().decode("utf-8")).get("detail")
+            except (ValueError, AttributeError, OSError):
+                detalle = None
+            return {"error": f"HTTP {e.code}: {detalle or e.reason}"}
         except (URLError, TimeoutError, OSError) as e:
             return {"error": f"XEIRON no accesible en {self.xeiron_url}: {e}"}
         except ValueError as e:
             return {"error": f"Respuesta no JSON: {e}"}
 
     def sondear(self) -> None:
-        """Una lectura de telemetría; la añade al historial."""
+        """Una lectura de telemetría y del equipo; la añade al historial."""
+        self.pc = equipo.instantanea()
         tel = self.xeiron("/xeiron/telemetry", timeout=5.0)
         with self.lock:
             self.xeiron_ok = "error" not in tel
@@ -254,6 +271,12 @@ class Estado:
                 self.error = None
             self.ultimo = tel
             gpu, inf = tel.get("gpu", {}), tel.get("inference", {})
+            pc, segunda = self.pc, (self.pc.get("gpus") or [{}, {}])[1:2] or [{}]
+            fila = {"cpu": pc.get("cpu"), "cpu_temp": pc.get("cpu_temp"), "ram_mb": (pc.get("ram") or {}).get("usada_mb"),
+                    "gpu_uso": gpu.get("gpu_utilization"), "vram_mb": gpu.get("vram_used_mb"), "gpu_temp": gpu.get("temperature_c"),
+                    "vatios": gpu.get("power_w"), "gpu2_uso": segunda[0].get("uso"), "vram2_mb": segunda[0].get("usada_mb"),
+                    "gpu2_temp": segunda[0].get("temp"), "vatios2": segunda[0].get("vatios")}
+            self.minuto.append(fila)
             self.historial.append({
                 "t": time.time(),
                 "vram_pct": gpu.get("vram_used_pct"),
@@ -262,6 +285,10 @@ class Estado:
                 "power": gpu.get("power_w"),
                 "vram_mb": gpu.get("vram_used_mb"),
                 "tok_s": inf.get("active_tok_s") or 0,
+                "ram_pct": (pc.get("ram") or {}).get("pct"), "pcie_rx": (pc.get("gpus") or [{}])[0].get("pcie_rx_mb"),
+                "pcie_tx": (pc.get("gpus") or [{}])[0].get("pcie_tx_mb"),
+                **{k: pc.get(k) for k in ("cpu", "cpu_temp", "disco_lee", "disco_escribe", "red_baja", "red_sube")},
+                **{k: fila[k] for k in ("gpu2_uso", "gpu2_temp", "vatios2")},
             })
 
     def guardar_peticiones(self) -> None:
@@ -279,6 +306,9 @@ class Estado:
                 if self.xeiron_ok and vuelta % 5 == 0:
                     self.guardar_peticiones()
                 vuelta += 1
+                if time.time() - self.t_minuto >= 60:
+                    analisis.guardar_equipo(self.minuto, time.time() - self.t_minuto)
+                    self.minuto, self.t_minuto = [], time.time()
             except Exception as e:  # nunca matar el hilo
                 with self.lock:
                     self.error = f"Fallo interno de sondeo: {e}"
@@ -309,7 +339,9 @@ class Manejador(BaseHTTPRequestHandler):
         ruta = _WEB / nombre
         if not ruta.is_file():
             return self._json({"error": f"no existe {nombre}"}, 404)
-        cuerpo = ruta.read_bytes()
+        self._bytes(ruta.read_bytes(), tipo)
+
+    def _bytes(self, cuerpo: bytes, tipo: str):
         self.send_response(200)
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(cuerpo)))
@@ -361,13 +393,19 @@ class Manejador(BaseHTTPRequestHandler):
     def do_GET(self):
         e = self.estado
         ruta = self.path.split("?")[0]
-        if ruta == "/panel_ia.js":
-            return self._estatico("panel_ia.js", "text/javascript; charset=utf-8")
+        if ruta in ("/idioma.js", "/panel_ia.js", "/panel_monitor.js"):
+            return self._estatico(ruta[1:], "text/javascript; charset=utf-8")
         if not host_admitido(self.headers.get("Host")):   # DNS rebinding: tampoco el estado ni los modelos
             return self._json({"error": "Host no admitido (decláralo en XEIRON_HOSTS)"}, 403)
         # Fuera de esta máquina (PANEL_HOST=0.0.0.0) solo se ve el estado y la lista de modelos
         if ruta.startswith("/api/") and ruta not in ("/api/estado", "/api/modelos") and not self._es_local():
             return self._json({"error": "solo desde esta máquina"}, 403)
+        if ruta == "/api/ia/imagen/ver":
+            try:
+                datos, tipo = imagenes.imagen({k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()})
+            except ValueError as err:
+                return self._json({"error": str(err)}, 400)
+            return self._bytes(datos, tipo)
         if ruta.startswith("/api/ia/"):
             q = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             return self._ia(panel_api.GET, ruta[len("/api/ia/"):], q)
@@ -375,7 +413,7 @@ class Manejador(BaseHTTPRequestHandler):
             return self._estatico("panel.html", "text/html; charset=utf-8")
         if ruta == "/api/estado":
             with e.lock:
-                return self._json({"xeiron_url": e.xeiron_url, "error": e.error, "xeiron_ok": e.xeiron_ok, "telemetria": e.ultimo,
+                return self._json({"xeiron_url": e.xeiron_url, "version": VERSION, "error": e.error, "xeiron_ok": e.xeiron_ok, "telemetria": e.ultimo, "equipo": e.pc,
                                    "historial": list(e.historial), "eventos": list(e.eventos)[::-1],
                                    "ahora": time.time()})
         if ruta == "/api/modelos":
@@ -469,10 +507,15 @@ def main() -> None:
     _out(f"  ├─ XEIRON : {estado.xeiron_url}")
     _out(f"  ├─ Sondeo: cada {a.intervalo}s, {a.historial} puntos")
     _out(f"  └─ Web   : http://{a.host}:{a.port}/   (Ctrl+C para salir)")
+    try:                                     # antes que los hilos: un segundo panel no debe sondear ni programar tareas
+        servidor = ServidorPanel((a.host, a.port), Manejador)
+    except OSError as err:
+        _out(f"[panel] no se pudo abrir el puerto {a.port}: {err}. Si ya hay un panel abierto, cierra antes su ventana.")
+        raise SystemExit(1)
     threading.Thread(target=estado.bucle_sondeo, daemon=True, name="sondeo").start()
     threading.Thread(target=panel_api.bucle_programador, daemon=True, name="programador").start()
     try:
-        ThreadingHTTPServer((a.host, a.port), Manejador).serve_forever()
+        servidor.serve_forever()
     except KeyboardInterrupt:
         _out("[panel] detenido por el operador")
 

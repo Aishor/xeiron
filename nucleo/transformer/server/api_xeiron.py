@@ -23,7 +23,7 @@ import time
 from typing import Any, Dict, Optional, List
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from nucleo.transformer.server import perfiles
@@ -70,6 +70,13 @@ class RolesRequest(BaseModel):
 
 class UnloadRequest(BaseModel):
     model_id: str
+
+class VigilarRequest(BaseModel):
+    """El panel lo renueva mientras tiene abierta la vista del motor. capa=None: todas las capas."""
+    capa: Optional[int] = None
+    segundos: float = 15.0
+    cada: int = 0                # tokens entre capturas de atención; 0 = automático (~10 % del tiempo)
+    atencion: bool = True        # False: solo tiempos por capa
 
 class ArenaRequest(BaseModel):
     """Mismo prompt contra múltiples variantes del mismo modelo."""
@@ -280,6 +287,23 @@ def _detalle_cargado(model_id, cargado) -> dict:
         d["prefix"] = {"requests": prefijo.get("peticiones", 0), "reused_requests": prefijo.get("reusadas", 0),
                        "reused_tokens": prefijo.get("tokens_reusados", 0), "total_tokens": prefijo.get("tokens_totales", 0)}
     return d
+
+
+def _vigilantes() -> list:
+    return [(i, m.vigilante) for i, m in list(getattr(_manager, "loaded", {}).items()) if getattr(m, "vigilante", None) is not None]
+
+
+@router.get("/monitor")
+def get_monitor(mapas: bool = False, desde: float = 0.0):
+    """Interior de los modelos cargados: memoria por sección, KV-cache por capa, trozos del prefill y atención."""
+    datos = {"modelos": [dict(v.estado(mapas, desde), model_id=i) for i, v in _vigilantes()]}
+    return Response(json.dumps(datos), media_type="application/json")     # sin el conversor de FastAPI, lento con tantos números
+
+
+@router.post("/monitor/vigilar")
+def post_vigilar(req: VigilarRequest):
+    """Activa durante unos segundos las medidas que cuestan algo (tiempos por capa y mapas de atención)."""
+    return {"modelos": [dict(v.vigilar(req.capa, req.segundos, req.cada, req.atencion), model_id=i) for i, v in _vigilantes()]}
 
 
 @router.get("/telemetry/history")

@@ -97,7 +97,7 @@ de entorno con su mismo nombre:
 | `servidor` | host, puerto, modelo de arranque, variante MTP/KV, contexto, visión, límites de VRAM y tokens, cachés y fusiones |
 | `mcp` | URL del servidor, autoarranque, VRAM libre mínima, espera de arranque, tope de `xeiron_tarea` |
 | `agente` | carpetas de registros y de memoria (`off` desactiva la memoria) e intérprete de Python |
-| `panel` | host, puerto, intervalo y historial |
+| `panel` | host, puerto, intervalo, historial y dirección de ComfyUI |
 
 - **Prioridad:** variable de entorno > `config.json` > defecto del código. `null` o `""` = usar el defecto.
 - Las rutas relativas cuentan desde la carpeta del proyecto. Reinicia el servidor o el MCP tras editar.
@@ -120,20 +120,32 @@ Además de la monitorización:
 
 | Pestaña | Qué hace |
 |---|---|
-| Chat | Streaming, imágenes (con la visión activada), pensar o no, tok/s, historial y vista previa aislada de HTML/SVG |
+| Chat | Streaming, imágenes (con la visión activada), ficheros de texto adjuntos, editar y repetir mensajes, plantillas, exportar, historial y vista previa aislada de HTML/SVG |
+| Imágenes | Generar con ComfyUI y los flujos de `Plugin_ComfyUI/workflows` (ComfyUI abierto aparte) |
+| Equipo | CPU por hilo, temperaturas, RAM, las dos GPU, PCIe, disco y red; qué ocupa cada zona de VRAM y RAM y cada programa |
+| Motor | Memoria por sección, KV-cache por capa, trozos del contexto y tiempos del prefill por trozo y por capa |
+| Atención | A qué mira el modelo en cada token, en vivo: mapa por capas o por cabezas, congelar, recorrer y guardar momentos |
 | Modelos | Arrancar, parar y reiniciar el servidor; cargar modelos eligiendo MTP/KV y visión |
-| Agentes | Encargar trabajos, ver los pasos en vivo, continuar y cancelar |
+| Agentes | Encargar trabajos, ver los pasos en vivo, continuar, cancelar, y ver o deshacer los cambios de cada fichero |
+| Orquestadores | Conectar Hermes y OpenClaw al modelo local y a las herramientas MCP, encargarles tareas y ver su actividad |
 | Tareas | Preguntar sobre ficheros (ruta o arrastrando) y programar tareas |
 | Aprendizaje | Habilidades que el agente propone tras un encargo y búsqueda en chats e informes |
 | Ajustes | Editar `config.json` con validación y copia de seguridad |
-| Estadísticas | Qué herramientas y modelos se usan, por día, con descarga en CSV |
+| Estadísticas | Por periodo y modelo: tokens, caché, velocidades, dispersión, horas de uso, agentes, energía y temperaturas; CSV |
 
 - Las órdenes y los datos de `/api/ia/` solo se aceptan desde esta máquina, con `Host` y `Origin` locales.
 - Los encargos lanzados desde el panel y las tareas programadas viven en el proceso del panel: si lo cierras, paran.
 - Las tareas programadas van en solo lectura, sin comandos, y se omiten si el servidor está apagado.
 - Una habilidad propuesta queda como borrador y no se usa hasta que la apruebas.
 - Estadísticas en `logs/panel/estadisticas.db` (SQLite): nombre, fallo, duración y modelo, nunca el contenido.
-  `XEIRON_ESTADISTICAS=off` las desactiva. Las peticiones al servidor solo se recogen con el panel abierto.
+  `XEIRON_ESTADISTICAS=off` las desactiva. Las peticiones salen de `logs/servidor/`, que escribe el servidor; las lecturas
+  del equipo (una por minuto, 90 días) solo se toman con el panel abierto.
+- La temperatura de la CPU se lee de MSI Afterburner si está abierto (o de LibreHardwareMonitor con su servidor web).
+- La vista Atención necesita `XEIRON_MONITOR_ATENCION: true` y reiniciar el servidor. Solo calcula mientras la miras, y en
+  automático gasta un 10 % del tiempo de generación; capturar cada 4 tokens la deja en un tercio.
+- «Conectar a XEIRON» guarda una copia de la configuración del orquestador y no cambia su modelo por defecto salvo que
+  lo marques. Hermes pide al menos 64.000 tokens de contexto.
+- «Deshacer este cambio» devuelve el fichero a como estaba antes del encargo y guarda lo que había en `deshecho/`.
 - Se guardan en `logs/panel/` (chats, subidas, programadas, copias de `config.json`) y `memoria/habilidades/`.
 
 ## Requisitos previos

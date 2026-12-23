@@ -90,6 +90,7 @@ class LoadedModel:
     variante: str = "normal"         # variante de decodificación realmente en uso (puede degradar la pedida)
     ctx: int = 0                     # contexto total (prompt + generación) reservado en la cache
     vision: Any = None               # VisionQwen35 (nucleo/transformer/vision_runtime.py) o None si está apagada
+    vigilante: Any = None            # Vigilante (vigilante.py): lo que el panel enseña del interior del modelo
     pedido: dict = field(default_factory=dict)      # ajustes con que se pidió: para saber si hay que recargar
     pensar: Optional[bool] = None    # razonamiento fijado en la ficha (None = el del servidor)
     ocupa_mb: float = 0.0            # VRAM que dejó de estar libre al cargarlo (pesos, cache, grafos y contexto CUDA)
@@ -726,6 +727,7 @@ class ModelManager:
         # Decodificador de producción: CUDA Graph (+ MTP especulativo y/o KV a 4 bits según la variante)
         decoder = None
         variante, ctx = "normal", cfg.max_seq_len
+        vigilante = None
         # La visión se conecta ANTES de crear el decodificador: los CUDA Graphs capturan su tabla de posiciones
         torre = self._crear_vision(info, model, cfg, tokenizer)
         if torch.cuda.is_available():
@@ -743,6 +745,7 @@ class ModelManager:
                     print(f"[!] {plan.avisos[-1]}")
                     decoder, variante, ctx = self._crear_decodificador(info, model, base_model_path, cfg)
                 print(f"[OK] Decodificador '{variante}' listo (contexto {ctx} tokens).")
+                vigilante = self._crear_vigilante(model, decoder, tokenizer, cfg)     # antes de capturar los grafos
                 self._calentar(decoder, tokenizer)
             except Exception as e:
                 print(f"[!] No se pudo crear el decodificador: {e}")
@@ -767,6 +770,7 @@ class ModelManager:
             variante=variante,
             ctx=ctx,
             vision=torre,
+            vigilante=vigilante,
             pedido=ajustes,
             pensar={"si": True, "no": False}.get(ajustes.get("razonamiento")),
             plan=plan,
@@ -778,6 +782,16 @@ class ModelManager:
 
         print(f"[OK] Modelo {canonical_id} cargado en {elapsed:.1f}s. VRAM: {vram_usado:.0f} MB")
         return loaded
+
+    @staticmethod
+    def _crear_vigilante(model, decoder, tokenizer, cfg):
+        """Monitor del interior del modelo para el panel. Si falla, el modelo funciona igual pero sin esa vista."""
+        try:
+            from nucleo.transformer.server.vigilante import Vigilante
+            return Vigilante(model, decoder, tokenizer, con_atencion=cfg.monitor_atencion)
+        except Exception as e:
+            print(f"[!] Sin monitor del motor: {type(e).__name__}: {e}")
+            return None
 
     def _base_model_path(self, info: ModelInfo) -> str:
         """Directorio con config.json + tokenizer del modelo. Si el .xeiron los lleva embebidos, cargar_modelo_xeiron los
@@ -896,6 +910,9 @@ class ModelManager:
         loaded = self.loaded.pop(target_id)
         print(f"[*] Descargando modelo {target_id} de VRAM...")
 
+        if loaded.vigilante is not None:
+            loaded.vigilante.quitar()
+            loaded.vigilante = None
         if loaded.vision is not None:
             loaded.vision.desinstalar()
             loaded.vision = None

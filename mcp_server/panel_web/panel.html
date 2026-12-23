@@ -3,20 +3,34 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>XEIRON · Panel</title>
+<script src="/idioma.js"></script>
 <style>
-:root{--bg:#101010;--surface:#191919;--surface2:#242424;--line:#303030;--ink:#efefef;--muted:#9c9c9c;--s1:#338ced;--s2:#e76624;--good:#0aac23;--warn:#fbb315;--bad:#eb6263;--mono:ui-monospace,Consolas,monospace}
-[data-theme=light]{--bg:#f5f5f5;--surface:#fff;--surface2:#f0f0f0;--line:#e2e2e2;--ink:#191919;--muted:#666;--s1:#257de0;--s2:#f47230;--good:#008a17;--warn:#b97700;--bad:#d12f30}
+:root{--bg:#101010;--surface:#191919;--surface2:#242424;--line:#303030;--ink:#efefef;--muted:#9c9c9c;--s1:#338ced;--s2:#e76624;--s3:#1baf7a;--s4:#c98500;--s5:#9085e9;--s6:#d55181;--good:#0aac23;--warn:#fbb315;--bad:#eb6263;--mono:ui-monospace,Consolas,monospace}
+[data-theme=light]{--bg:#f5f5f5;--surface:#fff;--surface2:#f0f0f0;--line:#e2e2e2;--ink:#191919;--muted:#666;--s1:#257de0;--s2:#f47230;--s3:#0f8f62;--s4:#b97700;--s5:#4a3aa7;--s6:#d6457f;--good:#008a17;--warn:#b97700;--bad:#d12f30}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
 button{font:inherit;cursor:pointer;color:inherit;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:5px 12px}
 button:hover{border-color:var(--s1)}button:disabled{opacity:.4;cursor:default}
 header{padding:10px 24px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);background:var(--surface)}
 .brand{font-size:20px;font-weight:700}.opciones{display:flex;gap:16px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted)}
 .opciones label{display:flex;gap:6px;align-items:center;cursor:pointer}
-nav{display:flex;gap:4px;padding:0 24px;background:var(--surface);border-bottom:1px solid var(--line);overflow-x:auto}
-nav button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;padding:10px 14px;color:var(--muted)}
-nav button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--s1)}
-main{max-width:1500px;margin:auto;padding:18px 24px}
+.marco{display:grid;grid-template-columns:196px minmax(0,1fr);align-items:start}
+nav{position:sticky;top:0;height:100vh;overflow-y:auto;padding:12px 10px 30px;background:var(--surface);border-right:1px solid var(--line)}
+nav h3{font-size:11px;font-weight:500;color:var(--muted);text-transform:uppercase;letter-spacing:.7px;margin:14px 10px 4px}
+nav button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:6px 10px;color:var(--muted)}
+nav button:hover{color:var(--ink)}nav button[aria-selected=true]{color:var(--ink);background:var(--surface2);font-weight:600}
+main{max-width:1600px;width:100%;margin:auto;padding:18px 24px;min-width:0}
+.seccion{font-size:16px;margin:22px 0 10px}.nota{padding:0 16px 10px}
+.zonas{display:flex;height:26px;border-radius:6px;overflow:hidden;background:var(--surface2);gap:2px;margin:8px 4px 10px}.zonas i{display:block;height:100%;flex:none}
+.zonas-ley{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12px;color:var(--muted);padding:0 4px 8px}.zonas-ley i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}.zonas-ley b{color:var(--ink);font-weight:600}
+.nucleos{display:flex;gap:6px;height:180px;padding:6px 4px}.nucleos div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;font-size:11px;color:var(--muted)}.nucleos i{display:block;width:100%;max-width:34px;background:var(--s1);border-radius:4px 4px 0 0}
+.calor-ejes{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden}.calor-pie{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);padding-top:4px}
+.trozos{display:grid;grid-template-columns:repeat(auto-fill,minmax(20px,1fr));gap:3px}.trozos i{display:block;height:20px;border-radius:4px}.trozos .vivo{outline:2px solid var(--ink)}
+.galeria{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}.galeria img{width:100%;border-radius:10px;display:block}
+.diff .m{color:var(--good)}.diff .q{color:var(--bad)}.diff .c{color:var(--muted)}
 .vista[hidden]{display:none}
+.cuerpo-ficha{padding:14px 16px;display:grid;gap:10px}.cuerpo-ficha [hidden]{display:none}#ficha-campos{display:grid;gap:10px}
+.campo-ficha{display:grid;grid-template-columns:200px minmax(0,300px) minmax(0,1fr);gap:12px;align-items:center}.campo-ficha b{font-weight:500}
+.fila{display:flex;gap:8px;flex-wrap:wrap}@media(max-width:700px){.campo-ficha{grid-template-columns:1fr;gap:4px}}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px;margin-bottom:14px}
 .card,.panel{border:1px solid var(--line);border-radius:12px;background:var(--surface)}.card{padding:12px 16px;min-width:0}
 .label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.7px}
@@ -42,6 +56,7 @@ td.mono{font-family:var(--mono);font-size:12px}td.largo{white-space:normal;min-w
 .empty{padding:28px;text-align:center;color:var(--muted)}
 pre{margin:0;padding:14px 16px;font:12px/1.45 var(--mono);white-space:pre-wrap;overflow:auto;max-height:560px}
 footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+@media(max-width:900px){.marco{grid-template-columns:minmax(0,1fr)}nav{position:static;height:auto;display:flex;overflow-x:auto;padding:4px 10px;border-right:0;border-bottom:1px solid var(--line)}nav h3{display:none}nav button{width:auto;white-space:nowrap}}
 @media(max-width:560px){.grid2{grid-template-columns:1fr}main{padding:12px}}
 </style>
 </head>
@@ -53,8 +68,10 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-co
   <label><input type="checkbox" id="cfg-navegador"> Abrir el navegador</label>
   <span id="cfg-nota"></span>
   <button id="tema">Claro / oscuro</button>
+  <select id="idioma" aria-label="Idioma / Language" data-notr><option value="es">Español</option><option value="en">English</option></select>
  </div>
 </header>
+<div class="marco">
 <nav id="pestanas">
  <button data-v="resumen">Resumen</button><button data-v="peticiones">Rendimiento por petición</button>
  <button data-v="agentes">Agentes</button><button data-v="modelos">Modelos</button><button data-v="registros">Registros</button>
@@ -105,7 +122,14 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-co
 </div>
 
 <div class="vista" id="v-modelos">
- <section class="panel"><div class="panel-bar"><h2>Modelos .xeiron</h2><span style="margin-left:auto;display:flex;gap:8px;align-items:center;font-size:12px"><label>MTP/KV <select id="opt-variant"><option value="">defecto</option><option>normal</option><option>kv4</option><option>mtp</option><option>mtp-kv4</option></select></label><label>Visión <select id="opt-vision"><option value="">defecto (off)</option><option>off</option><option>demanda</option><option>residente</option></select></label><button id="recargar">Actualizar</button></span></div><div class="tabla" id="modelos"></div></section>
+ <section class="panel"><div class="panel-bar"><h2>Modelos .xeiron</h2><span style="margin-left:auto;display:flex;gap:8px;align-items:center;font-size:12px"><button id="recargar">Actualizar</button></span></div><div class="tabla" id="modelos"></div></section>
+ <section class="panel" id="ficha" style="margin-top:12px" hidden><div class="panel-bar"><h2 id="ficha-titulo">Ajustes</h2><button id="ficha-cerrar">Cerrar</button></div>
+  <div class="cuerpo-ficha"><label class="campo-ficha"><b>Perfil</b><select id="ficha-perfil"></select><span class="small">Al cambiarlo se quitan los ajustes a mano</span></label><div id="ficha-campos"></div>
+  <div id="ficha-plan"></div><div class="small" id="ficha-cargado"></div>
+  <div class="fila"><button id="ficha-guardar">Guardar</button><button id="ficha-cargar">Guardar y cargar</button><input id="ficha-nombre" maxlength="40" placeholder="Nombre del perfil" aria-label="Nombre del perfil nuevo"><button id="ficha-nuevo">Guardar como perfil</button><button id="ficha-borrar" hidden>Borrar este perfil</button></div></div></section>
+ <section class="panel" id="roles" style="margin-top:12px" hidden><div class="panel-bar"><h2>Modelo ligero y modelo pesado</h2></div>
+  <div class="cuerpo-ficha"><div class="small">Pide el modelo «xeiron-light» o «xeiron-heavy» desde cualquier programa y el servidor cambia solo al que toque.</div>
+  <label class="campo-ficha"><b>Ligero</b><select id="rol-ligero"></select><span class="small">Borradores y mucho contexto</span></label><label class="campo-ficha"><b>Pesado</b><select id="rol-pesado"></select><span class="small">Revisar y afinar</span></label></div></section>
 </div>
 
 <div class="vista" id="v-registros">
@@ -118,11 +142,12 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-co
 
 <footer><span>Historial en memoria hasta reiniciar. Todo permanece en esta máquina.</span><span id="act">Conectando…</span></footer>
 </main>
+</div>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
 const num = v => typeof v === "number" && isFinite(v);
-const fmt = (n, d = 0) => num(n) ? n.toLocaleString("es-ES", { minimumFractionDigits: d, maximumFractionDigits: d }) : "—";
+const fmt = (n, d = 0) => num(n) ? n.toLocaleString(IDIOMA.region, { minimumFractionDigits: d, maximumFractionDigits: d }) : "—";
 const corto = n => !num(n) ? "—" : n >= 1e6 ? fmt(n / 1e6, 2) + " M" : n >= 1e4 ? fmt(n / 1e3, 1) + " K" : fmt(n);
 const hora = t => t ? new Date(t * 1000).toLocaleTimeString() : "—";
 function esc(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML.replace(/"/g, "&quot;"); }
@@ -166,18 +191,20 @@ function lineas(id, hist, series, fijo) {
   const cont = $(id); if (!cont.offsetParent) return;
   if (hist.length < 2) { cont.innerHTML = '<div class="empty">Recogiendo datos…</div>'; return; }
   if (cont.matches(":hover")) return;                       // no repintar mientras se está leyendo un punto
+  series = series.filter(s => hist.some(p => num(p[s.k])));    // sin sensor: esa línea no se pinta
+  if (!series.length) { cont.innerHTML = '<div class="empty">Este equipo no da esta lectura.</div>'; return; }
   const max = fijo || techo(Math.max(...hist.flatMap(p => series.map(s => p[s.k] || 0))));
   const m = marco(cont, max), x = i => IZQ + i / (hist.length - 1) * (m.w - IZQ);
   let c = m.s;
-  for (const s of series) c += `<path d="${hist.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${m.y(p[s.k]).toFixed(1)}`).join("")}" fill="none" stroke="var(${s.color})" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+  for (const s of series) c += `<path d="${hist.map((p, i) => num(p[s.k]) ? `${i && num(hist[i - 1][s.k]) ? "L" : "M"}${x(i).toFixed(1)},${m.y(p[s.k]).toFixed(1)}` : "").join("")}" fill="none" stroke="var(${s.color})" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
   const seg = Math.round(hist[hist.length - 1].t - hist[0].t);
-  c += `<text x="${IZQ}" y="${ALTO - 3}">hace ${seg >= 120 ? Math.round(seg / 60) + " min" : seg + " s"}</text><text x="${m.w}" y="${ALTO - 3}" text-anchor="end">ahora</text><line class="guia" y1="6" y2="${m.h}" stroke="var(--muted)" style="display:none"/>`;
+  c += `<text x="${IZQ}" y="${ALTO - 3}">hace ${seg >= 172800 ? Math.round(seg / 86400) + " días" : seg >= 7200 ? Math.round(seg / 3600) + " h" : seg >= 120 ? Math.round(seg / 60) + " min" : seg + " s"}</text><text x="${m.w}" y="${ALTO - 3}" text-anchor="end">ahora</text><line class="guia" y1="6" y2="${m.h}" stroke="var(--muted)" style="display:none"/>`;
   pintar(cont, m.w, c, px => {
     const i = Math.round((px - IZQ) / (m.w - IZQ) * (hist.length - 1)); if (i < 0 || i >= hist.length) return null;
-    return { x: x(i), texto: hora(hist[i].t) + series.map(s => `<br>${s.nombre}: <b>${fmt(hist[i][s.k], s.d || 0)}</b> ${s.u}`).join("") };
+    return { x: x(i), texto: (seg > 86400 ? new Date(hist[i].t * 1000).toLocaleString() : hora(hist[i].t)) + series.map(s => `<br>${s.nombre}: <b>${fmt(hist[i][s.k], s.d || 0)}</b> ${s.u}`).join("") };
   });
 }
-function barras(id, filas, series) {
+function barras(id, filas, series, pie = ["antiguas", "recientes →"]) {
   const cont = $(id); if (!cont.offsetParent) return;
   if (!filas.length) { cont.innerHTML = '<div class="empty">Sin peticiones todavía.</div>'; return; }
   if (cont.matches(":hover")) return;
@@ -195,7 +222,7 @@ function barras(id, filas, series) {
       base += v;
     });
   });
-  c += `<text x="${IZQ}" y="${ALTO - 3}">antiguas</text><text x="${m.w}" y="${ALTO - 3}" text-anchor="end">recientes →</text>`;
+  c += `<text x="${IZQ}" y="${ALTO - 3}">${pie[0]}</text><text x="${m.w}" y="${ALTO - 3}" text-anchor="end">${pie[1]}</text>`;
   pintar(cont, m.w, c, px => {
     const i = Math.floor((px - IZQ) / paso); const f = filas[i]; if (!f) return null;
     return { x: IZQ + i * paso + ancho / 2, texto: (f.etiqueta || hora(f.t)) + series.map(s => `<br>${s.nombre}: <b>${fmt(s.v(f), s.d || 0)}</b>`).join("") };
@@ -305,21 +332,81 @@ async function verAgente(id) {
 }
 
 // ── Modelos ──
-let cargando = false;
+let cargando = false, fichaDe = "";
+const accionModelo = (m, a, texto, nota = "") => `<button data-m="${esc(m)}" data-a="${a}" title="${esc(nota)}">${texto}</button>`;
 async function modelos() {
   try {
     const lista = (await api("/api/modelos")).models || [];
     $("modelos").innerHTML = tabla(["Modelo", "Tipo", "Bits", "SQNR", "Tamaño", "Estado", ""],
-      lista.map(m => `<tr><td class="mono">${esc(m.model_id)}</td><td>${esc(m.type)}</td><td>${fmt(m.bits_per_weight, 1)}</td><td>${fmt(m.sqnr_db_avg, 1)} dB ${m.quality_certified ? "📋" : ""}</td><td>${fmt(m.file_size_gb, 2)} GB</td><td><span class="tag ${m.loaded ? "on" : ""}">${m.loaded ? "cargado" : "disponible"}</span></td><td><button data-m="${esc(m.model_id)}" data-a="${m.loaded ? "descargar" : "cargar"}" ${m.type !== "llm" && !m.loaded ? "disabled" : ""}>${m.loaded ? "Descargar" : "Cargar"}</button>${m.loaded && m.type === "llm" ? ` <button data-m="${esc(m.model_id)}" data-a="cargar" title="Recarga el modelo (~25-45 s) con el MTP/KV y la visión elegidos arriba">Recargar con opciones</button>` : ""}</td></tr>`), "No hay modelos .xeiron disponibles.");
-    document.querySelectorAll("[data-m]").forEach(b => b.onclick = async () => {
-      if (cargando) return; cargando = true; b.disabled = true; b.textContent = "…";
-      try { const cuerpo = { model_id: b.dataset.m };
-        if (b.dataset.a === "cargar") { const v = $("opt-variant").value, vi = $("opt-vision").value; if (v) cuerpo.variant = v; if (vi) cuerpo.vision = vi; }
-        await api("/api/" + b.dataset.a, cuerpo); } catch (x) { aviso(x.message); }
-      cargando = false; await modelos(); await refrescar();
-    });
+      lista.map(m => `<tr><td class="mono">${esc(m.model_id)}</td><td>${esc(m.type)}</td><td>${fmt(m.bits_per_weight, 1)}</td><td>${fmt(m.sqnr_db_avg, 1)} dB ${m.quality_certified ? "📋" : ""}</td><td>${fmt(m.file_size_gb, 2)} GB</td><td><span class="tag ${m.loaded ? "on" : ""}">${m.loaded ? "cargado" : "disponible"}</span></td><td>${m.type === "llm" ? accionModelo(m.model_id, "ficha", "Ajustes") + " " : ""}${m.loaded ? accionModelo(m.model_id, "descargar", "Descargar") : m.type === "llm" ? accionModelo(m.model_id, "cargar", "Cargar", "Con los ajustes de su ficha") : ""}</td></tr>`), "No hay modelos .xeiron disponibles.");
+    document.querySelectorAll("#modelos [data-m]").forEach(b => b.onclick = () => b.dataset.a === "ficha" ? abrirFicha(b.dataset.m) : ordenModelo(b, b.dataset.a, { model_id: b.dataset.m }));
+    await roles(lista.filter(m => m.type === "llm").map(m => m.model_id));
   } catch (err) { $("modelos").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
 }
+async function ordenModelo(b, accion, cuerpo) {
+  if (cargando) return; cargando = true; const antes = b.textContent; b.disabled = true; b.textContent = accion === "cargar" ? "Cargando…" : "…"; aviso("");
+  try { const r = await api("/api/" + accion, cuerpo); if (r.avisos && r.avisos.length) aviso(r.avisos.join(" ")); } catch (x) {
+    aviso(x.message);
+    if (accion === "cargar" && !cuerpo.force && x.message.includes("No cabe") && confirm(x.message + "\n\n¿Cargarlo igualmente? Puede fallar o ir muy lento.")) { cargando = false; b.disabled = false; b.textContent = antes; return ordenModelo(b, accion, { ...cuerpo, force: true }); }
+  }
+  cargando = false; b.disabled = false; b.textContent = antes;
+  await modelos(); await refrescar(); if (fichaDe) await abrirFicha(fichaDe);
+}
+
+// Modelos ligero y pesado: cualquier cliente puede pedir "xeiron-light" o "xeiron-heavy" y el servidor cambia solo
+async function roles(ids) {
+  let r; try { r = await api("/api/ia/roles"); } catch { $("roles").hidden = true; return; }
+  $("roles").hidden = false;
+  for (const rol of ["ligero", "pesado"]) {
+    const sel = $("rol-" + rol), el = r.elegidos[rol] || "";
+    sel.innerHTML = `<option value="">Automático (${esc(r.en_uso[rol] || "ninguno cabe")})</option>` + ids.map(i => `<option${i === el ? " selected" : ""}>${esc(i)}</option>`).join("");
+    sel.onchange = async () => { try { await api("/api/ia/roles/guardar", { [rol]: sel.value }); aviso(""); } catch (x) { aviso(x.message); } await roles(ids); };
+  }
+}
+
+// Ficha de carga: cada ajuste en automático o fijado a mano
+const CAMPOS_FICHA = [
+  ["ctx", "Contexto", "Tokens que caben entre lo que envías y la respuesta", [4096, 8192, 16384, 32768, 65536, 102400].map(n => [n, fmt(n / 1024, 0) + "K"])],
+  ["vision", "Visión", "Para enviar imágenes", [["off", "Apagada"], ["demanda", "Solo al usarla"], ["residente", "Siempre en la tarjeta"]]],
+  ["borrador", "Borrador", "Acelera la respuesta a cambio de memoria", [["si", "Encendido"], ["no", "Apagado"]]],
+  ["kv4", "Caché de contexto a 4 bits", "Cuatro veces más contexto en la misma memoria", [["si", "Encendida"], ["no", "Apagada"]]],
+  ["razonamiento", "Razonamiento", "Piensa antes de responder: más lento", [["si", "Encendido"], ["no", "Apagado"]]]];
+const NOMBRES_PERFIL = { auto: "Automático", rapido: "Rápido", contexto: "Contexto largo", imagenes: "Imágenes", calidad: "Calidad" };
+function pintarPlan(p) {
+  const gb = x => fmt(x / 1024, 1), pct = p.presupuesto_mb ? Math.min(100, 100 * p.estimado_mb / p.presupuesto_mb) : 0;
+  $("ficha-plan").innerHTML = `<div><span class="tag ${p.cabe ? "on" : "err"}">${p.cabe ? "Cabe" : "No cabe"}</span> Se cargaría con ${fmt(p.ctx / 1024, 0)}K de contexto, visión ${p.vision === "off" ? "apagada" : p.vision === "demanda" ? "solo al usarla" : "residente"} y borrador ${p.borrador ? "encendido" : "apagado"}.</div>
+    <div class="bar" style="height:10px;max-width:520px"><i style="width:${pct}%;background:var(${p.cabe ? "--s1" : "--bad"})"></i></div>
+    <div class="small">Unos ${gb(p.estimado_mb)} GB${p.presupuesto_mb == null ? "" : ` de ${gb(p.presupuesto_mb)} GB utilizables ahora mismo`} (estimación).</div>${p.avisos.map(a => `<div class="small">${esc(a)}</div>`).join("")}`;
+}
+async function abrirFicha(id) {
+  let f; try { f = await api("/api/ia/ficha?model_id=" + encodeURIComponent(id)); } catch (x) { aviso(x.message); return; }
+  const nueva = fichaDe !== id; fichaDe = id; $("ficha").hidden = false; $("ficha-titulo").textContent = "Ajustes de " + id;
+  const base = f.perfiles[f.perfil] || {};
+  const visibles = CAMPOS_FICHA.filter(([k]) => (k !== "vision" || f.admite.vision) && (k !== "borrador" || f.admite.borrador) && (k !== "kv4" || f.admite.kv4));
+  $("ficha-perfil").innerHTML = Object.keys(f.perfiles).map(p => `<option value="${esc(p)}"${p === f.perfil ? " selected" : ""}>${esc(NOMBRES_PERFIL[p] || p)}</option>`).join("");
+  $("ficha-campos").innerHTML = visibles.map(([k, nombre, nota, ops]) => {
+    const v = f.ajustes[k], hereda = base[k] ?? f.servidor[k], op = ops.filter(([x]) => k !== "ctx" || x <= f.admite.ctx_max);
+    if (v != null && v !== "auto" && !op.some(([x]) => String(x) === String(v))) op.push([v, v]);
+    const defecto = hereda == null ? "Automático" : `Según ${base[k] != null ? "el perfil" : "el servidor"} (${(ops.find(([x]) => String(x) === String(hereda)) || [0, hereda])[1]})`;
+    return `<label class="campo-ficha"><b>${nombre}</b><select data-k="${k}"><option value="">${esc(defecto)}</option>${hereda == null ? "" : `<option value="auto"${v === "auto" ? " selected" : ""}>Automático</option>`}${op.map(([x, t]) => `<option value="${esc(x)}"${String(x) === String(v) ? " selected" : ""}>${esc(t)}</option>`).join("")}</select><span class="small">${nota}</span></label>`;
+  }).join("");
+  const c = f.cargado;
+  $("ficha-cargado").textContent = c ? `Cargado ahora: ${fmt(c.ctx / 1024, 0)}K, visión ${c.vision}, ${c.variant}, ${fmt(c.vram_mb / 1024, 1)} GB en uso.${c.al_dia ? "" : " Hay cambios sin aplicar."}` : "";
+  $("ficha-cargar").textContent = c ? "Guardar y recargar" : "Guardar y cargar";
+  $("ficha-borrar").hidden = !(f.perfil in f.mis_perfiles);
+  pintarPlan(f.plan);
+  const ajustes = () => Object.fromEntries([...document.querySelectorAll("#ficha-campos select")].filter(s => s.value).map(s => [s.dataset.k, s.dataset.k === "ctx" && s.value !== "auto" ? +s.value : s.value]));
+  const guardar = extra => api("/api/ia/ficha/guardar", { model_id: id, perfil: $("ficha-perfil").value, ajustes: ajustes(), ...extra });
+  const orden = fn => async ev => { try { aviso(""); await fn(ev); } catch (x) { aviso(x.message); } };
+  document.querySelectorAll("#ficha-campos select").forEach(s => s.onchange = orden(async () => pintarPlan(await api("/api/ia/ficha/plan", { model_id: id, perfil: "auto", ajustes: { ...base, ...ajustes() } }))));
+  $("ficha-perfil").onchange = orden(async () => { await guardar({ ajustes: {} }); await abrirFicha(id); });
+  $("ficha-guardar").onclick = orden(async () => { await guardar(); await abrirFicha(id); });
+  $("ficha-cargar").onclick = orden(async ev => { await guardar(); await ordenModelo(ev.target, "cargar", { model_id: id }); });
+  $("ficha-nuevo").onclick = orden(async () => { const n = $("ficha-nombre").value.trim(); if (!n) throw new Error("Escribe un nombre para el perfil."); await guardar({ guardar_como: n, perfil: undefined }); $("ficha-nombre").value = ""; await abrirFicha(id); });
+  $("ficha-borrar").onclick = orden(async () => { await api("/api/ia/ficha/guardar", { model_id: id, borrar_perfil: f.perfil }); await abrirFicha(id); });
+  if (nueva) $("ficha").scrollIntoView({ block: "nearest" });
+}
+$("ficha-cerrar").onclick = () => { fichaDe = ""; $("ficha").hidden = true; };
 $("recargar").onclick = modelos;
 
 // ── Registros ──
@@ -353,15 +440,19 @@ function abrir(v) {
 document.querySelectorAll("#pestanas button").forEach(b => b.onclick = () => abrir(b.dataset.v));
 addEventListener("hashchange", () => { const v = location.hash.slice(1); if (v !== vista && v in CARGADORES) abrir(v); });
 let vuelta = 0;
+const RITMO = { modelos: 6, registros: 6 };      // cada cuántas vueltas de 2 s se refresca cada vista
 async function bucle() {
   vuelta++;
   await refrescar();
-  if (vista !== "resumen" && vuelta % (vista === "modelos" || vista === "registros" ? 6 : 2) === 0) await CARGADORES[vista]();
+  if (vista !== "resumen" && vuelta % (RITMO[vista] || 2) === 0) await CARGADORES[vista]();
   setTimeout(bucle, 2000);
 }
 const pedidaAlAbrir = location.hash.slice(1);   // las pestañas de panel_ia.js aún no existen
+$("idioma").value = IDIOMA.actual;
+$("idioma").onchange = ev => { IDIOMA.poner(ev.target.value); CARGADORES[vista](); };   // los números se repintan en su formato
 configuracion(); abrir(vista); bucle();
 </script>
 <script src="/panel_ia.js"></script>
+<script src="/panel_monitor.js"></script>
 </body>
 </html>

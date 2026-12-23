@@ -1,0 +1,819 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Axel Rocholl Gullón
+//
+// Parte de XEIRON. Software libre bajo GNU GPL v3, sin ninguna garantía (ver LICENSE).
+// Licencia comercial: xeiron.forge@gmail.com
+
+// Panel XEIRON — idioma (español / inglés). Se carga en <head>, antes que nada.
+// El panel se escribe en español; aquí se traduce lo que llega a la página, también lo que manda el servidor.
+// Texto nuevo en el panel = una línea nueva en TEXTOS («español|inglés»; {} vale por cualquier cosa y {n} por un número).
+"use strict";
+const IDIOMA = (() => {
+const TEXTOS = `
+XEIRON · Panel|XEIRON · Panel
+panel|panel
+Levantar el panel con el servidor|Start the panel with the server
+Abrir el navegador|Open the browser
+Claro / oscuro|Light / dark
+fijado en el .bat|set in the .bat
+guardado|saved
+Usar|Use
+Vigilar|Monitor
+Medir|Measure
+Sistema|System
+Resumen|Overview
+Rendimiento por petición|Per-request performance
+Agentes|Agents
+Modelos|Models
+Registros|Logs
+Tareas|Tasks
+Imágenes|Images
+Equipo|Hardware
+Motor|Engine
+Atención|Attention
+Orquestadores|Orchestrators
+Aprendizaje|Learning
+Estadísticas|Statistics
+Ajustes|Settings
+Servidor|Server
+Conectando…|Connecting…
+Modelo|Model
+Generación|Generation
+media de las 10 últimas|average of the last 10
+Primer token|First token
+Tokens desde el arranque|Tokens since startup
+Caché de prefijo|Prefix cache
+Especulación MTP|MTP speculation
+En espera|Queued
+Petición en curso|Current request
+Sin inferencia activa|No active inference
+Memoria y uso de GPU (%)|GPU memory and usage (%)
+Utilización|Utilization
+Generación en vivo (tokens/s)|Live generation (tokens/s)
+Potencia (W)|Power (W)
+Temperatura (°C)|Temperature (°C)
+Velocidad de prefill (tokens/s)|Prefill speed (tokens/s)
+Velocidad de generación (tokens/s)|Generation speed (tokens/s)
+Tiempo hasta el primer token (s)|Time to first token (s)
+Tokens del prompt|Prompt tokens
+Reutilizados|Reused
+Procesados|Processed
+Tokens generados|Generated tokens
+VRAM pico al generar (GiB)|Peak VRAM while generating (GiB)
+Peticiones|Requests
+las más recientes primero|most recent first
+Trabajos del agente|Agent jobs
+pulsa una fila para ver el informe|click a row to see the report
+Informe|Report
+Elige un trabajo.|Choose a job.
+Memoria del agente|Agent memory
+Modelos .xeiron|.xeiron models
+Actualizar|Refresh
+Cerrar|Close
+Perfil|Profile
+Al cambiarlo se quitan los ajustes a mano|Changing it clears the manual settings
+Guardar|Save
+Guardar y cargar|Save and load
+Guardar y recargar|Save and reload
+Guardar como perfil|Save as profile
+Borrar este perfil|Delete this profile
+Nombre del perfil|Profile name
+Nombre del perfil nuevo|New profile name
+Modelo ligero y modelo pesado|Light model and heavy model
+Pide el modelo «xeiron-light» o «xeiron-heavy» desde cualquier programa y el servidor cambia solo al que toque.|Request the model “xeiron-light” or “xeiron-heavy” from any program and the server switches to the right one by itself.
+Ligero|Light
+Borradores y mucho contexto|Drafts and long context
+Pesado|Heavy
+Revisar y afinar|Reviewing and refining
+Logs recientes (/logs)|Recent logs (/logs)
+Salidas recientes (/outputs)|Recent outputs (/outputs)
+Eventos del panel|Panel events
+cargas y descargas|loads and unloads
+Historial en memoria hasta reiniciar. Todo permanece en esta máquina.|History is kept in memory until restart. Everything stays on this machine.
+Recogiendo datos…|Collecting data…
+Este equipo no da esta lectura.|This computer does not provide this reading.
+hace {}|{} ago
+ahora|now
+días|days
+antiguas|older
+recientes →|newer →
+Sin peticiones todavía.|No requests yet.
+Apagado|Off
+Apagada|Off
+Encendido|On
+Encendida|On
+apagado|off
+apagada|off
+encendido|on
+Leyendo prompt|Reading prompt
+Generando|Generating
+generando|generating
+Listo|Ready
+Sin modelo|No model
+El servidor no responde: solo se muestran los datos de la GPU.|The server is not responding: only GPU data is shown.
+contexto {}|context {}
+cargado|loaded
+disponible|available
+ninguno cargado|none loaded
+ventilador {}|fan {}
+de {n}|of {n}
+petición en curso|current request
+generados|generated
+generados {}|generated {}
+de prompt|prompt
+petición|request
+peticiones|requests
+% reutilizado|% reused
+solo con kv4|only with kv4
+tok/ciclo|tok/cycle
+borradores aceptados|drafts accepted
+sin datos|no data
+reinicia el servidor para verlo|restart the server to see it
+peticiones esperando turno|requests waiting
+nadie esperando|nobody waiting
+Prompt {} tokens ({} reutilizados)|Prompt {} tokens ({} reused)
+Prompt {} ({} reutilizados)|Prompt {} ({} reused)
+contexto usado {}|context used {}
+Contexto disponible: {} tokens|Available context: {} tokens
+Potencia|Power
+Temperatura|Temperature
+Hora|Time
+Acción|Action
+Estado|Status
+Sin eventos todavía.|No events yet.
+En vivo|Live
+Desconectado|Disconnected
+reintentando|retrying
+Prefill (tok/s)|Prefill (tok/s)
+Generación (tok/s)|Generation (tok/s)
+Primer token (s)|First token (s)
+Generados|Generated
+VRAM pico (GiB)|Peak VRAM (GiB)
+Reutil.|Reused
+1er token|1st token
+Fin|Finish
+Inicio|Start
+Paso|Step
+Modo|Mode
+Tarea|Task
+El agente todavía no ha hecho ningún trabajo.|The agent has not done any work yet.
+La memoria del agente está desactivada (XEIRON_AGENTE_MEMORIA=off).|Agent memory is disabled (XEIRON_AGENTE_MEMORIA=off).
+índice {} de {} caracteres|index {} of {} characters
+Nombre|Name
+Tipo|Type
+Fecha|Date
+Descripción|Description
+Olvidar|Forget
+El agente todavía no ha guardado nada.|The agent has not saved anything yet.
+¿Borrar el recuerdo "{}"? No se puede deshacer.|Delete the memory "{}"? This cannot be undone.
+Informe {}|Report {}
+Tamaño|Size
+Descargar|Unload
+Cargar|Load
+Con los ajustes de su ficha|With the settings on its card
+No hay modelos .xeiron disponibles.|No .xeiron models available.
+Cargando…|Loading…
+¿Cargarlo igualmente? Puede fallar o ir muy lento.|Load it anyway? It may fail or run very slowly.
+Automático|Automatic
+automático|automatic
+Automático ({})|Automatic ({})
+ninguno cabe|none fits
+Contexto|Context
+Tokens que caben entre lo que envías y la respuesta|Tokens available for what you send plus the reply
+Visión|Vision
+Para enviar imágenes|For sending images
+Solo al usarla|Only when used
+Siempre en la tarjeta|Always on the card
+Borrador|Draft model
+Acelera la respuesta a cambio de memoria|Speeds up replies at the cost of memory
+Caché de contexto a 4 bits|4-bit context cache
+Cuatro veces más contexto en la misma memoria|Four times more context in the same memory
+Razonamiento|Reasoning
+Piensa antes de responder: más lento|Thinks before replying: slower
+Rápido|Fast
+Contexto largo|Long context
+Calidad|Quality
+Cabe|Fits
+No cabe|Does not fit
+solo al usarla|only when used
+residente|always loaded
+demanda|on demand
+Se cargaría con {} de contexto, visión {} y borrador {}.|It would load with {} of context, vision {} and draft model {}.
+Unos {} GB de {} GB utilizables ahora mismo (estimación).|About {} GB of {} GB usable right now (estimate).
+Unos {} GB (estimación).|About {} GB (estimate).
+Ajustes de {}|Settings for {}
+Según el perfil ({})|From the profile ({})
+Según el servidor ({})|From the server ({})
+Cargado ahora: {}, visión {}, {}, {} GB en uso.|Loaded now: {}, vision {}, {}, {} GB in use.
+Hay cambios sin aplicar.|There are changes not applied yet.
+Escribe un nombre para el perfil.|Enter a name for the profile.
+Fichero|File
+Sin logs.|No logs.
+Sin salidas.|No outputs.
+＋ Chat nuevo|＋ New chat
+Pensar antes de responder|Think before replying
+Máx. tokens|Max tokens
+Plantillas|Templates
+Plantillas…|Templates…
+Guardar lo escrito…|Save current text…
+Borrar una…|Delete one…
+Exportar|Export
+Instrucciones de sistema|System instructions
+Opcional|Optional
+Escribe o arrastra aquí imágenes y ficheros de texto. Intro envía, Mayús+Intro salta de línea.|Type, or drop images and text files here. Enter sends, Shift+Enter adds a new line.
+Parar|Stop
+Enviar|Send
+Tú|You
+imagen adjunta|attached image
+Vista previa|Preview
+Copiar|Copy
+Editar|Edit
+Repetir|Retry
+Habla con el modelo cargado. Las conversaciones se guardan en esta máquina.|Talk to the loaded model. Conversations are saved on this machine.
+Se quitan los mensajes que vienen después. ¿Seguir?|The messages after this one will be removed. Continue?
+Borrar|Delete
+Sin conversaciones.|No conversations.
+¿Borrar esta conversación? No se puede deshacer.|Delete this conversation? This cannot be undone.
+{}: más de 1 MB. Usa la vista Tareas con su ruta.|{}: over 1 MB. Use the Tasks view with its path.
+{} no es un fichero de texto.|{} is not a text file.
+No se puede adjuntar {} (solo imágenes de hasta 32 MB, máximo 32).|Cannot attach {} (images only, up to 32 MB each, 32 at most).
+No hay ningún modelo cargado: ve a Modelos y carga uno.|No model is loaded: go to Models and load one.
+Pensando…|Thinking…
+primer token {}|first token {}
+cortado por máx. tokens|cut off by max tokens
+Pregunta|Question
+Respuesta|Answer
+Escribe antes el texto de la plantilla.|Write the template text first.
+Nombre de la plantilla|Template name
+Nombre de la plantilla que quieres borrar|Name of the template to delete
+Arrancar|Start
+Reiniciar|Restart
+Arrancando…|Starting…
+En marcha|Running
+Pico de VRAM medido del 27B (RTX 5070 Ti de 16 303 MiB, mtp-kv4, contexto 81 920; A4-S a 8 192), en MiB, con visión off / a demanda / residente: {}|Measured peak VRAM of the 27B (RTX 5070 Ti with 16,303 MiB, mtp-kv4, context 81,920; A4-S at 8,192), in MiB, with vision off / on demand / always loaded: {}
+¿Parar el servidor XEIRON? Se corta lo que esté generando.|Stop the XEIRON server? Anything it is generating will be cut off.
+¿Reiniciar el servidor XEIRON?|Restart the XEIRON server?
+Encargar un trabajo al agente|Give the agent a job
+los encargos del panel se paran si cierras el panel|jobs started here stop if you close the panel
+Qué debe conseguir y cómo se sabe que está hecho|What it must achieve and how to tell it is done
+Carpeta absoluta (cuanto más pequeña, mejor)|Absolute folder (the smaller, the better)
+Solo lectura|Read only
+Puede editar|Can edit
+Puede ejecutar pruebas y git de lectura|Can run tests and read-only git
+Pasos|Steps
+Habilidades:|Skills:
+Habilidades|Skills
+Elegir las que encajen|Pick the ones that fit
+Proponer una habilidad al terminar|Propose a skill when finished
+Lanzar|Launch
+Pulsa un trabajo|Click a job
+Cancelar|Cancel
+Guardar como habilidad|Save as skill
+Instrucción para continuar el trabajo elegido|Instruction to continue the chosen job
+Continuar|Continue
+Cambios en los ficheros|File changes
+ficheros|files
+este trabajo no cambió ningún fichero|this job did not change any file
+nuevo|new
+Deshacer este cambio|Undo this change
+Está igual que antes del encargo.|Same as before the job.
+¿Dejar {} como estaba antes del encargo? También se pierden los cambios que hayas hecho tú después (se guarda una copia).|Restore {} to how it was before the job? Any changes you made afterwards are lost too (a copy is kept).
+Deshecho. Copia de lo que había: {}|Undone. Copy of the previous content: {}
+Deshecho.|Undone.
+Qué|What
+Detalle|Detail
+falló|failed
+Sin pasos.|No steps.
+ninguna todavía|none yet
+El agente podrá modificar archivos de esa carpeta. ¿Lanzar?|The agent will be able to modify files in that folder. Launch?
+Borrador «{}» creado: revísalo y apruébalo en Aprendizaje.|Draft “{}” created: review and approve it in Learning.
+Tarea sobre ficheros|Task on files
+el modelo los lee y responde|the model reads them and replies
+Qué hacer: resumir, extraer, comparar, redactar…|What to do: summarize, extract, compare, write…
+Rutas absolutas, una por línea. O arrastra ficheros de texto aquí.|Absolute paths, one per line. Or drop text files here.
+Pensar (más lento)|Think (slower)
+Ejecutar|Run
+Sin resultado todavía.|No result yet.
+Trabajando…|Working…
+Tareas programadas|Scheduled tasks
+solo lectura|read only
+solo si el servidor está encendido|only if the server is on
+con el panel abierto|with the panel open
+Agente|Agent
+A las|At
+o cada|or every
+a las {}|at {}
+cada {}|every {}
+Instrucción|Instruction
+Agente: carpeta absoluta · Tarea: rutas separadas por ;|Agent: absolute folder · Task: paths separated by ;
+Programar|Schedule
+{}: más de 1 MB; pon su ruta en lugar de arrastrarlo.|{}: over 1 MB; enter its path instead of dropping it.
+Cuándo|When
+Último resultado|Last result
+Pausar|Pause
+Activar|Enable
+No hay tareas programadas.|No scheduled tasks.
+¿Borrar la tarea programada?|Delete the scheduled task?
+Buscar en lo ya hecho|Search past work
+chats, encargos del agente y habilidades|chats, agent jobs and skills
+Al menos 3 caracteres|At least 3 characters
+Buscar|Search
+un borrador no se usa hasta que lo apruebas|a draft is not used until you approve it
+Cuándo usarla, pasos y errores a evitar|When to use it, steps and mistakes to avoid
+Guardar y aprobar|Save and approve
+borrador|draft
+aprobada|approved
+Todavía no hay habilidades. Termina un encargo y pulsa «Guardar como habilidad».|No skills yet. Finish a job and click “Save as skill”.
+¿Borrar esta habilidad?|Delete this skill?
+Título|Title
+Extracto|Excerpt
+Nada encontrado.|Nothing found.
+Guardar cambios|Save changes
+(defecto)|(default)
+el entorno manda: {}|the environment overrides it: {}
+Sin cambios.|No changes.
+Con 0.0.0.0 el servidor queda accesible desde tu red. Define antes XEIRON_API_KEY. ¿Continuar?|With 0.0.0.0 the server can be reached from your network. Set XEIRON_API_KEY first. Continue?
+Los lee launch_server.bat. Para abrirlo a la red: XEIRON_HOST 0.0.0.0 Y definir XEIRON_API_KEY.|Read by launch_server.bat. To open it to the network: XEIRON_HOST 0.0.0.0 AND set XEIRON_API_KEY.
+servidor|server
+agente|agent
+Sin datos.|No data.
+Libre|Free
+Hacen falta al menos 3 puntos.|At least 3 points are needed.
+primera capa|first layer
+última capa|last layer
+Temperatura CPU|CPU temperature
+Disco|Disk
+Red|Network
+VRAM de la GPU 0: qué hay en cada zona|GPU 0 VRAM: what is in each zone
+VRAM de la GPU 1|GPU 1 VRAM
+RAM: qué hay en cada zona|RAM: what is in each zone
+Carga de cada núcleo (%)|Load per core (%)
+CPU y RAM (%)|CPU and RAM (%)
+Temperaturas (°C)|Temperatures (°C)
+Consumo de las GPU (W)|GPU power draw (W)
+Uso de las GPU (%)|GPU usage (%)
+Disco (MB/s)|Disk (MB/s)
+Lee|Read
+Escribe|Write
+PCIe de la GPU 0 (MB/s)|GPU 0 PCIe (MB/s)
+Recibe|Receive
+Envía|Send
+Memoria por programa|Memory by program
+Discos|Disks
+hilos|threads
+leída de {}|read from {}
+abre MSI Afterburner para verla|open MSI Afterburner to see it
+en disco: {}|on disk: {}
+no hay|none
+MB/s recibe|MB/s receive
+envía {}|send {}
+lee|read
+escribe {}|write {}
+baja|down
+sube {}|up {}
+Hilo {}: {}|Thread {}: {}
+Programa|Program
+Procesos|Processes
+Leyendo los procesos…|Reading processes…
+Unidad|Drive
+Usado|Used
+Servidor XEIRON|XEIRON server
+Conector MCP|MCP connector
+Conector Basalt|Basalt connector
+Trabajo de XEIRON|XEIRON job
+Otros|Others
+otros|others
+Pesos|Weights
+Grafos y cálculo|Graphs and compute
+Reserva de PyTorch|PyTorch reserve
+Controlador CUDA|CUDA driver
+Otros programas|Other programs
+Servidor: embeddings|Server: embeddings
+Servidor: caché de prefijo|Server: prefix cache
+Servidor: resto|Server: rest
+Otros programas y sistema|Other programs and system
+El servidor está apagado.|The server is off.
+Contexto ocupado|Context in use
+Trozos del contexto|Context chunks
+Reutilizado|Reused
+Leído|Read
+Generado|Generated
+Memoria por sección|Memory by section
+KV-cache por capa (MiB)|KV cache per layer (MiB)
+KV-cache|KV cache
+Ocupado|In use
+Reservado y libre|Reserved and free
+Tiempo de cada trozo del prefill (ms)|Time per prefill chunk (ms)
+El último trozo no se mide hasta que sale el primer token.|The last chunk is not measured until the first token comes out.
+Tiempo de cada capa en el prefill (ms)|Time per layer in prefill (ms)
+Se mide con esta vista abierta mientras se lee un prompt.|Measured while a prompt is being read with this view open.
+Pesos de cada capa (MiB)|Weights per layer (MiB)
+Normas|Norms
+Bits por peso de cada capa|Bits per weight of each layer
+Capas|Layers
+Capa|Layer
+capas|layers
+No hay ningún modelo cargado.|No model is loaded.
+más {} en RAM|plus {} in RAM
+todo en VRAM|all in VRAM
+{} con datos|{} with data
+trozos de hasta {}|chunks of up to {}
+sin prompt todavía|no prompt yet
+{} (en RAM)|{} (in RAM)
+Capa {}|Layer {}
+ventana|sliding window
+lineal|linear
+Sin KV-cache.|No KV cache.
+Tokens {} a {}: {} % ocupado|Tokens {} to {}: {} % in use
+Tokens {} a {}|Tokens {} to {}
+Tokens {}|Tokens {}
+Los prompts de un solo trozo no dan tiempos por trozo.|Single-chunk prompts give no per-chunk times.
+principio del prompt|start of the prompt
+final|end
+Manda un prompt con esta vista abierta.|Send a prompt with this view open.
+KV formato|KV format
+KV reservado|KV reserved
+KV ocupado|KV in use
+fijo|fixed
+Sin capas.|No layers.
+Cada casilla son {} tokens.|Each square is {} tokens.
+en curso|in progress
+última petición|last request
+Ver|View
+todas las capas|all layers
+capa {}, por cabezas|layer {}, by head
+capa {}|layer {}
+Capturar|Capture
+cada token|every token
+Congelar|Freeze
+Seguir en vivo|Resume live
+Guardar imagen|Save image
+Guardar datos|Save data
+Momento|Moment
+Cada columna es un tramo del contexto, del principio (izquierda) al token actual (derecha). Más intenso, más atención. En automático la captura frena la generación un 10 % aproximadamente; las demás opciones, bastante más.|Each column is a stretch of the context, from the beginning (left) to the current token (right). The stronger the color, the more attention. In automatic mode, capturing slows generation by about 10 %; the other options, considerably more.
+A qué tokens mira más|Tokens it looks at most
+Dispersión de la atención (bits de entropía)|Attention spread (bits of entropy)
+Baja: mira a pocos tokens. Alta: reparte la atención.|Low: it looks at few tokens. High: attention is spread out.
+Entropía media a lo largo de la respuesta|Average entropy along the reply
+Entropía|Entropy
+Para ver la atención, activa XEIRON_MONITOR_ATENCION en Ajustes y reinicia el servidor.|To see attention, enable XEIRON_MONITOR_ATENCION in Settings and restart the server.
+Error: {}|Error: {}
+momentos|moments
+{} ms por captura|{} ms per capture
+esperando a que el modelo genere|waiting for the model to generate
+Deja esta vista abierta y pide algo al modelo desde el chat.|Leave this view open and ask the model something from the chat.
+Token {} de la respuesta:|Token {} of the reply:
+posición {}|position {}
+media de las cabezas de cada capa|average over the heads of each layer
+inicio|start
+respuesta desde el {}|reply from {}
+{} (respuesta)|{} (reply)
+Posición|Position
+lunes, {}|Monday, {}
+martes, {}|Tuesday, {}
+miércoles, {}|Wednesday, {}
+jueves, {}|Thursday, {}
+viernes, {}|Friday, {}
+sábado, {}|Saturday, {}
+domingo, {}|Sunday, {}
+lunes|Monday
+martes|Tuesday
+miércoles|Wednesday
+jueves|Thursday
+viernes|Friday
+sábado|Saturday
+domingo|Sunday
+completas|completed
+cortadas por longitud|cut off by length
+canceladas|cancelled
+con error|with an error
+Periodo|Period
+Último día|Last day
+Todo|All
+todos|all
+Precio kWh|Price per kWh
+Usos|Usage
+Tokens de entrada|Input tokens
+Reutilizado de la caché|Reused from cache
+Lectura ahorrada|Reading time saved
+Tiempo de trabajo|Working time
+Velocidad|Speed
+Electricidad de las GPU|GPU electricity
+Tokens de entrada por día|Input tokens per day
+Leídos|Read
+Tokens generados por día|Generated tokens per day
+Peticiones por día|Requests per day
+Horas de trabajo por día|Working hours per day
+Matriz de dispersión|Scatter matrix
+Datos|Data
+equipo en vivo|live hardware
+Cada punto es una petición o una lectura; el punto grande con borde es el último. En la diagonal, cómo se reparte cada medida.|Each dot is a request or a reading; the large outlined dot is the latest. The diagonal shows how each measurement is distributed.
+Cuándo se usa (peticiones por hora)|When it is used (requests per hour)
+Velocidad de generación (peticiones por tramo de tok/s)|Generation speed (requests per tok/s range)
+Primer token (peticiones por tramo de segundos)|First token (requests per range of seconds)
+Cómo acaban las peticiones|How requests end
+velocidades: mediana|speeds: median
+Trabajo de los agentes|Agent work
+Pasos por encargo|Steps per job
+Tokens por encargo|Tokens per job
+Entrada|Input
+Salida|Output
+Herramientas del agente|Agent tools
+Herramientas MCP y órdenes del panel|MCP tools and panel commands
+Equipo a lo largo del periodo|Hardware over the period
+Temperaturas máximas (°C)|Maximum temperatures (°C)
+Uso (%)|Usage (%)
+Memoria (GiB)|Memory (GiB)
+servidas|served
+% que antes|% vs. before
+por petición|per request
+tokens sin releer|tokens not re-read
+estimado, por la caché de prefijo|estimated, from the prefix cache
+leyendo y generando|reading and generating
+mediana|median
+del {} al {} en 8 de cada 10|{} to {} in 8 out of 10
+9 de cada 10 en menos de {}|9 out of 10 in under {}
+medida con el panel abierto|measured with the panel open
+se mide desde ahora, con el panel abierto|measured from now on, with the panel open
+Horas|Hours
+De {} a {}|{} to {}
+Final|Ending
+Parte|Share
+Sin peticiones en este periodo.|No requests in this period.
+Tiempo|Time
+Lectura|Reading
+Desde|From
+Veces|Times
+Fallos|Failures
+Tiempo medio|Average time
+Último uso|Last used
+Nada registrado en este periodo.|Nothing recorded in this period.
+minutos medidos|minutes measured
+se guarda una lectura por minuto con el panel abierto|one reading per minute is saved while the panel is open
+Sin encargos en este periodo.|No jobs in this period.
+Herramienta|Tool
+Uso GPU 0 (%)|GPU 0 usage (%)
+Consumo (W)|Power draw (W)
+Temp. GPU (°C)|GPU temp. (°C)
+Entrada (tokens)|Input (tokens)
+Encargar una tarea|Give it a task
+la hace el orquestador con sus herramientas y permisos, usando el modelo local|the orchestrator does it with its own tools and permissions, using the local model
+Qué debe hacer|What it must do
+Carpeta de trabajo absoluta (opcional)|Absolute working folder (optional)
+Encargar|Assign
+Conectar cualquier otro|Connect any other
+copia y pega en su configuración|copy and paste into its configuration
+en marcha|running
+parado|stopped
+no instalado|not installed
+Cuando lo instales aparecerá aquí.|It will show up here once you install it.
+usa el modelo local|uses the local model
+sin el modelo local|without the local model
+herramientas XEIRON|XEIRON tools
+sin herramientas XEIRON|no XEIRON tools
+sesiones|sessions
+mensajes|messages
+agentes trabajando|agents working
+Llamadas|Calls
+Usarlo por defecto|Use it by default
+Conectar a XEIRON|Connect to XEIRON
+Con|With
+Modelo (cualquier cliente compatible con OpenAI)|Model (any OpenAI-compatible client)
+Herramientas (cualquier cliente MCP)|Tools (any MCP client)
+Sin salida todavía.|No output yet.
+Carga antes un modelo: se conecta con el que esté cargado.|Load a model first: it connects using the loaded one.
+Se añadirá {} y las herramientas XEIRON a la configuración de {}, y será su modelo por defecto.|{} and the XEIRON tools will be added to the {} configuration, and it will be its default model.
+Se añadirá {} y las herramientas XEIRON a la configuración de {}.|{} and the XEIRON tools will be added to the {} configuration.
+Se guarda una copia antes.|A copy is saved first.
+¿Seguir?|Continue?
+Copia: {}|Copy: {}
+Generar una imagen|Generate an image
+Describe la imagen (mejor en inglés)|Describe the image (English works best)
+Qué evitar (solo en modelos con CFG)|What to avoid (only for models with CFG)
+Ancho|Width
+Alto|Height
+Semilla|Seed
+al azar|random
+Generar|Generate
+ComfyUI y el servidor XEIRON comparten la GPU: descarga antes el modelo de texto.|ComfyUI and the XEIRON server share the GPU: unload the text model first.
+generando…|generating…
+ComfyUI listo|ComfyUI ready
+en espera|queued
+en_curso|in progress
+terminado|finished
+bloqueado|blocked
+cancelado|cancelled
+inacabado|unfinished
+error ({})|error ({})
+lectura|read only
+edicion|edit
+convencion|convention
+proyecto|project
+referencia|reference
+tarea|task
+habilidad|skill
+carpeta|folder
+cargar|load
+descargar|unload
+panel: {}|panel: {}
+arrancar servidor|start server
+parar servidor|stop server
+guardar ajustes|save settings
+guardar habilidad|save skill
+proponer habilidad|propose skill
+programar tarea|schedule task
+deshacer cambio del agente|undo agent change
+conectar orquestador|connect orchestrator
+encargo a orquestador|orchestrator job
+generar imagen|generate image
+cargar modelo|load model
+descargar modelo|unload model
+servidor parado (PID {})|server stopped (PID {})
+no se pudo leer {}|could not read {}
+{}: ajuste desconocido|{}: unknown setting
+{} solo se cambia editando el fichero|{} can only be changed by editing the file
+{}: contiene caracteres no permitidos|{}: contains characters that are not allowed
+{}: uno de {}|{}: one of {}
+{}: desde el panel solo direcciones locales|{}: only local addresses can be set from the panel
+{}: true o false|{}: true or false
+{}: entre {} y {}|{}: between {} and {}
+{}: número no válido|{}: invalid number
+{}: no se puede editar con seguridad; cámbialo a mano|{}: cannot be edited safely; change it by hand
+no están en config.json: {}|not in config.json: {}
+ruta fuera de la carpeta: {}|path outside the folder: {}
+error: {}|error: {}
+el servidor no responde ({}); arráncalo desde Modelos|the server is not responding ({}); start it from Models
+Reinicia el servidor, el MCP y el panel para aplicarlo.|Restart the server, the MCP and the panel to apply it.
+identificador no válido|invalid identifier
+faltan los mensajes|messages are missing
+no hay ningún modelo cargado|no model is loaded
+mensajes no válidos|invalid messages
+no existe ese chat|that chat does not exist
+solo se puede parar un servidor local en Windows|only a local server on Windows can be stopped
+en ese puerto escucha otro programa: no lo toco|another program is listening on that port: leaving it alone
+el servidor ya estaba apagado|the server was already off
+no hay cambios|no changes
+la habilidad necesita un nombre|the skill needs a name
+la habilidad está vacía|the skill is empty
+ese encargo aún no tiene informe|that job has no report yet
+el servidor está apagado|the server is off
+faltan la tarea y la carpeta|the task and the folder are missing
+la carpeta debe ser absoluta y existir|the folder must be absolute and exist
+falta el mensaje|the message is missing
+falta la instrucción|the instruction is missing
+añade algún fichero o ruta|add a file or path
+no existe ese encargo|that job does not exist
+el agente no tocó ese fichero|the agent did not touch that file
+el encargo sigue en marcha: cancélalo antes|the job is still running: cancel it first
+falta el original guardado|the saved original is missing
+faltan el nombre o el tipo|the name or the type is missing
+escribe al menos 3 caracteres|type at least 3 characters
+tipo: agente o tarea|type: agent or task
+faltan nombre, instrucción o carpeta/ficheros|name, instruction or folder/files missing
+hora en formato HH:MM|time in HH:MM format
+indica una hora o un intervalo de 5 minutos o más|enter a time or an interval of 5 minutes or more
+taskkill falló|taskkill failed
+config.json ilegible: corrígelo a mano|config.json is unreadable: fix it by hand
+archivos no válidos|invalid files
+este servidor no trae esta función: reinícialo con la versión nueva|this server does not have this feature: restart it with the new version
+nvidia-smi no disponible: {}|nvidia-smi not available: {}
+nvidia-smi falló|nvidia-smi failed
+XEIRON no accesible en {}: {}|XEIRON not reachable at {}: {}
+Respuesta no JSON: {}|Non-JSON response: {}
+Fallo interno de sondeo: {}|Internal polling failure: {}
+la memoria está desactivada|memory is disabled
+Host no admitido (decláralo en XEIRON_HOSTS)|Host not allowed (declare it in XEIRON_HOSTS)
+solo desde esta máquina|only from this machine
+no existe ese agente|that agent does not exist
+no existe ese recuerdo|that memory does not exist
+no existe {}|{} does not exist
+falta model_id|model_id is missing
+ComfyUI rechazó el flujo: {}|ComfyUI rejected the workflow: {}
+ComfyUI no responde en {}: ábrelo antes|ComfyUI is not responding at {}: open it first
+PANEL_COMFYUI_URL debe apuntar a esta máquina|PANEL_COMFYUI_URL must point to this machine
+flujo desconocido|unknown workflow
+describe la imagen|describe the image
+imagen no válida|invalid image
+{} conectado a {}.|{} connected to {}.
+Reinícialo para que lo cargue.|Restart it so it takes effect.
+{}: no está instalado o no está en el PATH|{}: not installed or not in the PATH
+Hermes pide al menos {} tokens de contexto y el modelo está cargado con {}|Hermes needs at least {} tokens of context and the model is loaded with {}
+falló «{}»: {}|“{}” failed: {}
+copia anterior: {}|previous copy: {}
+carga antes un modelo: hace falta su nombre|load a model first: its name is needed
+falta la tarea|the task is missing
+En automático cabe con contexto {}, visión {}, borrador {}.|On automatic it fits with context {}, vision {}, draft model {}.
+No cabe: hacen falta ~{} GB y hay {} GB utilizables.|Does not fit: it needs ~{} GB and {} GB are usable.
+Ni en automático cabe: cierra programas que usen la tarjeta o elige un modelo de menos bits.|It does not fit even on automatic: close programs that use the card or choose a model with fewer bits.
+Este modelo admite como mucho {} tokens de contexto.|This model supports at most {} tokens of context.
+Este modelo no lleva visión: se carga solo con texto.|This model has no vision: it loads as text only.
+Este modelo no lleva borrador: se carga sin especulación.|This model has no draft model: it loads without speculation.
+La cache KV a 4 bits solo está validada en Qwen3.8-27B: se usa la normal.|The 4-bit KV cache is only validated on Qwen3.8-27B: the normal one is used.
+Va muy justo de memoria: si otro programa usa la tarjeta, puede ir muy lento.|Memory is very tight: if another program uses the card, it may run very slowly.
+Los valores por defecto del servidor no cabían con este modelo: se han reducido.|The server defaults did not fit with this model: they were reduced.
+ajuste desconocido: {} (valen: {})|unknown setting: {} (valid: {})
+perfil desconocido: {}|unknown profile: {}
+rol desconocido: {} (ligero \\x7c pesado)|unknown role: {} (light \\x7c heavy)
+nombre de perfil no válido: '{}'|invalid profile name: '{}'
+'{}' no es un perfil propio|'{}' is not one of your profiles
+ctx '{}' no es un número|ctx '{}' is not a number
+variante '{}' no válida ({})|variant '{}' is not valid ({})
+omitida: el servidor estaba apagado|skipped: the server was off
+ruta desconocida|unknown path
+sí|on
+visión|vision
+atención|attention
+atencion|attention
+salida|output
+normas|norms
+(sin nombre)|(unnamed)
+no|off
+lanzado|launched
+{}: debe ser un objeto JSON|{}: must be a JSON object
+No se encontró config.json compatible para {}.|No compatible config.json found for {}.
+Solo se pueden cargar modelos LLM directamente.|Only LLM models can be loaded directly.
+{} es de tipo '{}'.|{} is of type '{}'.
+Formato inválido en {}: el contenido raíz debe ser un objeto JSON.|Invalid format in {}: the root must be a JSON object.
+No se encontró directorio de modelos en: {}.|No model directory found at: {}.
+Rutas probadas: {}.|Paths tried: {}.
+ctx mínimo: {}|minimum ctx: {}
+{} '{}' no válido ({} \\x7c auto)|{} '{}' is not valid ({} \\x7c auto)
+Modelo no encontrado: {}|Model not found: {}
+Modelo no encontrado en el registro: {}|Model not found in the registry: {}
+Modelo no encontrado|Model not found
+Modelo no está cargado: {}|Model is not loaded: {}
+Error cargando modelo: {}|Error loading model: {}
+{} no es un modelo de texto: no tiene ficha de carga.|{} is not a text model: it has no load card.
+El modelo está generando: espera a que termine para descargarlo.|The model is generating: wait for it to finish before unloading it.
+El modelo está generando: espera a que termine para cambiar sus opciones.|The model is generating: wait for it to finish before changing its options.
+Este servidor no sabe abrir {}: su versión de transformers no incluye '{}'.|This server cannot open {}: its transformers version does not include '{}'.
+Arráncalo con launch_server_auto.bat.|Start it with launch_server_auto.bat.
+{} sigue ocupado tras {} min: no se cambia de modelo.|{} is still busy after {} min: the model is not switched.
+Falta de memoria con {} tokens de contexto: se ha reintentado con {}.|Out of memory with {} tokens of context: retried with {}.
+La tarjeta ha quedado llena: puede desbordar a la memoria del sistema y ir muy lento.|The card is full: it may spill into system memory and run very slowly.
+Baja el contexto o quita visión/borrador.|Lower the context or turn off vision/draft model.
+`;
+const EXACTOS = new Map(), PLANTILLAS = [];
+for (const linea of TEXTOS.trim().split("\n")) {
+  const [es, en] = linea.split("|").map(x => x.replaceAll("\\x7c", "|"));
+  if (!/\{n?\}/.test(es)) { EXACTOS.set(es, en); continue; }
+  PLANTILLAS.push([new RegExp("^" + es.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{n\}/g, "([\\d—].*)").replace(/\{\}/g, "(.+?)") + "$"), en]);
+}
+PLANTILLAS.sort((a, b) => b[0].source.length - a[0].source.length);      // primero la más concreta
+// Exacto, plantilla y, si no, por trozos: «a · b», frases seguidas, «12 algo», «algo:» y «algo.»
+function traducir(s) {
+  const c = s.replace(/\s+/g, " ").trim();
+  if (!c || !/[a-záéíóúñ]{2}|[A-Z]/i.test(c)) return s;
+  const r = frase(c);
+  return r === c ? s : /^\s*/.exec(s)[0] + r + /\s*$/.exec(s)[0];
+}
+function frase(c) {
+  if (EXACTOS.has(c)) return EXACTOS.get(c);
+  for (const [re, en] of PLANTILLAS) { const m = re.exec(c); if (m) { let i = 0; return en.replace(/\{n?\}/g, () => frase(m[++i])); } }
+  for (const corte of [/(\s*·\s*)/, /(?<=\.)( )(?=[A-ZÁÉÍÓÚ¿«])/]) { const p = c.split(corte); if (p.length > 1) return p.map((x, i) => i % 2 || !x ? x : frase(x)).join(""); }
+  let m = /^([\d.,—~+−-]+ (?:[KM] )?)(.+)$/.exec(c); if (m) return m[1] + frase(m[2]);
+  m = /^([^:]+)(: [\d—].*)$/.exec(c); if (m) return frase(m[1]) + m[2];
+  m = /^(.+)([:.])$/.exec(c); return m ? frase(m[1]) + m[2] : c;
+}
+
+// ── Aplicarlo a la página ── Lo que escribe la persona, el modelo o un fichero no se toca
+const AJENO = "script,style,code,[data-notr],.msg .txt,.msg pre,#ch-lista [data-c],td.largo,#im-galeria,#ch-adj,#ta-adj,#at-top .mono,#at-titulo b,#ag-dif .mono,#ag-dif pre,#ag-hab label,option:not([value])";
+const ATRIBUTOS = ["title", "placeholder", "aria-label", "alt"], vistos = new WeakMap();
+const guardado = localStorage.getItem("xeiron.idioma");
+let actual = guardado || ((navigator.language || "es").toLowerCase().startsWith("es") ? "es" : "en");
+const T = s => actual === "en" ? traducir(s) : s;
+function cambiar(nodo, clave, valor, pon, soloExacto) {
+  let v = vistos.get(nodo); const puesto = v && v[clave];
+  const es = puesto && puesto.en === valor ? puesto.es : valor;
+  const nuevo = soloExacto && !EXACTOS.has(es.trim()) ? es : T(es);
+  if (nuevo !== es) { if (!v) vistos.set(nodo, v = {}); v[clave] = { es, en: nuevo }; }
+  if (nuevo !== valor) pon(nuevo);
+}
+function texto(n) {
+  const p = n.parentElement; if (!p || !n.data.trim() || p.closest(AJENO + ",textarea")) return;
+  cambiar(n, "t", n.data, v => n.data = v, !!p.closest("pre"));
+}
+function atributos(e) { if (e.closest(AJENO)) return; for (const a of ATRIBUTOS) if (e.hasAttribute(a)) cambiar(e, a, e.getAttribute(a), v => e.setAttribute(a, v)); }
+function recorrer(raiz) {
+  if (raiz.nodeType === 3) return texto(raiz);
+  if (raiz.nodeType !== 1) return;
+  atributos(raiz);
+  const w = document.createTreeWalker(raiz, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  while (w.nextNode()) w.currentNode.nodeType === 3 ? texto(w.currentNode) : atributos(w.currentNode);
+}
+new MutationObserver(lista => {
+  if (actual !== "en") return;
+  for (const m of lista) {
+    if (m.type === "childList") m.addedNodes.forEach(recorrer);
+    else if (m.type === "characterData") texto(m.target);
+    else atributos(m.target);
+  }
+}).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATRIBUTOS });
+document.documentElement.lang = actual;
+for (const f of ["confirm", "prompt"]) { const nativo = window[f].bind(window); window[f] = (m, ...r) => nativo(String(m).split("\n\n").map(T).join("\n\n"), ...r); }
+
+return {
+  T, get actual() { return actual; }, get region() { return actual === "en" ? "en-US" : "es-ES"; },
+  poner(i) { actual = i === "en" ? "en" : "es"; localStorage.setItem("xeiron.idioma", actual); document.documentElement.lang = actual; recorrer(document.documentElement); },
+};
+})();

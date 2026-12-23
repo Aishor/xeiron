@@ -356,6 +356,10 @@ class InferenceQueue:
         sesion = self.telemetry.iniciar_sesion(request_id, loaded.info.model_id, prompt_tokens)
         sesion.cola_s = ctx.get("cola_s", 0.0)
 
+        vigilante = getattr(loaded, "vigilante", None)
+        if vigilante is not None:
+            vigilante.empezar(input_ids[0].tolist())
+
         eos_ids = set(_ids_fin(tokenizer))
         stops = [s for s in (stop or []) if s]
         retener = max((len(s) for s in stops), default=1) - 1       # cola que podría ser el inicio de un stop-string
@@ -378,6 +382,8 @@ class InferenceQueue:
                 self.telemetry.registrar_primer_token(sesion)
                 is_first_token = False
             self.telemetry.registrar_token(sesion)
+            if vigilante is not None:
+                vigilante.al_token(token_id)
             asyncio.run_coroutine_threadsafe(token_queue.put(token_id), loop)
 
         if decoder is not None and hasattr(decoder, "abortar"):
@@ -421,6 +427,8 @@ class InferenceQueue:
                 print(f"[ERROR] Inferencia fallida (request={request_id}): {e}")
                 fallo.append(e)
             finally:
+                if vigilante is not None:
+                    vigilante.terminar()
                 asyncio.run_coroutine_threadsafe(token_queue.put(_FIN), loop)
 
         # Lanzar inferencia en hilo separado (el CUDA Graph es síncrono)

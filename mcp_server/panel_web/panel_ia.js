@@ -29,6 +29,7 @@ textarea{width:100%;resize:vertical}input[type=text]{min-width:220px}input[type=
 .msg{margin:0 0 14px}.msg .quien{font-size:11px;color:var(--muted);text-transform:uppercase}
 .msg .txt{white-space:pre-wrap;word-wrap:break-word}.msg.user .txt{background:var(--surface2);border-radius:10px;padding:8px 12px;display:inline-block}
 .msg pre{background:var(--surface2);border-radius:8px;max-height:340px;margin:6px 0}.msg img{max-height:140px;border-radius:8px;margin-right:6px}
+.msg .acciones{margin-top:4px;opacity:0}.msg:hover .acciones,.msg:focus-within .acciones{opacity:1}.msg .acciones button{padding:1px 8px;font-size:12px}
 .msg details{color:var(--muted);font-size:12px;margin:4px 0}
 iframe.vista-previa{width:100%;height:340px;border:1px solid var(--line);border-radius:8px;background:#fff}
 .campo{display:grid;grid-template-columns:minmax(230px,340px) 1fr;gap:10px;align-items:center;padding:4px 0}
@@ -47,7 +48,7 @@ function vistaNueva(id, titulo, html, cargador, primero) {
 }
 
 // ═══ Chat ═══
-let chat = { id: null, messages: [] }, imagenes = [], corte = null;
+let chat = { id: null, messages: [] }, imagenes = [], documentos = [], corte = null;
 vistaNueva("chat", "Chat", `
 <div class="chat">
  <aside class="panel cuerpo"><button id="ch-nuevo">＋ Chat nuevo</button><div id="ch-lista"></div></aside>
@@ -56,16 +57,17 @@ vistaNueva("chat", "Chat", `
     <label class="small"><input type="checkbox" id="ch-razonar"> Pensar antes de responder</label>
     <label class="small">Temperatura <input type="number" id="ch-temp" value="0.7" min="0" max="2" step="0.1"></label>
     <label class="small">Máx. tokens <input type="number" id="ch-max" value="2048" min="1" max="32768"></label>
+    <select id="ch-plantilla" aria-label="Plantillas"></select><button id="ch-exportar">Exportar</button>
   </div><span class="small" id="ch-estado"></span></div>
   <div class="hilo" id="ch-hilo"></div>
   <div class="cuerpo col" id="ch-pie">
    <details><summary class="small">Instrucciones de sistema</summary><textarea id="ch-sistema" rows="2" placeholder="Opcional"></textarea></details>
-   <textarea id="ch-texto" rows="3" placeholder="Escribe o arrastra imágenes aquí. Intro envía, Mayús+Intro salta de línea."></textarea>
-   <div class="fila"><input type="file" id="ch-ficheros" accept="image/*" multiple><span class="small" id="ch-adj"></span>
+   <textarea id="ch-texto" rows="3" placeholder="Escribe o arrastra aquí imágenes y ficheros de texto. Intro envía, Mayús+Intro salta de línea."></textarea>
+   <div class="fila"><input type="file" id="ch-ficheros" multiple><span class="small" id="ch-adj"></span>
      <button id="ch-parar" hidden>Parar</button><button id="ch-enviar">Enviar</button></div>
   </div>
  </section>
-</div>`, async () => { await listaChats(); pintarHilo(); }, true);
+</div>`, async () => { await listaChats(); await plantillas("chat"); if (!corte) pintarHilo(); }, true);
 
 const textoDe = m => typeof m.content === "string" ? m.content : m.content.filter(p => p.type === "text").map(p => p.text).join("\n");
 function rico(texto) {
@@ -86,16 +88,29 @@ function partir(salida, pensando) {
 function burbuja(m) {
   const imgs = Array.isArray(m.content) ? m.content.filter(p => p.type === "image_url").map(p => `<img src="${esc(p.image_url.url)}" alt="imagen adjunta">`).join("") : "";
   const pens = m.pensado ? `<details><summary>Razonamiento</summary><div class="txt">${esc(m.pensado)}</div></details>` : "";
-  return el(`<div class="msg ${m.role === "user" ? "user" : "assistant"}"><div class="quien">${m.role === "user" ? "Tú" : "Modelo"}${m.info ? " · " + esc(m.info) : ""}</div>${pens}<div>${imgs}</div><div class="txt">${rico(textoDe(m))}</div></div>`);
+  return el(`<div class="msg ${m.role === "user" ? "user" : "assistant"}"><div class="quien">${m.role === "user" ? "Tú" : "Modelo"}${m.info ? " · " + esc(m.info) : ""}</div>${pens}<div>${imgs}</div><div class="txt">${rico(textoDe(m))}</div><div class="fila acciones">${m.role === "user" ? "<button data-editar>Editar</button>" : "<button data-repetir>Repetir</button>"}<button data-copiar-todo>Copiar</button></div></div>`);
 }
 function pintarHilo() {
   const h = $("ch-hilo");
   h.innerHTML = chat.messages.length ? "" : '<div class="empty">Habla con el modelo cargado. Las conversaciones se guardan en esta máquina.</div>';
-  chat.messages.forEach(m => h.appendChild(burbuja(m)));
+  chat.messages.forEach((m, i) => { const n = burbuja(m); n.dataset.i = i; h.appendChild(n); });
   h.scrollTop = h.scrollHeight;
 }
 $("ch-hilo").onclick = ev => {
   const b = ev.target.closest("button"); if (!b) return;
+  const i = +(b.closest(".msg").dataset.i ?? -1), m = chat.messages[i];
+  if (b.hasAttribute("data-copiar-todo")) return m && navigator.clipboard.writeText(textoDe(m));
+  if (b.hasAttribute("data-editar") || b.hasAttribute("data-repetir")) {
+    if (corte || !m) return;
+    const ultimo = i >= chat.messages.length - 1 || (m.role === "user" && i === chat.messages.length - 2);
+    if (!ultimo && !confirm("Se quitan los mensajes que vienen después. ¿Seguir?")) return;
+    const desde = m.role === "user" ? i : i - 1, pregunta = chat.messages[desde];
+    if (!pregunta || pregunta.role !== "user") return;
+    if (m.role !== "user") { chat.messages = chat.messages.slice(0, i); pintarHilo(); return responder(); }
+    chat.messages = chat.messages.slice(0, desde); $("ch-texto").value = textoDe(pregunta);
+    imagenes = Array.isArray(pregunta.content) ? pregunta.content.filter(p => p.type === "image_url").map((p, k) => ({ nombre: `imagen ${k + 1}`, url: p.image_url.url })) : [];
+    verAdjuntos(); pintarHilo(); return $("ch-texto").focus();
+  }
   const caja = b.closest(".fila").parentNode, codigo = caja.querySelector("pre").textContent;
   if (b.hasAttribute("data-copiar")) return navigator.clipboard.writeText(codigo);
   const ya = caja.querySelector("iframe"); if (ya) return ya.remove();
@@ -121,11 +136,16 @@ $("ch-lista").onclick = ev => seguro(async () => {
 });
 $("ch-nuevo").onclick = () => { if (corte) return; chat = { id: null, messages: [] }; pintarHilo(); };
 
+const verAdjuntos = () => { $("ch-adj").textContent = [...imagenes, ...documentos].map(i => i.nombre).join(", "); };
 function adjuntar(ficheros) {
   for (const f of ficheros) {
+    if (!f.type.startsWith("image/")) {
+      if (f.size > 1e6) { aviso(`${f.name}: más de 1 MB. Usa la vista Tareas con su ruta.`); continue; }
+      f.text().then(t => t.includes("\0") ? aviso(`${f.name} no es un fichero de texto.`) : (documentos.push({ nombre: f.name, texto: t }), verAdjuntos())); continue;
+    }
     if (!f.type.startsWith("image/") || f.size > 32 * 2 ** 20 || imagenes.length >= 32) { aviso(`No se puede adjuntar ${f.name} (solo imágenes de hasta 32 MB, máximo 32).`); continue; }
     const r = new FileReader();
-    r.onload = () => { imagenes.push({ nombre: f.name, url: r.result }); $("ch-adj").textContent = imagenes.map(i => i.nombre).join(", "); };
+    r.onload = () => { imagenes.push({ nombre: f.name, url: r.result }); verAdjuntos(); };
     r.readAsDataURL(f);
   }
 }
@@ -137,14 +157,20 @@ $("ch-enviar").onclick = () => enviar();
 $("ch-parar").onclick = () => corte && corte.abort();
 
 async function enviar() {
-  const texto = $("ch-texto").value.trim();
-  if (corte || (!texto && !imagenes.length)) return;
+  let texto = $("ch-texto").value.trim();
+  if (corte || (!texto && !imagenes.length && !documentos.length)) return;
+  if (!modeloCargado()) return aviso("No hay ningún modelo cargado: ve a Modelos y carga uno.");
+  texto = documentos.map(d => `Fichero ${d.nombre}:\n\`\`\`\n${d.texto}\n\`\`\`\n\n`).join("") + texto;
+  const contenido = imagenes.length ? [{ type: "text", text: texto }, ...imagenes.map(i => ({ type: "image_url", image_url: { url: i.url } }))] : texto;
+  chat.messages.push({ role: "user", content: contenido });
+  imagenes = []; documentos = []; verAdjuntos(); $("ch-texto").value = ""; pintarHilo();
+  await responder();
+}
+const modeloCargado = () => (((ultimoEstado && ultimoEstado.telemetria) || {}).loaded_models || [])[0];
+async function responder() {
   const t = (ultimoEstado && ultimoEstado.telemetria) || {}, modelo = (t.loaded_models || [])[0];
   if (!modelo) return aviso("No hay ningún modelo cargado: ve a Modelos y carga uno.");
-  const contenido = imagenes.length ? [{ type: "text", text: texto }, ...imagenes.map(i => ({ type: "image_url", image_url: { url: i.url } }))] : texto;
   chat.id = chat.id || "c" + Date.now();
-  chat.messages.push({ role: "user", content: contenido });
-  imagenes = []; $("ch-adj").textContent = ""; $("ch-texto").value = ""; pintarHilo();
   const sistema = $("ch-sistema").value.trim(), pensar = $("ch-razonar").checked;
   const messages = (sistema ? [{ role: "system", content: sistema }] : []).concat(chat.messages.map(m => ({ role: m.role, content: m.content })));
   const resp = { role: "assistant", content: "" }; let salida = "", usados = 0, motivo = "";
@@ -172,7 +198,7 @@ async function enviar() {
       if (performance.now() - pintado > 80) {
         pintado = performance.now();
         const [p, a] = partir(salida, pensar);
-        nodo.querySelector(".txt").innerHTML = a ? rico(a) : esc(p ? "Pensando… " + p.slice(-400) : "…");
+        nodo.querySelector(".txt").innerHTML = a ? rico(a) : esc(p ? IDIOMA.T("Pensando…") + " " + p.slice(-400) : "…");
         h.scrollTop = h.scrollHeight;
       }
     }
@@ -183,6 +209,30 @@ async function enviar() {
   if (resp.content || resp.pensado) chat.messages.push(resp);
   corte = null; $("ch-parar").hidden = true; $("ch-enviar").disabled = false; pintarHilo();
   await seguro(async () => { await escribe("chat/guardar", chat); await listaChats(); });
+}
+
+$("ch-exportar").onclick = () => {
+  if (!chat.messages.length) return;
+  const md = chat.messages.map(m => `## ${IDIOMA.T(m.role === "user" ? "Pregunta" : "Respuesta")}\n\n${textoDe(m)}\n`).join("\n"), a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" })); a.download = `chat_${chat.id || "nuevo"}.md`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+
+// ── Plantillas: textos guardados para el chat y para los encargos ──
+let listaPlantillas = [];
+const DONDE = { chat: ["ch-plantilla", "ch-texto"], agente: ["ag-plantilla", "ag-tarea"] };
+async function plantillas(tipo) {
+  const sel = $(DONDE[tipo][0]); if (document.activeElement === sel) return;
+  listaPlantillas = (await lee("plantillas")).plantillas;
+  sel.innerHTML = '<option value="">Plantillas…</option>' + listaPlantillas.filter(p => p.tipo === tipo).map(p => `<option>${esc(p.nombre)}</option>`).join("") + '<option value="+">Guardar lo escrito…</option><option value="-">Borrar una…</option>';
+  sel.onchange = () => seguro(async () => {
+    const v = sel.value, campo = $(DONDE[tipo][1]); sel.value = ""; sel.blur();
+    if (v === "+" || v === "-") {
+      if (v === "+" && !campo.value.trim()) return aviso("Escribe antes el texto de la plantilla.");
+      const nombre = prompt(v === "+" ? "Nombre de la plantilla" : "Nombre de la plantilla que quieres borrar"); if (!nombre) return;
+      await escribe("plantillas/guardar", { nombre, tipo, texto: v === "+" ? campo.value : "" }); return plantillas(tipo);
+    }
+    const p = listaPlantillas.find(x => x.tipo === tipo && x.nombre === v); if (p) { campo.value = p.texto; campo.focus(); }
+  });
 }
 
 // ═══ Control del servidor (en Modelos) ═══
@@ -205,7 +255,7 @@ CARGADORES.modelos = async () => { await cargarModelos(); await seguro(verServid
 $("v-agentes").prepend(el(`<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Encargar un trabajo al agente</h2><span class="small">los encargos del panel se paran si cierras el panel</span></div>
  <div class="cuerpo col">
   <textarea id="ag-tarea" rows="3" placeholder="Qué debe conseguir y cómo se sabe que está hecho"></textarea>
-  <div class="fila"><input type="text" id="ag-carpeta" placeholder="Carpeta absoluta (cuanto más pequeña, mejor)" style="flex:1">
+  <div class="fila"><select id="ag-plantilla" aria-label="Plantillas"></select><input type="text" id="ag-carpeta" placeholder="Carpeta absoluta (cuanto más pequeña, mejor)" style="flex:1">
    <select id="ag-modo"><option value="lectura">Solo lectura</option><option value="edicion">Puede editar</option></select>
    <label class="small"><input type="checkbox" id="ag-comandos"> Puede ejecutar pruebas y git de lectura</label>
    <label class="small">Pasos <input type="number" id="ag-pasos" value="20" min="1" max="60"></label></div>
@@ -218,6 +268,18 @@ $("v-agentes").insertBefore(el(`<section class="panel" style="margin-bottom:12px
  <button id="ag-cancelar">Cancelar</button><button id="ag-destilar">Guardar como habilidad</button></div></div>
  <div class="tabla" id="ag-vivo" style="max-height:300px"></div>
  <div class="cuerpo fila"><input type="text" id="ag-mensaje" placeholder="Instrucción para continuar el trabajo elegido" style="flex:1"><button id="ag-continuar">Continuar</button></div></section>`), $("informe").closest(".panel"));
+$("v-agentes").insertBefore(el(`<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Cambios en los ficheros</h2><span class="small" id="ag-dif-n">Pulsa un trabajo</span></div><div class="cuerpo col" id="ag-dif"></div></section>`), $("informe").closest(".panel"));
+async function verCambios() {
+  const id = agenteVisto, d = await lee("agente/diff?id=" + encodeURIComponent(id)), abiertos = new Set([...document.querySelectorAll("#ag-dif details[open]")].map(x => x.dataset.r));
+  $("ag-dif-n").textContent = d.ficheros.length ? `${d.ficheros.length} ficheros · ${d.carpeta}` : "este trabajo no cambió ningún fichero";
+  $("ag-dif").innerHTML = d.ficheros.map(f => `<details data-r="${esc(f.ruta)}" ${abiertos.has(f.ruta) ? "open" : ""}><summary><span class="mono">${esc(f.ruta)}</span> ${f.nuevo ? '<span class="tag">nuevo</span>' : ""} <span class="small">+${f.mas} −${f.menos}</span></summary>
+    ${f.lineas.length ? `<pre class="diff">${f.lineas.map(l => `<span class="${l[0] === "+" ? "m" : l[0] === "-" ? "q" : l[0] === "@" ? "c" : ""}">${esc(l)}</span>`).join("\n")}</pre><button data-deshacer="${esc(f.ruta)}" ${d.estado === "en_curso" ? "disabled" : ""}>Deshacer este cambio</button>` : '<div class="small">Está igual que antes del encargo.</div>'}</details>`).join("");
+}
+$("ag-dif").onclick = ev => {
+  const b = ev.target.closest("[data-deshacer]"); if (!b) return;
+  if (!confirm(`¿Dejar ${b.dataset.deshacer} como estaba antes del encargo? También se pierden los cambios que hayas hecho tú después (se guarda una copia).`)) return;
+  seguro(async () => { const r = await escribe("agente/deshacer", { id: agenteVisto, ruta: b.dataset.deshacer }); await verCambios(); aviso(r.copia ? "Deshecho. Copia de lo que había: " + r.copia : "Deshecho."); }, b);
+};
 async function verPasos() {
   if (!agenteVisto) return;
   $("ag-id").textContent = agenteVisto;
@@ -225,13 +287,13 @@ async function verPasos() {
   $("ag-vivo").innerHTML = tabla(["Paso", "Qué", "Detalle"], p.slice().reverse().map(x => `<tr><td>${esc(x.paso)}</td><td>${esc(x.nombre || x.tipo)} ${x.ok === false ? '<span class="tag err">falló</span>' : ""}</td><td class="largo">${esc(x.texto)}</td></tr>`), "Sin pasos.");
 }
 const verAgenteBase = verAgente;
-verAgente = async id => { await verAgenteBase(id); await seguro(verPasos); };
+verAgente = async id => { await verAgenteBase(id); await seguro(verPasos); await seguro(verCambios); };
 async function habilidadesEnAgente() {
   const l = (await lee("habilidades")).habilidades.filter(h => !h.borrador), marcadas = new Set([...document.querySelectorAll("#ag-hab input:checked")].map(i => i.value));
   $("ag-hab").innerHTML = l.map(h => `<label class="small"><input type="checkbox" value="${esc(h.nombre)}" ${marcadas.has(h.nombre) ? "checked" : ""}> ${esc(h.nombre)}</label>`).join("") || '<span class="small">ninguna todavía</span>';
 }
 const cargarAgentes = CARGADORES.agentes;
-CARGADORES.agentes = async () => { await cargarAgentes(); await seguro(habilidadesEnAgente); };
+CARGADORES.agentes = async () => { await cargarAgentes(); await seguro(habilidadesEnAgente); await seguro(() => plantillas("agente")); };
 $("ag-lanzar").onclick = ev => {
   if ($("ag-modo").value === "edicion" && !confirm("El agente podrá modificar archivos de esa carpeta. ¿Lanzar?")) return;
   seguro(async () => {
@@ -324,34 +386,6 @@ $("bu-res").onclick = ev => {
   else elegir(f.dataset.i);
 };
 
-// ═══ Estadísticas ═══
-vistaNueva("estadisticas", "Estadísticas", `
-<div class="fila" style="margin-bottom:12px"><label class="small">Periodo <select id="es-dias"><option value="1">Último día</option><option value="7">7 días</option><option value="30" selected>30 días</option><option value="0">Todo</option></select></label>
- <button data-csv="usos">Descargar usos (CSV)</button><button data-csv="peticiones">Descargar peticiones (CSV)</button><span class="small" id="es-total"></span></div>
-<div class="grid2">
- <section class="panel"><div class="panel-bar"><h2>Usos por día</h2></div><div class="grafica" id="es-usos"></div></section>
- <section class="panel"><div class="panel-bar"><h2>Tokens generados por día</h2></div><div class="grafica" id="es-gen"></div></section>
-</div>
-<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Qué se usa</h2><span class="small">herramientas MCP y órdenes del panel; solo nombres y tiempos</span></div><div class="tabla" id="es-acciones"></div></section>
-<section class="panel"><div class="panel-bar"><h2>Modelos</h2><span class="small">peticiones recogidas con el panel abierto</span></div><div class="tabla" id="es-modelos"></div></section>`, estadisticas);
-async function estadisticas() {
-  await seguro(async () => {
-    const r = await lee("estadisticas?dias=" + $("es-dias").value), t = r.total;
-    $("es-total").textContent = `${fmt(t.usos)} usos · ${fmt(t.peticiones)} peticiones · ${corto(t.prompt)} tokens de entrada · ${corto(t.generados)} generados`;
-    const dias = r.por_dia.slice(-60).map(d => ({ ...d, etiqueta: d.dia }));
-    const porDia = (id, clave, nombre) => barras(id, dias, [{ nombre: nombre, v: f => f[clave], color: "--s1" }]);
-    porDia("es-usos", "usos", "Usos"); porDia("es-gen", "generados", "Tokens");
-    const cuando = s => new Date(s * 1000).toLocaleString();
-    $("es-acciones").innerHTML = tabla(["Qué", "Desde", "Veces", "Fallos", "Tiempo medio", "Último uso"], r.usos.map(u => `<tr><td class="mono">${esc(u.accion)}</td><td>${esc(u.origen)}</td><td>${fmt(u.veces)}</td><td>${u.errores ? `<span class="tag err">${fmt(u.errores)}</span>` : "0"}</td><td>${u.ms_medio ? fmt(u.ms_medio / 1000, 2) + " s" : "—"}</td><td>${cuando(u.ultima)}</td></tr>`), "Nada registrado en este periodo.");
-    $("es-modelos").innerHTML = tabla(["Modelo", "Peticiones", "Tokens de entrada", "Reutilizados", "Generados", "tok/s medio"], r.modelos.map(m => `<tr><td class="mono">${esc(m.modelo)}</td><td>${fmt(m.peticiones)}</td><td>${corto(m.prompt)}</td><td>${corto(m.reutilizados)}</td><td>${corto(m.generados)}</td><td>${fmt(m.tok_s_medio, 1)}</td></tr>`), "Sin peticiones en este periodo.");
-  });
-}
-$("es-dias").onchange = estadisticas;
-document.querySelectorAll("[data-csv]").forEach(b => b.onclick = () => seguro(async () => {
-  const c = (await lee("estadisticas.csv?tabla=" + b.dataset.csv)).csv, a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([c], { type: "text/csv" })); a.download = `xeiron_${b.dataset.csv}.csv`; a.click(); URL.revokeObjectURL(a.href);
-}, b));
-
 // ═══ Ajustes ═══
 let originales = {};
 vistaNueva("ajustes", "Ajustes", `
@@ -384,6 +418,14 @@ $("aj-guardar").onclick = ev => seguro(async () => {
   await pintarAjustes();
 }, ev.target);
 
-// La pestaña pedida en la URL puede ser una de las nuevas
-abrir(pedidaAlAbrir in CARGADORES ? pedidaAlAbrir : vista);
+// Menú por grupos. Lo llama panel_monitor.js cuando ya existen todas las vistas
+const GRUPOS = [["Usar", ["chat", "tareas", "imagenes"]], ["Vigilar", ["resumen", "equipo", "motor", "atencion"]], ["Agentes", ["agentes", "orquestadores", "aprendizaje"]],
+  ["Medir", ["estadisticas", "peticiones"]], ["Sistema", ["modelos", "ajustes", "registros"]]];
+function ordenar() {
+  for (const [titulo, vistas] of GRUPOS) {
+    nav.appendChild(el(`<h3>${titulo}</h3>`));
+    vistas.forEach(v => { const b = nav.querySelector(`[data-v="${v}"]`); if (b) nav.appendChild(b); });
+  }
+}
+window.PANEL = { el, lee, escribe, seguro, vistaNueva, ordenar };
 })();

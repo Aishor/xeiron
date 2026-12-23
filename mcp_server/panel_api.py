@@ -14,9 +14,11 @@ viven en el proceso del panel: si se cierra, se paran. Datos propios en logs/pan
 """
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -24,15 +26,17 @@ import unicodedata
 from pathlib import Path
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
-from mcp_server import ajustes, estadisticas
+from mcp_server import ajustes, analisis, equipo, estadisticas, imagenes, orquestadores
 
 RAIZ = Path(__file__).resolve().parent.parent
 DATOS = RAIZ / "logs" / "panel"
 CHATS = DATOS / "chats"
 SUBIDAS = DATOS / "subidas"
 PROGRAMADAS = DATOS / "programadas.json"
+PLANTILLAS = DATOS / "plantillas.json"
+AGENTES = analisis.AGENTES
 HABILIDADES = RAIZ / "memoria" / "habilidades"
 MAX_CUERPO = 64 * 2 ** 20
 _NO_VENTANA = 0x08000000 if os.name == "nt" else 0
@@ -243,6 +247,8 @@ ESPEC = {
     "XEIRON_MAX_VRAM_GB": ("float", (1, 256)), "XEIRON_MAX_SEQ_LEN": ("int", (512, 262144)),
     "XEIRON_DEFAULT_MAX_TOKENS": ("int", (16, 65536)), "XEIRON_PREFIX_CACHE": ("bool", None),
     "XEIRON_THINKING": ("bool", None), "XEIRON_GEMM_INT8": ("bool", None), "XEIRON_FUSION_Q35": ("bool", None),
+    "XEIRON_MONITOR_ATENCION": ("bool", None),
+    "PANEL_COMFYUI_URL": ("url", None),
     "XEIRON_SERVER_URL": ("url", None), "XEIRON_AUTOARRANQUE": ("bool", None),
     "XEIRON_VRAM_LIBRE_MIN_MB": ("int", (0, 1000000)), "XEIRON_ESPERA_ARRANQUE_S": ("int", (10, 3600)),
     "XEIRON_TAREA_MAX_CARACTERES": ("int", (1000, 1000000)),
@@ -482,6 +488,108 @@ def tarea_ficheros(datos: dict) -> dict:
     return {"ok": True, "respuesta": r}
 
 
+# ── Cambios del agente: ver y deshacer ─────────────────────────────────────
+
+def _cambios(ident: str) -> tuple:
+    """(carpeta del encargo, carpeta del registro, {ruta relativa: es_nuevo}) de un encargo."""
+    dir_ = AGENTES / _id_valido(ident)
+    est, conv = _leer_json(dir_ / "estado.json", None), _leer_json(dir_ / "conversacion.json", {})
+    if est is None:
+        raise ErrorPanel("no existe ese encargo", 404)
+    return Path(est.get("carpeta") or ""), dir_, dict(conv.get("originales") or {}), est
+
+
+def _dentro(base: Path, rel: str) -> Path:
+    p = (base / rel).resolve()
+    if not base.is_absolute() or not p.is_relative_to(base.resolve()):
+        raise ErrorPanel(f"ruta fuera de la carpeta: {rel}")
+    return p
+
+
+def agente_diff(ident: str) -> dict:
+    """Diferencia de cada fichero que tocó el agente entre el original guardado y lo que hay ahora en disco."""
+    carpeta, dir_, originales, est = _cambios(ident)
+    res = []
+    for rel, nuevo in originales.items():
+        actual, antes = _dentro(carpeta, rel), dir_ / "originales" / rel
+        leer = lambda p: p.read_text(encoding="utf-8", errors="replace").splitlines() if p.is_file() else []
+        a, b = [] if nuevo else leer(antes), leer(actual)
+        lineas = list(difflib.unified_diff(a, b, "antes", "ahora", lineterm="", n=3))[2:]
+        res.append({"ruta": rel, "nuevo": bool(nuevo), "mas": sum(x[0] == "+" for x in lineas), "menos": sum(x[0] == "-" for x in lineas),
+                    "lineas": lineas[:3000]})
+    return {"ficheros": res, "carpeta": str(carpeta), "estado": est.get("estado")}
+
+
+def agente_deshacer(datos: dict) -> dict:
+    """Devuelve un fichero a como estaba antes del encargo. Lo que hay ahora se guarda en <registro>/deshecho/."""
+    carpeta, dir_, originales, est = _cambios(datos.get("id"))
+    rel = str(datos.get("ruta") or "")
+    if rel not in originales:
+        raise ErrorPanel("el agente no tocó ese fichero")
+    if est.get("estado") == "en_curso":
+        raise ErrorPanel("el encargo sigue en marcha: cancélalo antes")
+    actual, antes = _dentro(carpeta, rel), dir_ / "originales" / rel
+    if not originales[rel] and not antes.is_file():
+        raise ErrorPanel("falta el original guardado", 500)
+    copia = dir_ / "deshecho" / str(time.time_ns()) / rel
+    if actual.is_file():
+        copia.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(actual), copia) if originales[rel] else shutil.copy2(actual, copia)
+    if not originales[rel]:
+        actual.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(antes, actual)
+    return {"ok": True, "copia": str(copia) if copia.is_file() else ""}
+
+
+# ── Plantillas de texto (chat y encargos) ──────────────────────────────────
+
+def plantillas_lista() -> list:
+    return _leer_json(PLANTILLAS, [])
+
+
+def plantilla_guardar(datos: dict) -> dict:
+    nombre, texto, tipo = str(datos.get("nombre") or "").strip()[:60], str(datos.get("texto") or "").strip(), datos.get("tipo")
+    if tipo not in ("chat", "agente") or not nombre:
+        raise ErrorPanel("faltan el nombre o el tipo")
+    with _CERROJO:
+        lista = [p for p in plantillas_lista() if (p["nombre"], p["tipo"]) != (nombre, tipo)]
+        if texto:                                # sin texto, se borra
+            lista.append({"nombre": nombre, "tipo": tipo, "texto": texto[:20000]})
+        _escribir(PLANTILLAS, json.dumps(sorted(lista, key=lambda p: p["nombre"].lower()), ensure_ascii=False, indent=1))
+    return {"ok": True}
+
+
+# ── Interior del motor ─────────────────────────────────────────────────────
+
+def _al_servidor(ruta: str, cuerpo: dict | None = None) -> dict:
+    cab = {"Content-Type": "application/json"}
+    if os.environ.get("XEIRON_API_KEY"):
+        cab["Authorization"] = f"Bearer {os.environ['XEIRON_API_KEY']}"
+    req = urlrequest.Request(_url_servidor() + ruta, data=json.dumps(cuerpo).encode() if cuerpo is not None else None, headers=cab)
+    try:
+        with urlrequest.urlopen(req, timeout=10) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except HTTPError as e:
+        try:
+            detalle = json.loads(e.read().decode("utf-8")).get("detail")
+        except (ValueError, AttributeError, OSError):
+            detalle = None
+        if e.code == 404 and detalle in (None, "Not Found"):       # la ruta no existe: servidor anterior a esta función
+            raise ErrorPanel("este servidor no trae esta función: reinícialo con la versión nueva", 502) from None
+        raise ErrorPanel(str(detalle or f"HTTP {e.code}"), 502) from None
+    except (URLError, OSError, ValueError):
+        raise ErrorPanel("el servidor está apagado", 502) from None
+
+
+def motor(q: dict) -> dict:
+    """Lee el interior del modelo y, si la vista está abierta, renueva la vigilancia."""
+    if q.get("mirar"):
+        capa = str(q.get("capa") or "")
+        _al_servidor("/xeiron/monitor/vigilar", {"capa": int(capa) if capa.isdigit() else None, "segundos": 12, "cada": int(q.get("cada") or 0),
+                                                  "atencion": bool(q.get("mapas"))})
+    return _al_servidor(f"/xeiron/monitor?mapas={'true' if q.get('mapas') else 'false'}&desde={float(q.get('desde') or 0)}")
+
+
 # ── Búsqueda en lo ya hecho ────────────────────────────────────────────────
 
 def buscar(q: str, maximo: int = 40) -> dict:
@@ -614,13 +722,31 @@ def bucle_programador(cada_s: float = 20.0) -> None:
 
 # ── Rutas ──────────────────────────────────────────────────────────────────
 
-def estadisticas_resumen(q: dict) -> dict:
-    return estadisticas.resumen(int(q.get("dias") or 30))
+def _ctx(q: dict) -> int:
+    return int(q.get("ctx") or 0)
+
+
+def _ruta_modelo(tipo: str, d: dict) -> str:
+    return f"/xeiron/{tipo}/" + quote(str(d.get("model_id") or d.get("id") or ""), safe="")
+
+
+def _campos(d: dict, *nombres: str) -> dict:
+    return {k: d[k] for k in nombres if k in d}
 
 
 GET = {
-    "estadisticas": estadisticas_resumen,
-    "estadisticas.csv": lambda q: {"csv": estadisticas.csv_texto(q.get("tabla", "usos"))},
+    "ficha": lambda q: _al_servidor(_ruta_modelo("ficha", q)),
+    "roles": lambda q: _al_servidor("/xeiron/roles"),
+    "estadisticas": lambda q: analisis.detalle(int(q.get("dias") or 30), str(q.get("modelo") or "")),
+    "estadisticas/agentes": lambda q: analisis.agentes(int(q.get("dias") or 30)),
+    "estadisticas.csv": lambda q: {"csv": analisis.csv_texto(q.get("tabla", "usos"))},
+    "equipo/reparto": lambda q: dict(equipo.reparto(), discos=equipo.discos()),
+    "motor": motor,
+    "orquestadores": lambda q: orquestadores.estado(str(q.get("modelo") or ""), _ctx(q)),
+    "orquestadores/salida": lambda q: orquestadores.salida(str(q.get("id") or "")),
+    "imagen": lambda q: imagenes.estado(str(q.get("id") or "")),
+    "agente/diff": lambda q: agente_diff(q.get("id", "")),
+    "plantillas": lambda q: {"plantillas": plantillas_lista()},
     "chats": lambda q: {"chats": chats_lista()},
     "chat": lambda q: chat_leer(q.get("id", "")),
     "servidor": lambda q: servidor_estado(),
@@ -631,10 +757,18 @@ GET = {
     "programadas": lambda q: {"programadas": programadas_lista()},
 }
 POST = {
+    "ficha/guardar": lambda d: _al_servidor(_ruta_modelo("ficha", d), _campos(d, "perfil", "ajustes", "guardar_como", "borrar_perfil")),
+    "ficha/plan": lambda d: _al_servidor(_ruta_modelo("plan", d), _campos(d, "perfil", "ajustes")),
+    "roles/guardar": lambda d: _al_servidor("/xeiron/roles", _campos(d, "ligero", "pesado")),
     "chat/guardar": chat_guardar, "chat/borrar": chat_borrar,
     "servidor/arrancar": servidor_arrancar, "servidor/parar": servidor_parar,
     "ajustes": ajustes_guardar,
     "agente/lanzar": agente_lanzar, "agente/continuar": agente_continuar, "agente/cancelar": agente_cancelar,
+    "agente/deshacer": agente_deshacer, "plantillas/guardar": plantilla_guardar,
+    "orquestadores/conectar": lambda d: orquestadores.conectar(str(d.get("cual") or ""), d.get("modelo"), _ctx(d), d.get("por_defecto") is True),
+    "orquestadores/encargar": lambda d: orquestadores.encargar(str(d.get("cual") or ""), d.get("modelo"), d.get("tarea"), str(d.get("carpeta") or "").strip()),
+    "orquestadores/cancelar": lambda d: orquestadores.cancelar(str(d.get("id") or "")),
+    "imagen/generar": imagenes.generar,
     "tarea": tarea_ficheros,
     "habilidades/guardar": habilidad_guardar, "habilidades/borrar": habilidad_borrar,
     "habilidades/destilar": lambda d: destilar_habilidad(d.get("id")),

@@ -56,13 +56,23 @@ Web page at `http://127.0.0.1:8765`. Besides GPU, VRAM, tokens per second and lo
 
 | Tab | What it does |
 |---|---|
-| Chat | streaming, images, thinking on or off, history, isolated HTML/SVG preview |
-| Models | start, stop and restart the server; load models with MTP/KV and vision |
-| Agents | launch jobs, watch the steps, continue and cancel |
+| Chat | streaming, images, attached text files, edit and resend, templates, export, history, isolated HTML/SVG preview |
 | Tasks | ask about files and schedule read-only tasks |
+| Images | generate through ComfyUI with the workflows in `Plugin_ComfyUI/workflows` |
+| Overview | GPU, VRAM, tokens per second and loaded models, with history |
+| Hardware | CPU per thread, temperatures, RAM, GPUs, PCIe, disk and network; what occupies VRAM and RAM |
+| Engine | memory per section, KV-cache per layer, context chunks and prefill timings |
+| Attention | what the model looks at on each token, live, by layer or head |
+| Agents | launch jobs, watch the steps, continue, cancel, review or undo file changes |
+| Orchestrators | connect Hermes and OpenClaw to the local model and the MCP tools |
 | Learning | skills the agent proposes after a job, and search in chats and reports |
+| Statistics | by period and model: tokens, cache, speeds, usage hours, energy; CSV |
+| Per-request performance | speed and timings of each request |
+| Models | start, stop and restart the server; load models with MTP/KV and vision, per-model settings, light and heavy model |
 | Settings | edit `config.json` with validation and backup |
-| Statistics | tool and model usage per day, CSV download |
+| Logs | server logs |
+
+The interface is available in Spanish and English. The Attention tab needs `XEIRON_MONITOR_ATENCION` set to `true` and a server restart; it only computes while you watch it and then costs about 10 % of generation speed. CPU temperature is read from MSI Afterburner or LibreHardwareMonitor if running.
 
 ## Forge
 
@@ -130,13 +140,23 @@ Página web en `http://127.0.0.1:8765`. Además de GPU, VRAM, tokens por segundo
 
 | Pestaña | Qué hace |
 |---|---|
-| Chat | streaming, imágenes, pensamiento activado o desactivado, historial, vista previa aislada de HTML/SVG |
-| Modelos | iniciar, detener y reiniciar el servidor; cargar modelos con MTP/KV y visión |
-| Agentes | lanzar trabajos, ver los pasos, continuar y cancelar |
+| Chat | streaming, imágenes, ficheros de texto adjuntos, editar y reenviar, plantillas, exportar, historial, vista previa aislada de HTML/SVG |
 | Tareas | preguntar sobre archivos y programar tareas de solo lectura |
+| Imágenes | generar con ComfyUI y los flujos de `Plugin_ComfyUI/workflows` |
+| Resumen | GPU, VRAM, tokens por segundo y modelos cargados, con historial |
+| Equipo | CPU por hilo, temperaturas, RAM, GPU, PCIe, disco y red; qué ocupa la VRAM y la RAM |
+| Motor | memoria por sección, KV-cache por capa, trozos del contexto y tiempos del prefill |
+| Atención | a qué mira el modelo en cada token, en vivo, por capas o por cabezas |
+| Agentes | lanzar trabajos, ver los pasos, continuar, cancelar, revisar o deshacer cambios en ficheros |
+| Orquestadores | conectar Hermes y OpenClaw al modelo local y a las herramientas MCP |
 | Aprendizaje | habilidades que el agente propone tras un trabajo, y búsqueda en chats e informes |
+| Estadísticas | por periodo y modelo: tokens, caché, velocidades, horas de uso, energía; CSV |
+| Rendimiento por petición | velocidad y tiempos de cada petición |
+| Modelos | iniciar, detener y reiniciar el servidor; cargar modelos con MTP/KV y visión, ajustes por modelo, modelo ligero y pesado |
 | Ajustes | editar `config.json` con validación y copia de seguridad |
-| Estadísticas | uso de herramientas y modelos por día, descarga CSV |
+| Registros | registros del servidor |
+
+La interfaz está en español e inglés. La pestaña Atención necesita `XEIRON_MONITOR_ATENCION` a `true` y reiniciar el servidor; solo calcula mientras la miras y entonces cuesta un 10 % de velocidad de generación. La temperatura de la CPU se lee de MSI Afterburner o LibreHardwareMonitor si están abiertos.
 
 ## Forja
 

@@ -91,7 +91,7 @@ You give it a task, a folder and a mode. In `lectura` mode it only reads; in `ed
 
 ## The monitoring panel
 
-A web page that shows, live: GPU load and temperature, VRAM used, tokens per second, and the loaded models, with history charts. You can load and unload models from it. It listens on `127.0.0.1:8765` by default (`PANEL_HOST`, `PANEL_PORT`) and talks to the server through a small proxy, so the browser needs no extra setup.
+A web page to use and watch the local server: chat, tasks, images, hardware and engine monitors, live attention, agents, orchestrators, statistics and model loading ([list of tabs](features.md#panel)). It listens on `127.0.0.1:8765` by default (`PANEL_HOST`, `PANEL_PORT`) and talks to the server through a small proxy, so the browser needs no extra setup.
 
 ## What was tested
 
@@ -190,7 +190,7 @@ Le das una tarea, una carpeta y un modo. En modo `lectura` solo lee; en modo `ed
 
 ## El panel de monitorización
 
-Una página web que muestra en vivo la carga y la temperatura de la GPU, la VRAM usada, los tokens por segundo y los modelos cargados, con gráficas de historial. Desde ahí se pueden cargar y descargar modelos. Escucha por defecto en `127.0.0.1:8765` (`PANEL_HOST`, `PANEL_PORT`) y habla con el servidor mediante un pequeño proxy, así que el navegador no necesita nada más.
+Una página web para usar y vigilar el servidor local: chat, tareas, imágenes, monitores del equipo y del motor, atención en vivo, agentes, orquestadores, estadísticas y carga de modelos ([lista de pestañas](features.md#panel)). Escucha por defecto en `127.0.0.1:8765` (`PANEL_HOST`, `PANEL_PORT`) y habla con el servidor mediante un pequeño proxy, así que el navegador no necesita nada más.
 
 ## Qué se ha probado
 

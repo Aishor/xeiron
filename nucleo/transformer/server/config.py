@@ -96,6 +96,9 @@ class ServerConfig:
     # Razonamiento <think> de Qwen3: apagado por defecto (como en producción, --no-thinking): un agente no quiere gastar tokens ahí
     thinking: bool = field(default_factory=lambda: os.environ.get("XEIRON_THINKING", "0") == "1")
 
+    # Mapa de atención en vivo del panel: copia ~10 KB por capa y token dentro del grafo, y calcula solo mientras alguien mira.
+    monitor_atencion: bool = field(default_factory=lambda: os.environ.get("XEIRON_MONITOR_ATENCION", "0").lower() in ("1", "true"))
+
     # ── Modelo auto-cargado al arranque (opcional) ──
     # Si se especifica, el servidor carga este modelo antes de aceptar peticiones.
     auto_load_model: Optional[str] = field(default_factory=lambda: os.environ.get("XEIRON_AUTO_LOAD"))

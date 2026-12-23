@@ -25,7 +25,7 @@ from mcp_server import ajustes, panel, panel_api
 @pytest.fixture
 def datos(tmp_path, monkeypatch):
     for nombre, ruta in (("DATOS", "d"), ("CHATS", "d/chats"), ("SUBIDAS", "d/sub"), ("PROGRAMADAS", "d/p.json"),
-                         ("HABILIDADES", "hab")):
+                         ("HABILIDADES", "hab"), ("PLANTILLAS", "d/pl.json"), ("AGENTES", "ag")):
         monkeypatch.setattr(panel_api, nombre, tmp_path / ruta)
     cfg = tmp_path / "config.json"
     cfg.write_text((ROOT / "mcp_server" / "config.json").read_text(encoding="utf-8"), encoding="utf-8")
@@ -69,6 +69,7 @@ def test_el_servidor_http_rechaza_origen_y_host_ajenos(datos):
         with request.urlopen(url + "/", timeout=10) as r:
             assert r.headers["X-Frame-Options"] == "DENY"
         assert pide("/panel_ia.js") == 200
+        assert pide("/idioma.js") == 200
     finally:
         s.shutdown()
 
