@@ -93,6 +93,10 @@ class BorradorDFlash:
         self.pos = torch.full((self.R,), -1, dtype=torch.long, device=dev)            # posicion que guarda cada hueco (-1: vacio)
         self.rel = torch.arange(BLOQUE, device=dev)
 
+    def pesos(self) -> list:
+        """Tensores constantes del borrador; su VRAM se presta a la vision mientras codifica (prestamo_vram.py)."""
+        return [*self.w.values(), *(b for capa in self.lin.values() for b in capa.buffers())]
+
     def _rope(self, x, p):
         f = p.float()[:, None] * self.inv
         e = torch.cat((f, f), -1)

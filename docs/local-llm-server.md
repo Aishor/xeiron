@@ -95,7 +95,7 @@ On a 16 GB card (RTX 5070 Ti), with context 8192 and no vision:
 | `A4-S` | does not fit: it only loads with `"force": true` in `POST /xeiron/load` (text only, context 4096), overflows into system memory and is very slow |
 | `A4-L` | does not fit: the server refuses to load it |
 
-`A3-L` with draft, text only: context 32768 peaks at 15,318 MiB, 65536 at 15,798 MiB (very tight), 102400 does not fit. With draft and on-demand vision at once, an image request to `A3-L` fails (error 500): turn one of them off (`--variant normal` or `--vision off`). `A2-L` answered an image request with both on.
+`A3-L` with draft, text only: context 32768 peaks at 15,318 MiB, 65536 at 15,798 MiB (very tight), 102400 does not fit. Draft and on-demand vision take turns in the same memory: when an image arrives, the vision tower is copied over the draft's weights, reads the image, and the draft is restored from RAM before the answer is written. Tested with images at context 32768: peaks of 15,314 MiB (`A3-L`), 14,100 MiB (`A3-S`) and 12,160 MiB (`A2-L`); `A3-L` also at 65536 (15,808 MiB, very tight). Reading an image takes about 1 s (2 s the first time), and the draft copy uses up to 1.2 GB of RAM.
 
 ## What was measured
 
@@ -221,7 +221,7 @@ En una tarjeta de 16 GB (RTX 5070 Ti), con contexto 8192 y sin visión:
 | `A4-S` | no cabe: solo carga con `"force": true` en `POST /xeiron/load` (solo texto, contexto 4096), desborda a la memoria del sistema y va muy lenta |
 | `A4-L` | no cabe: el servidor se niega a cargarla |
 
-`A3-L` con borrador y solo texto: con contexto 32768 el pico es 15.318 MiB, con 65536 15.798 MiB (muy justo), 102400 no cabe. Con borrador y visión bajo demanda a la vez, una petición con imagen a `A3-L` falla (error 500): apaga uno (`--variant normal` o `--vision off`). `A2-L` respondió a una imagen con los dos activos.
+`A3-L` con borrador y solo texto: con contexto 32768 el pico es 15.318 MiB, con 65536 15.798 MiB (muy justo), 102400 no cabe. El borrador y la visión bajo demanda se turnan en la misma memoria: al llegar una imagen, la torre de visión se copia encima de los pesos del borrador, lee la imagen, y el borrador se restaura desde la RAM antes de escribir la respuesta. Probado con imágenes y contexto 32768: picos de 15.314 MiB (`A3-L`), 14.100 MiB (`A3-S`) y 12.160 MiB (`A2-L`); `A3-L` también con 65536 (15.808 MiB, muy justo). Leer una imagen tarda alrededor de 1 s (2 s la primera), y la copia del borrador ocupa hasta 1,2 GB de RAM.
 
 ## Qué se ha medido
 

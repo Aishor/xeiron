@@ -211,6 +211,7 @@ class Capacidades:
     vision_mb: float = 1000.0
     borrador: bool = False               # DFlash-2 o MTP disponible
     borrador_mb: float = 1150.0
+    por_turnos: bool = False             # la visión a demanda codifica en la memoria del borrador (prestamo_vram.py)
     kv4: bool = False                    # el decodificador admite KV a 4 bits
     ctx_max: int = ESCALONES_CTX[-1]
     calibrado: bool = False              # medido en una tarjeta real: se puede negar una carga; si no, solo avisar
@@ -239,7 +240,8 @@ class Plan:
 def estimar_mb(cap: Capacidades, ctx: int, vision: str, borrador: bool, kv4: bool) -> float:
     mb = cap.pesos_mb + cap.base_mb + ctx * cap.kv_bytes_token / (4 if kv4 else 1) / 2**20
     if vision == "demanda":
-        mb += 0.92 * cap.vision_mb
+        prestado = cap.borrador_mb if borrador and cap.por_turnos else 0.0
+        mb += max(0.0, 0.92 * cap.vision_mb - prestado)
     elif vision == "residente":
         mb += cap.vision_mb + 250.0
     if borrador:
@@ -376,5 +378,5 @@ def capacidades(info, tensores: dict, config_json: Optional[dict] = None) -> Cap
         borrador_mb=grupos["dflash"] or grupos["mtp"] or 1200.0,
         # medido (2026-12-23, A4-S): sin los grafos del prefill corto el pico baja ~300 MiB
         base_mb=BASE_MB - (300.0 if muse and os.environ.get("XEIRON_PREFILL_GRAFO", "1") == "0" else 0.0),
-        kv4=es_27b, ctx_max=maximo, calibrado=muse or es_27b,
+        por_turnos=muse, kv4=es_27b, ctx_max=maximo, calibrado=muse or es_27b,
         arquitectura=str((config_json or {}).get("model_type") or "") if not (config_json or {}).get("auto_map") else "")

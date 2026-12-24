@@ -745,6 +745,10 @@ class ModelManager:
                     print(f"[!] {plan.avisos[-1]}")
                     decoder, variante, ctx = self._crear_decodificador(info, model, base_model_path, cfg)
                 print(f"[OK] Decodificador '{variante}' listo (contexto {ctx} tokens).")
+                if torre is not None and torre.modo == "demanda" and variante == "dflash":
+                    from nucleo.transformer.prestamo_vram import PrestamoVRAM
+                    torre.prestamo = PrestamoVRAM(decoder.borr.pesos())
+                    print("[OK] Visión y borrador por turnos: al llegar una imagen, la visión usa la memoria del borrador y luego se la devuelve.")
                 vigilante = self._crear_vigilante(model, decoder, tokenizer, cfg)     # antes de capturar los grafos
                 self._calentar(decoder, tokenizer)
             except Exception as e:

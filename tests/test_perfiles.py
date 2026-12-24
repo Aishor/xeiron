@@ -380,3 +380,12 @@ def test_el_ligero_automatico_no_elige_un_modelo_malo():
     assert ModelManager.modelo_de_rol(falso, "pesado") == "grande"
     del reg["bueno"], reg["grande"]
     assert ModelManager.modelo_de_rol(falso, "ligero") == "malo"      # si no hay otro, mejor ese que ninguno
+
+
+def test_vision_y_borrador_por_turnos_caben_juntos():
+    base = dict(pesos_mb=11921.0, kv_bytes_token=15800.0, vision=True, vision_mb=980.0, borrador=True, borrador_mb=1152.0, calibrado=True)
+    turnos, juntos = P.Capacidades("m", **base, por_turnos=True), P.Capacidades("m", **base)
+    p = P.planificar(turnos, {}, 15907.0)
+    assert (p.vision, p.borrador, p.ctx) == ("demanda", True, 32768)
+    assert not P.planificar(juntos, {}, 15907.0).borrador                        # sin turnos había que elegir
+    assert P.estimar_mb(turnos, 4096, "demanda", False, False) == P.estimar_mb(juntos, 4096, "demanda", False, False)

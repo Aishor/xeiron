@@ -17,7 +17,8 @@ Entrada de imagenes para Qwen3.5/3.8 cuando el .xeiron lleva la torre de vision 
      de Qwen es 3D (t, alto, ancho) y avanza menos que el numero de tokens. `rotary_emb` traduce hueco -> (t, h, w) con una tabla en
      GPU que se rellena antes de cada prompt. La tabla es estatica, asi que vale dentro de los CUDA Graphs; sin imagenes es la identidad.
 
-Modos: "demanda" (pesos en RAM, suben a la GPU solo para codificar: 0 GB fijos) y "residente" (siempre en la GPU).
+Modos: "demanda" (pesos en RAM, suben a la GPU solo para codificar: 0 GB fijos; con borrador DFlash-2 usan su sitio y luego se lo
+devuelven, ver prestamo_vram.py) y "residente" (siempre en la GPU).
 ===============================================================================
 """
 from __future__ import annotations
@@ -158,6 +159,8 @@ def _huella(im) -> int:
 
 
 class VisionQwen35:
+    prestamo = None              # PrestamoVRAM del borrador, si lo hay: la torre ocupa su VRAM mientras codifica
+
     def __init__(self, modelo, xeiron: str, max_len: int, modo: str = "demanda", max_pixeles: int = 1024 * 1024, device: str = "cuda"):
         if modo not in ("demanda", "residente"):
             raise ValueError(f"modo de vision '{modo}' no valido")
@@ -206,7 +209,7 @@ class VisionQwen35:
 
     def desinstalar(self) -> None:
         self.m.get_input_embeddings().forward, self.m.model.rotary_emb.forward = self._orig
-        self.torre = None
+        self.torre = self.prestamo = None
         self._vec.clear()
 
     def _vectores(self, ids: List[int]) -> torch.Tensor:
@@ -275,9 +278,12 @@ class VisionQwen35:
         self._en_uso = {i.huella for i in imagenes}
         faltan = list({i.huella: i for i in imagenes if i.huella not in self._vec}.values())
         t0 = time.perf_counter()
+        prestar = self.modo == "demanda" and self.prestamo is not None
         if faltan:
             try:
-                if self.modo == "demanda":
+                if prestar:
+                    self.prestamo.ocupar(self.torre)
+                elif self.modo == "demanda":
                     self.torre.to(self.dev)
                 for im in faltan:
                     v = self._codificar(im)
@@ -288,7 +294,9 @@ class VisionQwen35:
             except torch.OutOfMemoryError:
                 raise ErrorImagen("sin VRAM para codificar la imagen: baja --ctx o --vision-max-px") from None
             finally:
-                if self.modo == "demanda":
+                if prestar:
+                    self.prestamo.devolver()
+                elif self.modo == "demanda":
                     self.torre.to("cpu")
                 torch.cuda.empty_cache()
         for h in self._en_uso:
@@ -358,7 +366,7 @@ class VisionMuse(VisionQwen35):
 
     def desinstalar(self) -> None:
         self.m.get_input_embeddings().forward = self._orig
-        self.torre = None
+        self.torre = self.prestamo = None
         self._vec.clear()
 
     def preparar(self, datos: bytes) -> ImagenPreparada:
