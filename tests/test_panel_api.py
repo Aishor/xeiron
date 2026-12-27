@@ -90,7 +90,7 @@ def test_guardar_ajustes_conserva_el_resto_y_deja_copia(datos):
     assert nuevo["servidor"]["XEIRON_VISION"] == "demanda" and nuevo["servidor"]["XEIRON_CTX"] == 8192
     assert nuevo["panel"]["PANEL_PORT"] == 8765 and Path(r["copia"]).is_file()
     assert ajustes.leer()["XEIRON_CTX"] == "8192"
-    panel_api.ajustes_guardar({"cambios": {"XEIRON_VISION": "off", "XEIRON_CTX": "81920"}})
+    panel_api.ajustes_guardar({"cambios": {"XEIRON_VISION": json.loads(original)["servidor"]["XEIRON_VISION"], "XEIRON_CTX": json.loads(original)["servidor"]["XEIRON_CTX"]}})
     assert ajustes.FICHERO.read_bytes() == original        # solo cambian los valores tocados
 
 

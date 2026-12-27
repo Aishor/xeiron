@@ -395,6 +395,7 @@ class InferenceQueue:
                 if vision is not None:             # también sin imágenes: devuelve las posiciones a la numeración normal
                     s_img = vision.activar(imagenes, posiciones, desfase)
                     if imagenes:
+                        sesion.vision_ms = s_img * 1000.0
                         print(f"[vision] {len(imagenes)} imagen(es), {sum(i.n_tokens for i in imagenes)} tokens, {s_img * 1000:.0f} ms")
                 if decoder is not None:
                     decoder.generar(

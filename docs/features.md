@@ -60,6 +60,8 @@ Web page at `http://127.0.0.1:8765`. Besides GPU, VRAM, tokens per second and lo
 | Tasks | ask about files and schedule read-only tasks |
 | Images | generate through ComfyUI with the workflows in `Plugin_ComfyUI/workflows` |
 | Overview | GPU, VRAM, tokens per second and loaded models, with history |
+| Get models | the published `.xeiron` files, whether they fit your card, pause and SHA-256 check |
+| Benchmark | same speed test on every machine; [send us your result](../README.md#send-us-your-benchmark) (only if you confirm) |
 | Hardware | CPU per thread, temperatures, RAM, GPUs, PCIe, disk and network; what occupies VRAM and RAM |
 | Engine | memory per section, KV-cache per layer, context chunks and prefill timings |
 | Attention | what the model looks at on each token, live, by layer or head |
@@ -144,6 +146,8 @@ Página web en `http://127.0.0.1:8765`. Además de GPU, VRAM, tokens por segundo
 | Tareas | preguntar sobre archivos y programar tareas de solo lectura |
 | Imágenes | generar con ComfyUI y los flujos de `Plugin_ComfyUI/workflows` |
 | Resumen | GPU, VRAM, tokens por segundo y modelos cargados, con historial |
+| Bajar modelos | los `.xeiron` publicados, si caben en tu tarjeta, pausa y comprobación SHA-256 |
+| Benchmark | la misma prueba de velocidad en todas las máquinas; [envíanos tu resultado](../README.md#envíanos-tu-benchmark) (solo si lo confirmas) |
 | Equipo | CPU por hilo, temperaturas, RAM, GPU, PCIe, disco y red; qué ocupa la VRAM y la RAM |
 | Motor | memoria por sección, KV-cache por capa, trozos del contexto y tiempos del prefill |
 | Atención | a qué mira el modelo en cada token, en vivo, por capas o por cabezas |

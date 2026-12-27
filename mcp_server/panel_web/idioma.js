@@ -89,7 +89,7 @@ Logs recientes (/logs)|Recent logs (/logs)
 Salidas recientes (/outputs)|Recent outputs (/outputs)
 Eventos del panel|Panel events
 cargas y descargas|loads and unloads
-Historial en memoria hasta reiniciar. Todo permanece en esta máquina.|History is kept in memory until restart. Everything stays on this machine.
+Historial en memoria hasta reiniciar. Nada sale de esta máquina sin que tú lo envíes.|History is kept in memory until restart. Nothing leaves this machine unless you send it.
 Recogiendo datos…|Collecting data…
 Este equipo no da esta lectura.|This computer does not provide this reading.
 hace {}|{} ago
@@ -752,6 +752,143 @@ Arráncalo con launch_server_auto.bat.|Start it with launch_server_auto.bat.
 Falta de memoria con {} tokens de contexto: se ha reintentado con {}.|Out of memory with {} tokens of context: retried with {}.
 La tarjeta ha quedado llena: puede desbordar a la memoria del sistema y ir muy lento.|The card is full: it may spill into system memory and run very slowly.
 Baja el contexto o quita visión/borrador.|Lower the context or turn off vision/draft model.
+Bajar modelos|Get models
+Quitar de la tarjeta|Unload from the card
+Modelos publicados de XEIRON|Published XEIRON models
+Actualizar lista|Refresh list
+Se bajan de la cuenta oficial de XEIRON en Hugging Face y se comprueba su SHA-256 antes de darlos por buenos.|They come from the official XEIRON account on Hugging Face and their SHA-256 is checked before they are accepted.
+«Cabe» se calcula con la tarjeta vacía.|"Fits" assumes an empty card.
+Más bits es más calidad y más memoria.|More bits means more quality and more memory.
+Para chatear y programar|For chat and coding
+Para generar imágenes|For generating images
+Codificadores de texto (acompañan a los de imagen)|Text encoders (used together with the image models)
+ficha y licencia|model page and license
+No se sabe|Unknown
+Cabe justo|Tight fit
+hasta {n}K de contexto|up to {n}K of context
+hasta {n}K de contexto, sin borrador|up to {n}K of context, without draft model
+hasta {n}K de contexto, sin visión|up to {n}K of context, without vision
+hasta {n}K de contexto, sin borrador, sin visión|up to {n}K of context, without draft model or vision
+estimado por su tamaño|estimated from its size
+Ya lo tienes|You have it
+Tienes otra versión|You have another version
+Hay un fichero con ese nombre y otro tamaño: no se sustituye|There is a file with that name and a different size: it is not replaced
+Bajando|Downloading
+Bajar|Download
+Descartar|Discard
+{n} GB ya bajados|{n} GB already downloaded
+{n} GB libres en el disco|{n} GB free on disk
+tarjeta de {n} GB|{n} GB card
+En tu tarjeta|On your card
+Sin modelos.|No models.
+¿Borrar lo bajado a medias de {}?|Delete the partial download of {}?
+{} no cabe en tu tarjeta.|{} does not fit on your card.
+¿Bajarlo igualmente?|Download it anyway?
+{n} GB de {n} GB|{n} GB of {n} GB
+quedan {n}|{n} left
+Revisando lo que ya estaba bajado…|Checking what was already downloaded…
+Comprobando el SHA-256…|Checking the SHA-256…
+Bajado y comprobado. Ya sale en Modelos.|Downloaded and checked. It now appears in Models.
+En pausa: pulsa «Continuar» para seguir por donde iba.|Paused: press "Continue" to pick up where it left off.
+Leyendo la lista de Hugging Face…|Reading the list from Hugging Face…
+No se ha podido leer la lista. Comprueba la conexión a internet.|The list could not be read. Check your internet connection.
+no se pudo leer la lista de Hugging Face: {}|could not read the Hugging Face list: {}
+ese fichero no está entre los modelos publicados de XEIRON|that file is not one of the published XEIRON models
+el servidor no permite continuar la descarga: descártala y empieza de nuevo|the server does not allow resuming the download: discard it and start again
+han llegado más datos de los anunciados|more data arrived than announced
+no se pudo escribir en el disco: {}|could not write to disk: {}
+Hugging Face respondió {}|Hugging Face answered {}
+la conexión falla una y otra vez ({}); lo bajado se conserva|the connection keeps failing ({}); what was downloaded is kept
+conexión cortada|connection lost
+el SHA-256 no coincide: el fichero llegó dañado y se ha borrado; vuelve a descargarlo|the SHA-256 does not match: the file arrived damaged and was deleted; download it again
+ya existe {} y no se sustituye|{} already exists and is not replaced
+ya se está descargando {}: espera a que termine|{} is already downloading: wait for it to finish
+ya tienes un fichero llamado {}: no se sustituye|you already have a file called {}: it is not replaced
+no hay sitio en el disco: hacen falta {} GB y quedan {} GB|not enough disk space: {} GB needed and {} GB left
+páusala antes de descartarla|pause it before discarding it
+Mide el modelo que esté cargado: escribe un texto y un código, y lee un texto largo, cinco veces cada uno.|Measures the loaded model: it writes a text and some code, and reads a long text, five times each.
+Suele tardar uno o dos minutos.|It usually takes one or two minutes.
+No uses el modelo ni otros programas de la tarjeta mientras tanto.|Do not use the model or other programs on the card in the meantime.
+tokens por segundo|tokens per second
+mediana de las repeticiones|median of the repetitions
+Calentando (no cuenta)… {} de {}|Warming up (not counted)… {} of {}
+Escribiendo un texto… {} de {}|Writing a text… {} of {}
+Escribiendo código… {} de {}|Writing code… {} of {}
+Leyendo un texto largo… {} de {}|Reading a long text… {} of {}
+Leer|Read
+Prueba cancelada: no se guarda nada.|Test cancelled: nothing is saved.
+Resultado fiable: las repeticiones se parecen.|Reliable result: the repetitions agree.
+Listo para probar {}|Ready to test {}
+Variante|Variant
+Texto|Text
+Código|Code
+VRAM pico|Peak VRAM
+dudoso|doubtful
+Todavía no hay pruebas.|No tests yet.
+Otro programa ha usado el servidor durante la prueba: repítela.|Another program used the server during the test: repeat it.
+La tarjeta ya estaba trabajando antes de empezar: cierra lo que la use y repite.|The card was already busy before the test: close whatever uses it and repeat.
+Las repeticiones salen muy distintas entre sí: toma el resultado como orientativo.|The repetitions differ a lot: take the result as a rough guide.
+hay una descarga en marcha: espera a que termine para que no falsee la medida|a download is running: wait for it to finish so it does not distort the measurement
+ya hay una prueba en marcha|a test is already running
+el modelo está contestando a alguien: espera a que termine|the model is answering someone: wait for it to finish
+el modelo ha contestado demasiado corto para medirlo|the model's answers were too short to measure
+el servidor no responde: {}|the server does not respond: {}
+bajar modelo|download model
+Prueba rápida|Quick test
+Prueba completa|Full test
+Mide el modelo siempre igual, con el contexto lleno, para poder comparar tarjetas.|It always measures the model the same way, with the context full, so that cards can be compared.
+La rápida prueba 32K sin borrador y con borrador.|The quick test covers 32K without and with the draft model.
+La completa añade 64K y visión, y tarda bastante más.|The full test adds 64K and vision, and takes much longer.
+Carga el modelo varias veces y al acabar deja lo que tuvieras.|It loads the model several times and, when it finishes, restores what you had.
+No uses la tarjeta mientras tanto.|Do not use the card in the meantime.
+Fichero JSON:|JSON file:
+Resultados guardados|Saved results
+Enviar reporte|Send report
+Esto es todo lo que se envía a XEIRON, a una hoja de cálculo de Google.|This is everything that is sent to XEIRON, to a Google spreadsheet.
+No lleva conversaciones, rutas ni datos personales.|It contains no conversations, paths or personal data.
+Tu nombre o apodo (opcional)|Your name or nickname (optional)
+Enviado|Sent
+32K sin borrador|32K without draft
+32K con borrador|32K with draft
+64K sin borrador|64K without draft
+64K con borrador|64K with draft
+32K con visión|32K with vision
+32K con borrador y visión|32K with draft and vision
+medida|measured
+no cabe|does not fit
+no disponible|not available
+Prueba|Test
+Imagen|Image
+tras la imagen: {n}|after the image: {n}
+Sin borrador|Without draft
+Con borrador|With draft
+completa|full
+rápida|quick
+cargando el modelo|loading the model
+midiendo|measuring
+Dejando el modelo como estaba…|Restoring the model as it was…
+Cancelando: termina la petición en curso…|Cancelling: the current request is finishing…
+Prueba terminada y guardada.|Test finished and saved.
+Elige un modelo y una prueba.|Choose a model and a test.
+Arranca antes el servidor en Modelos.|Start the server in Models first.
+El envío todavía no está configurado|Sending is not set up yet
+¿Borrar este resultado?|Delete this result?
+el servidor no ha dado la medida de la petición|the server did not report the request's measurement
+no se ha podido llenar el contexto|the context could not be filled
+no se ha podido medir nada: {}|nothing could be measured: {}
+ninguna prueba cabe en la tarjeta|no test fits on the card
+tipo de prueba desconocido|unknown type of test
+elige un modelo de lenguaje de la lista|choose a language model from the list
+reporte desconocido|unknown report
+el envío de reportes no está configurado|sending reports is not set up
+la dirección de envío tiene que empezar por https|the sending address must start with https
+ese reporte ya está enviado|that report has already been sent
+no se ha podido enviar: {}|it could not be sent: {}
+no se ha aceptado el reporte: {}|the report was not accepted: {}
+versión de reporte no admitida: actualiza XEIRON|unsupported report version: update XEIRON
+demasiados reportes en esta hora: prueba más tarde|too many reports this hour: try later
+ocupado: prueba en un momento|busy: try again in a moment
+enviar reporte|send report
 `;
 const EXACTOS = new Map(), PLANTILLAS = [];
 for (const linea of TEXTOS.trim().split("\n")) {

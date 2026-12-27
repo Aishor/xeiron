@@ -21,6 +21,7 @@ import os
 import re
 import struct
 import subprocess
+import sys
 import threading
 import time
 from urllib import request as urlrequest
@@ -147,6 +148,31 @@ def _ritmo(clave: str, valor: float, ahora: float) -> float | None:
     antes = _previo.get(clave)
     _previo[clave] = (ahora, valor)
     return max(valor - antes[1], 0.0) / (ahora - antes[0]) if antes and ahora > antes[0] else None
+
+
+def procesador() -> dict:
+    """{"cpu", "hilos", "ram_gb"}; lo que no se pueda leer queda vacío."""
+    nombre = ""
+    try:
+        if sys.platform == "win32":
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
+                nombre = winreg.QueryValueEx(k, "ProcessorNameString")[0]
+        else:
+            with open("/proc/cpuinfo", encoding="utf-8") as f:
+                nombre = next((l.split(":", 1)[1] for l in f if l.startswith("model name")), "")
+    except OSError:
+        pass
+    return {"cpu": " ".join(nombre.replace("(R)", "").replace("(TM)", "").split()), "hilos": os.cpu_count(),
+            "ram_gb": round(psutil.virtual_memory().total / 2**30) if psutil is not None else None}
+
+
+def driver() -> str:
+    try:
+        v = pynvml.nvmlSystemGetDriverVersion()
+        return v.decode() if isinstance(v, bytes) else str(v)
+    except Exception:                        # sin pynvml o sin tarjeta NVIDIA
+        return ""
 
 
 def gpus() -> list:

@@ -38,6 +38,7 @@
     "PANEL_HOST": "127.0.0.1",
     "PANEL_PORT": 8765,
     "PANEL_INTERVALO": 2,
-    "PANEL_HISTORIAL": 900
+    "PANEL_HISTORIAL": 900,
+    "PANEL_BENCHMARK_URL": "https://script.google.com/macros/s/AKfycbwgZtAFR516cs5l9POw8MTZBHZqH_Gm7mMb2Z55hTjznz9en15mOzE1gtePxB5t6GXb1w/exec"
   }
 }

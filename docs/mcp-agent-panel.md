@@ -93,6 +93,8 @@ You give it a task, a folder and a mode. In `lectura` mode it only reads; in `ed
 
 A web page to use and watch the local server: chat, tasks, images, hardware and engine monitors, live attention, agents, orchestrators, statistics and model loading ([list of tabs](features.md#panel)). It listens on `127.0.0.1:8765` by default (`PANEL_HOST`, `PANEL_PORT`) and talks to the server through a small proxy, so the browser needs no extra setup.
 
+It can also download the published models and run a benchmark. **Please [send us your result](../README.md#send-us-your-benchmark)**: it is only sent if you confirm it.
+
 ## What was tested
 
 On one RTX 5070 Ti (16 GB), Windows: the MCP server and the panel work with the 27B model, and the agent with memory saved a memory that was then found on disk. **Not tested:** installing the `.mcpb` in Claude Desktop, and Cline against this server.
@@ -191,6 +193,8 @@ Le das una tarea, una carpeta y un modo. En modo `lectura` solo lee; en modo `ed
 ## El panel de monitorización
 
 Una página web para usar y vigilar el servidor local: chat, tareas, imágenes, monitores del equipo y del motor, atención en vivo, agentes, orquestadores, estadísticas y carga de modelos ([lista de pestañas](features.md#panel)). Escucha por defecto en `127.0.0.1:8765` (`PANEL_HOST`, `PANEL_PORT`) y habla con el servidor mediante un pequeño proxy, así que el navegador no necesita nada más.
+
+También descarga los modelos publicados y pasa un benchmark. **[Envíanos tu resultado](../README.md#envíanos-tu-benchmark)**: solo se envía si lo confirmas.
 
 ## Qué se ha probado
 

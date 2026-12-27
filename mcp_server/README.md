@@ -134,6 +134,15 @@ Además de la monitorización:
 | Estadísticas | Por periodo y modelo: tokens, caché, velocidades, dispersión, horas de uso, agentes, energía y temperaturas; CSV |
 
 - Las órdenes y los datos de `/api/ia/` solo se aceptan desde esta máquina, con `Host` y `Origin` locales.
+- **Bajar modelos** lista los `.xeiron` de la cuenta oficial en Hugging Face, dice si caben en la tarjeta (vacía) y los deja en
+  `models-export/<repositorio>/`. Se comprueba el SHA-256 antes de darlos por buenos, se puede pausar y continuar, y nunca
+  sustituye un fichero que ya exista. La memoria de cada modelo de lenguaje está en `modelos_publicados.json`: al publicar uno
+  nuevo, añade su línea (si falta, se estima por el tamaño).
+- **Benchmark** mide un modelo siempre en las mismas condiciones, con el contexto lleno. La prueba rápida hace 32K sin borrador y con
+  borrador (3 repeticiones); la completa añade 64K (2, o 3 si no coinciden) y visión (2). Carga el modelo para cada prueba, anota lo que
+  no cabe y al acabar deja lo que hubiera. Cada resultado es un JSON en `logs/benchmark/`.
+- **Enviar reporte** manda un resultado a la hoja de Google de `PANEL_BENCHMARK_URL`, solo cuando el usuario lo confirma y tras enseñarle
+  todo lo que sale. Vacío = sin envío. La hoja se monta con `benchmark_google/LEEME.md`.
 - Los encargos lanzados desde el panel y las tareas programadas viven en el proceso del panel: si lo cierras, paran.
 - Las tareas programadas van en solo lectura, sin comandos, y se omiten si el servidor está apagado.
 - Una habilidad propuesta queda como borrador y no se usa hasta que la apruebas.

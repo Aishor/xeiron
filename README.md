@@ -15,6 +15,8 @@
 
 It also includes a local LLM server (OpenAI-compatible), an MCP server for AI agents and a monitoring panel: see [what else is in this repository](#what-else-is-in-this-repository).
 
+> **Help wanted: run the benchmark and send us your result.** The panel now measures a language model under the same conditions on every machine, with the context full. We have only tried XEIRON on a few cards, so every report counts, slow results and failures to fit included. [How to do it](#send-us-your-benchmark) (a few clicks).
+
 **Web: [xeiron.dev](https://xeiron.dev)** · Paper: [PDF](paper/xeiron-paper-v1-en.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Weights: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Quick start](#quick-start-windows) · [See the evaluation](#see-the-evaluation-without-a-gpu) · [Check it yourself](#check-it-yourself) · [Ko-fi](https://ko-fi.com/xeiron)
 
 #### About 4 bits
@@ -348,6 +350,16 @@ Not tested yet: Cline against the 27B model, installing the `.mcpb` bundle in a 
 
 The comparison tribunal generates images with the original model, GGUF quantizations and the `.xeiron` variants using the same prompts and seed, and measures how close each one is to the original.
 
+### Send us your benchmark
+
+1. Install with `setup.bat` (see [Quick start](#quick-start-windows)).
+2. Start the server with `scripts-transformer\server\launch_server.bat`. The panel opens by itself in your browser (`http://127.0.0.1:8765`). Without a model yet, the server starts empty.
+3. In **Get models**, get a language model that fits your card (the panel tells you, and checks the SHA-256).
+4. In **Benchmark**, run the **quick** test (32K context, without and with the draft) or the **full** one (adds 64K and vision).
+5. Press **Send report**. The panel first shows you exactly what will be sent.
+
+A report contains the model and its SHA-256, the speeds and VRAM used, and your hardware and software: GPU, VRAM, power limit, temperature, PCIe link, CPU, RAM, driver, operating system and XEIRON version. It holds no conversations, file paths or user names; a nickname is optional. **Nothing is sent unless you confirm it**: the report goes to a Google Sheet of the project, and a copy stays in `logs/benchmark/`. The panel is in Spanish with an English switch.
+
 ### Support the project
 
 If XEIRON is useful to you, you can support its development on Ko-fi: [ko-fi.com/xeiron](https://ko-fi.com/xeiron). It helps pay for compute, testing and development.
@@ -368,6 +380,8 @@ For a commercial license, use in closed software or consulting: xeiron.forge@gma
 **Modelos de imagen grandes, con pesos más pequeños, reconstruidos en la GPU mientras calculan.**
 
 Incluye además un servidor local de LLM (compatible con OpenAI), un servidor MCP para agentes de IA y un panel de monitorización: mira [qué más hay en este repositorio](#qué-más-hay-en-este-repositorio).
+
+> **Se busca ayuda: pasa el benchmark y envíanos tu resultado.** El panel mide ahora un modelo de lenguaje en las mismas condiciones en todas las máquinas, con el contexto lleno. XEIRON solo se ha probado en unas pocas tarjetas, así que cada reporte cuenta, también los resultados lentos y lo que no cabe. [Cómo hacerlo](#envíanos-tu-benchmark) (unos pocos clics).
 
 **Web: [xeiron.dev](https://xeiron.dev/?lang=es)** · Paper: [PDF](paper/xeiron-paper-v1-es.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Pesos: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Inicio rápido](#inicio-rápido-windows) · [Ver la evaluación](#ver-la-evaluación-sin-gpu) · [Compruébalo tú mismo](#compruébalo-tú-mismo) · [Ko-fi](https://ko-fi.com/xeiron)
 
@@ -701,6 +715,16 @@ Sin probar todavía: Cline contra el modelo de 27B, instalar el paquete `.mcpb` 
 | `paper/`, `assets/` | el paper (PDF) y las imágenes de esta página |
 
 El tribunal de comparación genera imágenes con el modelo original, cuantizaciones GGUF y las variantes `.xeiron`, con los mismos prompts y semilla, y mide cuánto se acerca cada una al original.
+
+### Envíanos tu benchmark
+
+1. Instala con `setup.bat` (mira [Inicio rápido](#inicio-rápido-windows)).
+2. Arranca el servidor con `scripts-transformer\server\launch_server.bat`. El panel se abre solo en el navegador (`http://127.0.0.1:8765`). Si aún no tienes modelo, el servidor arranca vacío.
+3. En **Bajar modelos**, descarga un modelo de lenguaje que quepa en tu tarjeta (el panel te lo dice y comprueba el SHA-256).
+4. En **Benchmark**, lanza la prueba **rápida** (32K de contexto, sin borrador y con borrador) o la **completa** (añade 64K y visión).
+5. Pulsa **Enviar reporte**. Antes, el panel te enseña exactamente lo que se va a enviar.
+
+Un reporte lleva el modelo y su SHA-256, las velocidades y la VRAM usada, y tu equipo: GPU, VRAM, límite de potencia, temperatura, enlace PCIe, CPU, RAM, driver, sistema operativo y versión de XEIRON. No lleva conversaciones, rutas ni nombres de usuario; el apodo es opcional. **No se envía nada si no lo confirmas**: el reporte va a una hoja de Google del proyecto y queda una copia en `logs/benchmark/`.
 
 ### Apoya el proyecto
 

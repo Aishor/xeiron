@@ -323,6 +323,7 @@ async def get_telemetry_history():
                 "vram_peak_mb": round(s.vram_peak_mb, 1),
                 "reused_tokens": s.reused_tokens,
                 "prefill_tok_s": round(s.prefill_tok_s, 1),
+                "vision_ms": round(s.vision_ms, 1),
                 "finish_reason": s.finish_reason,
                 "t": s.wall_start,
             }

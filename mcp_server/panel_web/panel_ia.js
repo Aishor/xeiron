@@ -402,7 +402,7 @@ async function pintarAjustes() {
     let control;
     if (c.tipo === "bool") control = `<input type="checkbox" data-k="${c.clave}" ${c.valor ? "checked" : ""}>`;
     else if (c.tipo === "enum") control = `<select data-k="${c.clave}">${["", ...c.opciones].map(o => `<option value="${esc(o)}" ${String(c.valor) === o ? "selected" : ""}>${esc(o || "(defecto)")}</option>`).join("")}</select>`;
-    else control = `<input type="${c.tipo === "int" || c.tipo === "float" ? "number" : "text"}" data-k="${c.clave}" value="${esc(String(c.valor ?? ""))}" ${bloqueado} style="width:100%">`;
+    else control = `<input type="${(c.tipo === "int" || c.tipo === "float") && c.valor !== "auto" && c.clave !== "XEIRON_CTX" ? "number" : "text"}" data-k="${c.clave}" value="${esc(String(c.valor ?? ""))}" ${bloqueado} style="width:100%">`;
     return `<div class="campo"><code>${esc(c.clave)}</code><div>${control}${c.entorno !== null ? `<div class="small">el entorno manda: ${esc(c.entorno)}</div>` : ""}</div></div>`;
   }).join("")).join("");
 }
@@ -420,7 +420,7 @@ $("aj-guardar").onclick = ev => seguro(async () => {
 
 // Menú por grupos. Lo llama panel_monitor.js cuando ya existen todas las vistas
 const GRUPOS = [["Usar", ["chat", "tareas", "imagenes"]], ["Vigilar", ["resumen", "equipo", "motor", "atencion"]], ["Agentes", ["agentes", "orquestadores", "aprendizaje"]],
-  ["Medir", ["estadisticas", "peticiones"]], ["Sistema", ["modelos", "ajustes", "registros"]]];
+  ["Medir", ["benchmark", "estadisticas", "peticiones"]], ["Sistema", ["modelos", "bajar", "ajustes", "registros"]]];
 function ordenar() {
   for (const [titulo, vistas] of GRUPOS) {
     nav.appendChild(el(`<h3>${titulo}</h3>`));

@@ -1,0 +1,12 @@
+{
+ "_nota": "Memoria de los modelos de lenguaje publicados (MiB), sacada de cada fichero con ModelManager._inspect_xeiron. Un modelo que no esté aquí se estima por su tamaño.",
+ "Muse-Glimmer-1.5-30B-A2-L.xeiron": {"pesos_mb": 8379, "kv_bytes_token": 15800, "vision": true, "vision_mb": 980, "borrador": true, "borrador_mb": 1152, "por_turnos": true, "kv4": false, "ctx_max": 1048576, "calibrado": true},
+ "Muse-Glimmer-1.5-30B-A3-L.xeiron": {"pesos_mb": 11921, "kv_bytes_token": 15800, "vision": true, "vision_mb": 980, "borrador": true, "borrador_mb": 1152, "por_turnos": true, "kv4": false, "ctx_max": 1048576, "calibrado": true},
+ "Muse-Glimmer-1.5-30B-A3-S.xeiron": {"pesos_mb": 10765, "kv_bytes_token": 15800, "vision": true, "vision_mb": 980, "borrador": true, "borrador_mb": 1152, "por_turnos": true, "kv4": false, "ctx_max": 1048576, "calibrado": true},
+ "Muse-Glimmer-1.5-30B-A4-L.xeiron": {"pesos_mb": 14937, "kv_bytes_token": 15800, "vision": true, "vision_mb": 980, "borrador": true, "borrador_mb": 1152, "por_turnos": true, "kv4": false, "ctx_max": 1048576, "calibrado": true},
+ "Muse-Glimmer-1.5-30B-A4-S.xeiron": {"pesos_mb": 14092, "kv_bytes_token": 15800, "vision": true, "vision_mb": 980, "borrador": true, "borrador_mb": 1152, "por_turnos": true, "kv4": false, "ctx_max": 1048576, "calibrado": true},
+ "Qwen3.8-27B-A3-G16.xeiron": {"pesos_mb": 12120, "kv_bytes_token": 65536, "vision": true, "vision_mb": 240, "borrador": true, "borrador_mb": 215, "por_turnos": false, "kv4": true, "ctx_max": 262144, "calibrado": true},
+ "Qwen3.8-27B-A3-L.xeiron": {"pesos_mb": 11985, "kv_bytes_token": 65536, "vision": true, "vision_mb": 240, "borrador": true, "borrador_mb": 215, "por_turnos": false, "kv4": true, "ctx_max": 262144, "calibrado": true},
+ "Qwen3.8-27B-A3-S.xeiron": {"pesos_mb": 10750, "kv_bytes_token": 65536, "vision": true, "vision_mb": 240, "borrador": true, "borrador_mb": 215, "por_turnos": false, "kv4": true, "ctx_max": 262144, "calibrado": true},
+ "Qwen3.8-27B-A4-S.xeiron": {"pesos_mb": 13663, "kv_bytes_token": 65536, "vision": true, "vision_mb": 240, "borrador": true, "borrador_mb": 215, "por_turnos": false, "kv4": true, "ctx_max": 262144, "calibrado": true}
+}

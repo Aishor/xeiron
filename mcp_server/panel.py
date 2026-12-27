@@ -213,7 +213,8 @@ _CONTADAS = {"servidor/arrancar": "arrancar servidor", "servidor/parar": "parar 
              "habilidades/guardar": "guardar habilidad", "habilidades/destilar": "proponer habilidad",
              "programadas/guardar": "programar tarea", "agente/deshacer": "deshacer cambio del agente",
              "orquestadores/conectar": "conectar orquestador", "orquestadores/encargar": "encargo a orquestador",
-             "imagen/generar": "generar imagen"}
+             "imagen/generar": "generar imagen", "descargas/bajar": "bajar modelo", "benchmark/probar": "benchmark",
+             "benchmark/enviar": "enviar reporte"}
 
 
 class Estado:
@@ -393,7 +394,7 @@ class Manejador(BaseHTTPRequestHandler):
     def do_GET(self):
         e = self.estado
         ruta = self.path.split("?")[0]
-        if ruta in ("/idioma.js", "/panel_ia.js", "/panel_monitor.js"):
+        if ruta in ("/idioma.js", "/panel_ia.js", "/panel_monitor.js", "/panel_modelos.js"):
             return self._estatico(ruta[1:], "text/javascript; charset=utf-8")
         if not host_admitido(self.headers.get("Host")):   # DNS rebinding: tampoco el estado ni los modelos
             return self._json({"error": "Host no admitido (decláralo en XEIRON_HOSTS)"}, 403)

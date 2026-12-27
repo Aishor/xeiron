@@ -28,7 +28,7 @@ from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 
-from mcp_server import ajustes, analisis, equipo, estadisticas, imagenes, orquestadores
+from mcp_server import ajustes, analisis, benchmark, descargas, equipo, estadisticas, imagenes, orquestadores
 
 RAIZ = Path(__file__).resolve().parent.parent
 DATOS = RAIZ / "logs" / "panel"
@@ -249,6 +249,7 @@ ESPEC = {
     "XEIRON_THINKING": ("bool", None), "XEIRON_GEMM_INT8": ("bool", None), "XEIRON_FUSION_Q35": ("bool", None),
     "XEIRON_MONITOR_ATENCION": ("bool", None),
     "PANEL_COMFYUI_URL": ("url", None),
+    "PANEL_BENCHMARK_URL": ("fijo", None),       # adonde van los reportes: solo editando el fichero a mano
     "XEIRON_SERVER_URL": ("url", None), "XEIRON_AUTOARRANQUE": ("bool", None),
     "XEIRON_VRAM_LIBRE_MIN_MB": ("int", (0, 1000000)), "XEIRON_ESPERA_ARRANQUE_S": ("int", (10, 3600)),
     "XEIRON_TAREA_MAX_CARACTERES": ("int", (1000, 1000000)),
@@ -292,6 +293,8 @@ def validar_ajuste(clave: str, valor):
         return valor
     if valor is None or valor == "":
         return ""
+    if clave == "XEIRON_CTX" and str(valor).strip().lower() == "auto":     # el servidor elige lo que quepa
+        return "auto"
     if tipo in ("int", "float"):
         try:
             n = int(str(valor)) if tipo == "int" else float(str(valor))
@@ -720,6 +723,19 @@ def bucle_programador(cada_s: float = 20.0) -> None:
         time.sleep(cada_s)
 
 
+# ── Descargas ──────────────────────────────────────────────────────────────
+
+def _vram_total() -> float | None:
+    """MiB de la tarjeta que usa XEIRON (la 0)."""
+    gpus = equipo.gpus() or [{}]
+    return gpus[0].get("total_mb")
+
+
+def _reescanear() -> None:
+    """El servidor ve el modelo nuevo sin reiniciarlo."""
+    _al_servidor("/xeiron/rescan", {})
+
+
 # ── Rutas ──────────────────────────────────────────────────────────────────
 
 def _ctx(q: dict) -> int:
@@ -742,6 +758,10 @@ GET = {
     "estadisticas.csv": lambda q: {"csv": analisis.csv_texto(q.get("tabla", "usos"))},
     "equipo/reparto": lambda q: dict(equipo.reparto(), discos=equipo.discos()),
     "motor": motor,
+    "descargas": lambda q: descargas.lista(_vram_total(), q.get("refrescar") == "1"),
+    "descargas/estado": lambda q: descargas.estado(),
+    "benchmark": lambda q: dict(benchmark.estado(), resultados=benchmark.resultados(), envio=bool(benchmark.destino())),
+    "benchmark/modelos": lambda q: {"modelos": [m["model_id"] for m in benchmark.modelos()]},
     "orquestadores": lambda q: orquestadores.estado(str(q.get("modelo") or ""), _ctx(q)),
     "orquestadores/salida": lambda q: orquestadores.salida(str(q.get("id") or "")),
     "imagen": lambda q: imagenes.estado(str(q.get("id") or "")),
@@ -769,6 +789,10 @@ POST = {
     "orquestadores/encargar": lambda d: orquestadores.encargar(str(d.get("cual") or ""), d.get("modelo"), d.get("tarea"), str(d.get("carpeta") or "").strip()),
     "orquestadores/cancelar": lambda d: orquestadores.cancelar(str(d.get("id") or "")),
     "imagen/generar": imagenes.generar,
+    "descargas/bajar": lambda d: descargas.descargar(d, _reescanear),
+    "descargas/pausar": descargas.pausar, "descargas/descartar": descargas.descartar,
+    "benchmark/probar": benchmark.probar, "benchmark/cancelar": benchmark.cancelar, "benchmark/borrar": benchmark.borrar,
+    "benchmark/enviar": benchmark.enviar,
     "tarea": tarea_ficheros,
     "habilidades/guardar": habilidad_guardar, "habilidades/borrar": habilidad_borrar,
     "habilidades/destilar": lambda d: destilar_habilidad(d.get("id")),

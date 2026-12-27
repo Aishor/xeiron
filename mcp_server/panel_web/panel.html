@@ -18,7 +18,7 @@ nav{position:sticky;top:0;height:100vh;overflow-y:auto;padding:12px 10px 30px;ba
 nav h3{font-size:11px;font-weight:500;color:var(--muted);text-transform:uppercase;letter-spacing:.7px;margin:14px 10px 4px}
 nav button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:6px 10px;color:var(--muted)}
 nav button:hover{color:var(--ink)}nav button[aria-selected=true]{color:var(--ink);background:var(--surface2);font-weight:600}
-main{max-width:1600px;width:100%;margin:auto;padding:18px 24px;min-width:0}
+main{max-width:1600px;width:100%;margin:0 auto;padding:18px 24px;min-width:0}
 .seccion{font-size:16px;margin:22px 0 10px}.nota{padding:0 16px 10px}
 .zonas{display:flex;height:26px;border-radius:6px;overflow:hidden;background:var(--surface2);gap:2px;margin:8px 4px 10px}.zonas i{display:block;height:100%;flex:none}
 .zonas-ley{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12px;color:var(--muted);padding:0 4px 8px}.zonas-ley i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}.zonas-ley b{color:var(--ink);font-weight:600}
@@ -140,7 +140,7 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-co
  <section class="panel"><div class="panel-bar"><h2>Eventos del panel</h2><span class="small">cargas y descargas</span></div><div class="tabla" id="eventos"></div></section>
 </div>
 
-<footer><span>Historial en memoria hasta reiniciar. Todo permanece en esta máquina.</span><span id="act">Conectando…</span></footer>
+<footer><span>Historial en memoria hasta reiniciar. Nada sale de esta máquina sin que tú lo envíes.</span><span id="act">Conectando…</span></footer>
 </main>
 </div>
 <script>
@@ -338,7 +338,7 @@ async function modelos() {
   try {
     const lista = (await api("/api/modelos")).models || [];
     $("modelos").innerHTML = tabla(["Modelo", "Tipo", "Bits", "SQNR", "Tamaño", "Estado", ""],
-      lista.map(m => `<tr><td class="mono">${esc(m.model_id)}</td><td>${esc(m.type)}</td><td>${fmt(m.bits_per_weight, 1)}</td><td>${fmt(m.sqnr_db_avg, 1)} dB ${m.quality_certified ? "📋" : ""}</td><td>${fmt(m.file_size_gb, 2)} GB</td><td><span class="tag ${m.loaded ? "on" : ""}">${m.loaded ? "cargado" : "disponible"}</span></td><td>${m.type === "llm" ? accionModelo(m.model_id, "ficha", "Ajustes") + " " : ""}${m.loaded ? accionModelo(m.model_id, "descargar", "Descargar") : m.type === "llm" ? accionModelo(m.model_id, "cargar", "Cargar", "Con los ajustes de su ficha") : ""}</td></tr>`), "No hay modelos .xeiron disponibles.");
+      lista.map(m => `<tr><td class="mono">${esc(m.model_id)}</td><td>${esc(m.type)}</td><td>${fmt(m.bits_per_weight, 1)}</td><td>${fmt(m.sqnr_db_avg, 1)} dB ${m.quality_certified ? "📋" : ""}</td><td>${fmt(m.file_size_gb, 2)} GB</td><td><span class="tag ${m.loaded ? "on" : ""}">${m.loaded ? "cargado" : "disponible"}</span></td><td>${m.type === "llm" ? accionModelo(m.model_id, "ficha", "Ajustes") + " " : ""}${m.loaded ? accionModelo(m.model_id, "descargar", "Quitar de la tarjeta") : m.type === "llm" ? accionModelo(m.model_id, "cargar", "Cargar", "Con los ajustes de su ficha") : ""}</td></tr>`), "No hay modelos .xeiron disponibles.");
     document.querySelectorAll("#modelos [data-m]").forEach(b => b.onclick = () => b.dataset.a === "ficha" ? abrirFicha(b.dataset.m) : ordenModelo(b, b.dataset.a, { model_id: b.dataset.m }));
     await roles(lista.filter(m => m.type === "llm").map(m => m.model_id));
   } catch (err) { $("modelos").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
@@ -453,6 +453,7 @@ $("idioma").onchange = ev => { IDIOMA.poner(ev.target.value); CARGADORES[vista](
 configuracion(); abrir(vista); bucle();
 </script>
 <script src="/panel_ia.js"></script>
+<script src="/panel_modelos.js"></script>
 <script src="/panel_monitor.js"></script>
 </body>
 </html>

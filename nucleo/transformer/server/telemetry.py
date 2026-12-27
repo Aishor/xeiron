@@ -47,6 +47,7 @@ class SessionStats:
     reused_tokens: int = 0           # tokens del prompt que no hubo que procesar (cache de prefijo)
     finish_reason: str = ""
     wall_start: float = 0.0          # hora real (time.time) para las graficas del panel
+    vision_ms: float = 0.0           # leer las imagenes nuevas, incluido el relevo con el borrador
     cola_s: float = 0.0              # segundos esperando turno antes de empezar
 
     @property
