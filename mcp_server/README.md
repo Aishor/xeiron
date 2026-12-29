@@ -63,6 +63,11 @@ automático o fijados a mano, con perfiles (`auto`, `rapido`, `contexto`, `image
 - La estimación está ajustada con medidas de Muse-Glimmer y Qwen3.8-27B en una tarjeta de 16 GB. Con otros modelos es más gruesa: deja
   512 MiB más de margen y solo avisa.
 - Se guarda en `models-export/fichas_modelos.json`, fuera de git.
+- **Al responder:** razonamiento (y su nivel en Muse), temperatura, top-p y longitud máxima. Se aplican al guardar, sin recargar, y solo si el
+  programa que pregunta no indica los suyos. En Qwen 27B se elige además cuántas palabras adelanta el borrador (esto sí recarga).
+- **Caché de contexto de Muse** (`cache_kv`, o `XEIRON_KV_DTYPE` para todos): `bf16`, `int8`, `k8v4`, `int4`, `enr5` y `enr4`. Más pequeña = más
+  contexto en la misma memoria. Con el motor 1.1 y una RTX 30 o posterior, en automático usa `enr5` con borrador.
+- **Con el servidor apagado** también se pueden ver y cambiar: el panel lee los `.xeiron` sin usar la tarjeta (unos segundos la primera vez).
 
 **Modelo ligero y pesado:** cualquier cliente puede pedir `xeiron-light` o `xeiron-heavy`. El servidor termina la
 respuesta en curso, descarga un modelo y carga el otro (~20-35 s). Se eligen en el panel; en automático son el menor y
@@ -107,6 +112,17 @@ de entorno con su mismo nombre:
   `python mcp_server/ajustes.py --mostrar`.
 - La clave de API no va en este fichero (se subiría a git): usa `XEIRON_API_KEY` en el entorno.
 
+## Abrir XEIRON como una aplicación (Windows)
+
+`scripts-transformer/server/create_shortcut.bat` crea el acceso directo **XEIRON** en el escritorio (también desde el panel: Ajustes → Al abrir XEIRON).
+Al abrirlo (`python -m mcp_server.app`):
+
+- levanta el panel sin consola y lo enseña en su propia ventana (modo aplicación de Edge o Chrome; sin ellos, en el navegador);
+- enciende el servidor en segundo plano, si hay `XEIRON_VRAM_LIBRE_MIN_MB` de memoria libre. Se quita en Ajustes.
+
+Cerrar la ventana no apaga nada. El botón de apagado de la cabecera apaga solo el modelo o cierra XEIRON entero.
+Salidas: `logs/xeiron_server_*.txt` y `logs/panel_errores.txt`.
+
 ## Panel web
 
 ```powershell
@@ -130,7 +146,7 @@ Además de la monitorización:
 | Orquestadores | Conectar Hermes y OpenClaw al modelo local y a las herramientas MCP, encargarles tareas y ver su actividad |
 | Tareas | Preguntar sobre ficheros (ruta o arrastrando) y programar tareas |
 | Aprendizaje | Habilidades que el agente propone tras un encargo y búsqueda en chats e informes |
-| Ajustes | Editar `config.json` con validación y copia de seguridad |
+| Ajustes | Ajustes generales por grupos (`config.json`), con validación, copia de seguridad y reinicio del servidor |
 | Estadísticas | Por periodo y modelo: tokens, caché, velocidades, dispersión, horas de uso, agentes, energía y temperaturas; CSV |
 
 - Las órdenes y los datos de `/api/ia/` solo se aceptan desde esta máquina, con `Host` y `Origin` locales.

@@ -10,7 +10,9 @@ One line per feature, with the page that explains it. "Not tested" means exactly
 
 | Feature | Details |
 |---|---|
-| Polar quantization on the flat Clifford torus, no learned codebook | [README](../README.md#how-it-works) |
+| Polar quantization on the flat Clifford torus, no learned codebook in the base format | [README](../README.md#how-it-works) |
+| Trellis points at 3 and 4 bits, no block center (1.1.0; needs 1.1.0 or later to load) | [README](../README.md#how-it-works) |
+| Work split of the text kernels tuned to each GPU on first use (`gemv_cuda.json`) | [Local LLM server](local-llm-server.md) |
 | Adaptive bit allocation per tensor (VBR) | [The forge](forge.md) |
 | `.xeiron` container with per-layer quality certificate (error, SQNR) | [The forge](forge.md) |
 | Integrity check (hash) and Ed25519 signature of official files | [Verify your downloads](../scripts/verify-xeiron/README.md) |
@@ -22,7 +24,7 @@ One line per feature, with the page that explains it. "Not tested" means exactly
 |---|---|
 | Z-Image-Turbo and Krea-2-Turbo, variants `A4-S` to `A8-S` | [Models](models.md) |
 | Command-line inference with a file menu (Windows; Linux experimental) | [Quick start](../README.md#quick-start-windows) |
-| ComfyUI nodes and two workflows, with optional fused kernels | [ComfyUI plugin](../Plugin_ComfyUI/README.md) |
+| ComfyUI nodes and two workflows: native `MODEL` output, LoRA, Z-Image ControlNet, low VRAM mode | [ComfyUI plugin](../Plugin_ComfyUI/README.md) |
 | Precomputed prompt embeddings | [README](../README.md#quick-start-windows) |
 | Comparison tribunal against the original model and GGUF, with HTML report | [Check it yourself](../README.md#check-it-yourself) |
 
@@ -96,7 +98,9 @@ Una línea por característica, con la página que la explica. "No probado" sign
 
 | Característica | Detalles |
 |---|---|
-| Cuantización polar en el toro de Clifford plano, sin libro de códigos aprendido | [README](../README.md#cómo-funciona) |
+| Cuantización polar en el toro de Clifford plano, sin libro de códigos aprendido en el formato base | [README](../README.md#cómo-funciona) |
+| Puntos con enrejado a 3 y 4 bits, sin centro de bloque (1.1.0; necesitan la 1.1.0 o posterior) | [README](../README.md#cómo-funciona) |
+| Reparto del trabajo de los kernels de texto ajustado a cada GPU la primera vez (`gemv_cuda.json`) | [Servidor local de LLM](local-llm-server.md) |
 | Asignación adaptativa de bits por tensor (VBR) | [La forja](forge.md) |
 | Contenedor `.xeiron` con certificado de calidad por capa (error, SQNR) | [La forja](forge.md) |
 | Verificación de integridad (hash) y firma Ed25519 de archivos oficiales | [Verifica tus descargas](../scripts/verify-xeiron/README.md) |
@@ -108,7 +112,7 @@ Una línea por característica, con la página que la explica. "No probado" sign
 |---|---|
 | Z-Image-Turbo y Krea-2-Turbo, variantes `A4-S` a `A8-S` | [Modelos](models.md) |
 | Inferencia desde línea de comandos con menú de archivos (Windows; Linux experimental) | [Inicio rápido](../README.md#inicio-rápido-windows) |
-| Nodos de ComfyUI y dos flujos de trabajo, con kernels fusionados opcionales | [Plugin de ComfyUI](../Plugin_ComfyUI/README.md) |
+| Nodos de ComfyUI y dos flujos de trabajo: salida `MODEL` nativa, LoRA, ControlNet de Z-Image y modo de poca VRAM | [Plugin de ComfyUI](../Plugin_ComfyUI/README.md) |
 | Embeddings de prompts precalculados | [README](../README.md#inicio-rápido-windows) |
 | Tribunal de comparación contra el modelo original y GGUF, con informe HTML | [Compruébalo tú mismo](../README.md#compruébalo-tú-mismo) |
 

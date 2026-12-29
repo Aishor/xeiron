@@ -44,8 +44,25 @@ def _descuant_int4(P, S, h, r, mk, skh, skn, L, D: tl.constexpr, BNK: tl.constex
 
 
 @triton.jit
+def _leer_kv(P, S, h, r, mk, skh, skn, L, MODO: tl.constexpr, D: tl.constexpr, BNK: tl.constexpr):
+    """Bloque [BNK, D] de K o de V en bf16. MODO 0: bf16; 1: int8 con una escala fp16 por (cabeza, posicion); 2: int4 (ver _descuant_int4)."""
+    if MODO == 2:
+        x = _descuant_int4(P, S, h, r, mk, skh, skn, L, D, BNK)
+    else:
+        x = tl.load(P + h * skh + r[:, None] * skn + tl.arange(0, D)[None, :], mask=mk[:, None], other=0.0)
+        if MODO == 1:
+            es = tl.load(S + h * L + r, mask=mk, other=0.0).to(tl.bfloat16)
+            x = (x.to(tl.bfloat16) * es[:, None]).to(tl.bfloat16)
+    return x
+
+
+def modo_kv(x: torch.Tensor, s) -> int:
+    return 2 if x.dtype == torch.uint8 else 1 if s is not None else 0
+
+
+@triton.jit
 def _parcial(Q, K, V, Ks, Vs, N_ptr, Acc, Mx, Ls, escala, skh, skn, svh, svn, L,
-             MODO: tl.constexpr, G: tl.constexpr, D: tl.constexpr, NSPL: tl.constexpr, CHK: tl.constexpr, BNK: tl.constexpr):
+             MODO: tl.constexpr, MODO_V: tl.constexpr, G: tl.constexpr, D: tl.constexpr, NSPL: tl.constexpr, CHK: tl.constexpr, BNK: tl.constexpr):
     h = tl.program_id(0)
     sp = tl.program_id(1)
     n = tl.load(N_ptr).to(tl.int32)
@@ -61,26 +78,14 @@ def _parcial(Q, K, V, Ks, Vs, N_ptr, Acc, Mx, Ls, escala, skh, skn, svh, svn, L,
         for s in range(ini, fin, BNK):
             r = s + tl.arange(0, BNK)
             mk = r < fin
-            if MODO == 2:                   # K int4: bytes empaquetados, escalas/minimos por grupo de 32
-                k = _descuant_int4(K, Ks, h, r, mk, skh, skn, L, D, BNK)
-            else:
-                k = tl.load(K + h * skh + r[:, None] * skn + d[None, :], mask=mk[:, None], other=0.0)
-                if MODO == 1:               # K int8 con una escala fp16 por (cabeza, posicion): se descuantiza al vuelo
-                    es = tl.load(Ks + h * L + r, mask=mk, other=0.0).to(tl.bfloat16)
-                    k = (k.to(tl.bfloat16) * es[:, None]).to(tl.bfloat16)
+            k = _leer_kv(K, Ks, h, r, mk, skh, skn, L, MODO, D, BNK)
             sc = tl.dot(q, tl.trans(k)) * escala
             sc = tl.where(mk[None, :], sc, float("-inf"))
             m_new = tl.maximum(m_i, tl.max(sc, 1))
             a = tl.exp(m_i - m_new)
             p = tl.exp(sc - m_new[:, None])
             l_i = l_i * a + tl.sum(p, 1)
-            if MODO == 2:                   # V int4: bytes empaquetados, escalas/minimos por grupo de 32
-                v = _descuant_int4(V, Vs, h, r, mk, svh, svn, L, D, BNK)
-            else:
-                v = tl.load(V + h * svh + r[:, None] * svn + d[None, :], mask=mk[:, None], other=0.0)
-                if MODO == 1:
-                    ev = tl.load(Vs + h * L + r, mask=mk, other=0.0).to(tl.bfloat16)
-                    v = (v.to(tl.bfloat16) * ev[:, None]).to(tl.bfloat16)
+            v = _leer_kv(V, Vs, h, r, mk, svh, svn, L, MODO_V, D, BNK)
             acc = acc * a[:, None] + tl.dot(p.to(v.dtype), v)
             m_i = m_new
         base = (h * NSPL + sp) * 16
@@ -120,13 +125,8 @@ def atencion_decode(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, n_valid: 
     Devuelve [1,Hq,1,D]. Los huecos >= n no se leen. Con k_s, v_s [1,Hkv,L,1] fp16, k y v son int8 (cache cuantizada).
     Con k, v uint8 [1,Hkv,L,D/2] y k_s, v_s [1,Hkv,L,2*D/32] fp16 (primero las escalas y despues los minimos por grupo de 32),
     k y v son int4: cada byte guarda dos codigos (indice par en el nibble bajo, impar en el alto) y el valor es
-    codigo * escala[grupo] + minimo[grupo]. La descuantizacion se hace al vuelo en el kernel."""
-    if k.dtype == torch.uint8:
-        modo = 2
-    elif k_s is not None:
-        modo = 1
-    else:
-        modo = 0
+    codigo * escala[grupo] + minimo[grupo]. La descuantizacion se hace al vuelo en el kernel. K y V pueden ir en formatos distintos."""
+    modo, modo_v = modo_kv(k, k_s), modo_kv(v, v_s)
     _, Hq, _, D = q.shape
     Hkv, L = k.shape[1], k.shape[2]
     G = Hq // Hkv
@@ -137,8 +137,8 @@ def atencion_decode(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, n_valid: 
     mx = torch.empty(Hkv * nspl * 16, dtype=torch.float32, device=dev)
     ls = torch.empty_like(mx)
     out = torch.empty(Hq, D, dtype=q.dtype, device=dev)
-    _parcial[(Hkv, nspl)](q2, k, v, k_s if modo else q2, v_s if modo else q2, n_valid, acc, mx, ls, float(escala), k.stride(1), k.stride(2), v.stride(1), v.stride(2), L,
-                          MODO=modo, G=G, D=D, NSPL=nspl, CHK=CH, BNK=(16 if D >= 512 else BN),
+    _parcial[(Hkv, nspl)](q2, k, v, k_s if modo else q2, v_s if modo_v else q2, n_valid, acc, mx, ls, float(escala), k.stride(1), k.stride(2), v.stride(1), v.stride(2), L,
+                          MODO=modo, MODO_V=modo_v, G=G, D=D, NSPL=nspl, CHK=CH, BNK=(16 if D >= 512 else BN),
                           num_warps=4, num_stages=(1 if D >= 512 else 2))
     _fusion[(Hq,)](acc, mx, ls, n_valid, out, G=G, D=D, NSPL=nspl, CHK=CH, num_warps=4)
     return out.view(1, Hq, 1, D)

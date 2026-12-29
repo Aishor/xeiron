@@ -165,9 +165,15 @@ def caracteristicas(entries: Dict[str, Dict[str, Any]]) -> list:
             f.add(q.split("_w")[0])
         if "_sub" in q:
             f.add("anillos")
-        base = q.split("_sub")[0]
+        base = q.split("_sub")[0].split("_enr")[0]
         if base.endswith("a") and base.rsplit("_w", 1)[-1][:-1].isdigit():
             f.add("asimetrico")
+        if "_enr" in q:
+            f.add("enrejado")
+        if "_sc_" in q:
+            f.add("sin_centro")
+        if e.get("disposicion") == "fila":           # cada fila acaba en un bloque corto: un lector que trocee el tensor aplanado lo leeria mal
+            f.add("bloque_corto")
         if e.get("hadamard_group"):
             f.add("hadamard")
         if e.get("act_scale_len"):
@@ -277,4 +283,4 @@ def required_features(toc: Dict[str, Any]) -> list:
     return list((toc.get("formato") or {}).get("required_features", toc.get("required_features", [])))
 
 
-CARACTERISTICAS_SOPORTADAS = {"clifford_polar", "hexagonal_a2", "anillos", "asimetrico", "hadamard", "act_scale"}
+CARACTERISTICAS_SOPORTADAS = {"clifford_polar", "hexagonal_a2", "anillos", "asimetrico", "hadamard", "act_scale", "enrejado", "sin_centro", "bloque_corto"}

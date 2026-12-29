@@ -40,6 +40,7 @@ class XeironWriter:
         self._payload_file = open(self.temp_payload_path, "wb", buffering=16 * 1024 * 1024)
         self._sha256 = hashlib.sha256()
         self.current_offset = 0
+        self.tablas_enrejado: Optional[Dict[str, Any]] = None    # bloque "enrejado" del TOC (SPEC 6.1)
         # v3.1 por defecto (cabecera de 256 B, SHA que cubre el TOC, tensores alineados a 4096). XEIRON_ESCRIBIR_V30=1 = formato anterior.
         self.v31 = os.environ.get("XEIRON_ESCRIBIR_V30", "0") != "1"
 
@@ -219,6 +220,8 @@ class XeironWriter:
         toc_dict = construir_indice(self.entries, self._sha256.hexdigest(), self.current_offset, arch_metadata=arch_metadata,
                                     arch=arch, procedencia=procedencia, modelo=modelo, cuantizacion=cuantizacion,
                                     autoria=autoria)
+        if self.tablas_enrejado:
+            toc_dict["enrejado"] = self.tablas_enrejado
         toc_bytes = json.dumps(toc_dict, indent=1, ensure_ascii=False).encode("utf-8")
         data_offset = alinear(CABECERA_V31 + len(toc_bytes))
         sha_toc = hashlib.sha256(toc_bytes).hexdigest()

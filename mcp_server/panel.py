@@ -27,6 +27,7 @@ import heapq
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -40,7 +41,7 @@ from urllib.error import URLError, HTTPError
 if __package__ in (None, ""):                # ejecutado como script suelto
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from mcp_server import analisis, equipo, estadisticas, imagenes, panel_api, panel_auto
+from mcp_server import analisis, equipo, estadisticas, fichas, imagenes, panel_api, panel_auto
 from mcp_server import memoria as _memoria
 from nucleo.red import host_admitido
 
@@ -49,6 +50,10 @@ VERSION = panel_auto.version()           # la del código con el que arrancó es
 
 class ServidorPanel(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"    # en Windows dejaría que dos paneles compartieran el puerto
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):      # la página se cerró o cambió antes de recibir la respuesta: normal
+            super().handle_error(request, client_address)
 
 
 _WEB = Path(__file__).resolve().parent / "panel_web"
@@ -59,7 +64,10 @@ def _out(msg: str) -> None:
     """Salida verbose (ROL §4). Degrada a ASCII si XEIRON_ASCII=1 o stdout no es TTY."""
     if os.environ.get("XEIRON_ASCII") == "1" or not sys.stdout.isatty():
         msg = msg.encode("ascii", "replace").decode("ascii")
-    print(msg, flush=True)
+    try:
+        print(msg, flush=True)
+    except UnicodeEncodeError:                       # salida redirigida en cp1252: un icono no puede impedir que el panel arranque
+        print(msg.encode("ascii", "replace").decode(), flush=True)
 
 
 _RAIZ = Path(__file__).resolve().parent.parent   # raíz de xeiron
@@ -72,7 +80,7 @@ def gpu_local() -> dict:
     try:
         q = "name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw"
         s = subprocess.run(["nvidia-smi", f"--query-gpu={q}", "--format=csv,noheader,nounits"],
-                           capture_output=True, text=True, timeout=5, creationflags=_NO_VENTANA)
+                           capture_output=True, text=True, errors="replace", timeout=5, creationflags=_NO_VENTANA)
         if s.returncode != 0:
             return {"error": s.stderr.strip() or "nvidia-smi falló"}
         n, u, t, ut, te, pw = [x.strip() for x in s.stdout.splitlines()[0].split(",")]
@@ -84,19 +92,13 @@ def gpu_local() -> dict:
         return {"error": f"nvidia-smi no disponible: {e}"}
 
 
-def modelos_locales() -> list:
-    """Escanea models-export/ buscando .xeiron (y carpetas de modelo) sin pedir nada al servidor."""
-    base = _RAIZ / "models-export"
-    res = []
-    if base.is_dir():
-        for p in sorted(base.iterdir()):
-            try:
-                tam = p.stat().st_size if p.is_file() else sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
-            except OSError:
-                tam = 0
-            res.append({"model_id": p.stem if p.is_file() else p.name, "type": "xeiron" if p.suffix == ".xeiron" else "carpeta",
-                        "file_size_gb": tam / 1e9, "ruta": str(p)})
-    return res
+def modelos_locales() -> tuple:
+    """Los modelos del disco, sin pedir nada al servidor, y el motivo si no se han podido leer."""
+    try:
+        propios = fichas.ajustados()
+        return [dict({k: v for k, v in m.items() if k != "capacidades"}, ajustado=m["model_id"] in propios) for m in fichas.modelos()], ""
+    except fichas.ErrorFichas as e:
+        return [], str(e)
 
 
 def logs_recientes(n: int = 12, lineas: int = 25) -> list:
@@ -209,6 +211,7 @@ def memoria_olvidar(nombre: str) -> dict:
 
 
 # Órdenes del panel que se cuentan. Las tareas y el agente ya las cuenta el decorador del MCP.
+_IMAGENES = {"/favicon.ico": ("xeiron.ico", "image/x-icon"), "/icono.png": ("icono.png", "image/png"), "/logo.svg": ("logo.svg", "image/svg+xml")}
 _CONTADAS = {"servidor/arrancar": "arrancar servidor", "servidor/parar": "parar servidor", "ajustes": "guardar ajustes",
              "habilidades/guardar": "guardar habilidad", "habilidades/destilar": "proponer habilidad",
              "programadas/guardar": "programar tarea", "agente/deshacer": "deshacer cambio del agente",
@@ -394,8 +397,10 @@ class Manejador(BaseHTTPRequestHandler):
     def do_GET(self):
         e = self.estado
         ruta = self.path.split("?")[0]
-        if ruta in ("/idioma.js", "/panel_ia.js", "/panel_monitor.js", "/panel_modelos.js"):
+        if ruta in ("/idioma.js", "/panel_ia.js", "/panel_monitor.js", "/panel_modelos.js", "/panel_inicio.js"):
             return self._estatico(ruta[1:], "text/javascript; charset=utf-8")
+        if ruta in _IMAGENES:
+            return self._estatico(*_IMAGENES[ruta])
         if not host_admitido(self.headers.get("Host")):   # DNS rebinding: tampoco el estado ni los modelos
             return self._json({"error": "Host no admitido (decláralo en XEIRON_HOSTS)"}, 403)
         # Fuera de esta máquina (PANEL_HOST=0.0.0.0) solo se ve el estado y la lista de modelos
@@ -418,9 +423,10 @@ class Manejador(BaseHTTPRequestHandler):
                                    "historial": list(e.historial), "eventos": list(e.eventos)[::-1],
                                    "ahora": time.time()})
         if ruta == "/api/modelos":
-            r = e.xeiron("/xeiron/models")
+            r = {"error": "apagado"} if panel_api.apagado(e.xeiron_url) else e.xeiron("/xeiron/models")
             if "error" in r:  # sin XEIRON: inventario local (solo lectura, sin cargar/descargar)
-                return self._json({"models": modelos_locales(), "local": True, "error_xeiron": r["error"]})
+                lista, fallo = modelos_locales()
+                return self._json({"models": lista, "local": True, "error_xeiron": r["error"], "fallo": fallo})
             return self._json(r)
         if ruta == "/api/sesiones":
             return self._json(e.xeiron("/xeiron/telemetry/history", timeout=5.0))
@@ -460,6 +466,15 @@ class Manejador(BaseHTTPRequestHandler):
             return self._ia(panel_api.POST, nombre, datos)
         if ruta == "/api/config":
             return self._json(panel_auto.guardar_config(datos))
+        if ruta == "/api/cerrar":                # apagar XEIRON: el servidor y después este panel
+            try:
+                panel_api.servidor_parar()
+            except (panel_api.ErrorPanel, OSError, subprocess.SubprocessError) as err:
+                if datos.get("forzar") is not True:
+                    return self._json({"error": f"no se ha podido parar el servidor: {err}"}, 409)
+            self._json({"ok": True})
+            threading.Thread(target=self.server.shutdown, daemon=True, name="cerrar").start()
+            return None
         if ruta in ("/api/cargar", "/api/descargar"):
             modelo = datos.get("model_id")
             if not modelo:

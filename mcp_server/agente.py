@@ -591,6 +591,8 @@ class ClienteOpenAI:
 
     def __init__(self, url: str, modelo: str, api_key: str = "", timeout: float = 900.0, razonar: bool = False):
         self.url, self.modelo, self.timeout, self.razonar = url.rstrip("/"), modelo, timeout, razonar
+        self.admite_razonar = razonar           # solo si se pide: no todos los servidores admiten ese campo
+        self.temperatura: Optional[float] = None  # la que recomienda el modelo, si lo dice el servidor
         self.cabeceras = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     def ventana(self) -> Optional[int]:
@@ -600,6 +602,7 @@ class ClienteOpenAI:
             return None
         for m in datos:
             if m.get("id") == self.modelo:
+                self.temperatura = (m.get("meta") or {}).get("temperature")
                 v = (m.get("meta") or {}).get("context_window") or m.get("context_length") or m.get("max_model_len")
                 return int(v) if v else None
         return None
@@ -609,8 +612,8 @@ class ClienteOpenAI:
                   "temperature": temperature, "stream": False}
         if herramientas:
             cuerpo["tools"] = herramientas
-        if self.razonar:                    # solo si se pide: no todos los servidores admiten este campo
-            cuerpo["chat_template_kwargs"] = {"enable_thinking": True}
+        if self.admite_razonar:             # también para apagarlo: hay modelos que razonan si no se les dice nada
+            cuerpo["chat_template_kwargs"] = {"enable_thinking": bool(self.razonar)}
         try:
             r = httpx.post(f"{self.url}/v1/chat/completions", json=cuerpo, headers=self.cabeceras, timeout=self.timeout)
         except httpx.HTTPError as e:
@@ -708,7 +711,7 @@ class Agente:
 
     def __init__(self, tarea: str, carpeta: str, cliente: Callable, *, modo: str = "lectura",
                  permitir_comandos: bool = False, max_pasos: int = 20, ventana: Optional[int] = None,
-                 modo_llamadas: str = "auto", temperature: float = 0.2, id_trabajo: str = "",
+                 modo_llamadas: str = "auto", temperature: Optional[float] = None, id_trabajo: str = "",
                  python: str = "", max_minutos: float = MAX_MINUTOS, memoria=None):
         if modo not in _MODOS:
             raise ValueError(f"modo debe ser uno de {list(_MODOS)}")
@@ -723,7 +726,7 @@ class Agente:
         self.tarea, self.cliente, self.modo_llamadas = tarea, cliente, modo_llamadas
         self.max_pasos = max(1, min(int(max_pasos), 60))
         self.ventana = ventana or 32768
-        self.temperature = temperature
+        self.temperature = next((t for t in (temperature, getattr(cliente, "temperatura", None)) if t is not None), 0.2)
         self.max_minutos = max_minutos
         self.mensajes: list = []
         self.resultados_idx: list = []          # [posición en mensajes, etiqueta] de cada resultado
@@ -989,12 +992,18 @@ class Agente:
         """Último turno sin herramientas para que el modelo resuma lo hecho."""
         self.mensajes.append({"role": "user", "content": f"{motivo} No llames a más herramientas: resume qué "
                                                           "has hecho, qué falta y en qué estado queda."})
+        razonaba = getattr(self.cliente, "razonar", False)
+        if razonaba:                            # con 1024 tokens, razonar dejaría el resumen vacío
+            self.cliente.razonar = False
         try:
             turno = self.cliente(self.mensajes, None, 1024, self.temperature)
             self.respuesta_final = sin_razonamiento(turno["text"]).strip()
             self.mensajes.append({"role": "assistant", "content": turno["text"]})
         except ErrorModelo as e:
             self.respuesta_final = f"(no se pudo obtener el resumen final: {e})"
+        finally:
+            if razonaba:
+                self.cliente.razonar = True
 
     # ── Informe ──
     def informe(self) -> str:

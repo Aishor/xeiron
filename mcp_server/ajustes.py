@@ -37,7 +37,13 @@ _APAGADO = {"off", "0", "no"}
 
 
 def _aviso(msg: str) -> None:
-    sys.stderr.write(f"[ajustes] {msg}\n")
+    if sys.stderr:                       # con pythonw (acceso directo) no hay salida de errores
+        sys.stderr.write(f"[ajustes] {msg}\n")
+
+
+def entorno_limpio() -> dict[str, str]:
+    """El entorno sin lo que puso este módulo: un proceso hijo relee config.json en vez de heredar valores viejos como fijados."""
+    return {k: v for k, v in os.environ.items() if k not in APLICADAS}
 
 
 def _texto(clave: str, valor) -> str | None:

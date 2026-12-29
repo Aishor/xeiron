@@ -45,6 +45,7 @@ _ROOT = _HERE.parent.parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from nucleo.transformer.server import __version__
 # UTF-8 en Windows (ROL §4: UTF-8 en consola)
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -126,7 +127,7 @@ def create_app(config: ServerConfig) -> FastAPI:
     app = FastAPI(
         title="XEIRON Server",
         description="Servidor unificado de inferencia local para modelos .xeiron",
-        version="1.0.0",
+        version=__version__,
         docs_url="/docs",
         redoc_url="/redoc",
         lifespan=lifespan,
@@ -186,7 +187,7 @@ def create_app(config: ServerConfig) -> FastAPI:
         return {
             "status": "ok",
             "server": "xeiron",
-            "version": "1.0.0",
+            "version": __version__,
             "gpu": gpu.name,
             "vram_free_mb": round(gpu.vram_free_mb, 1),
             "models_loaded": manager.loaded_model_ids(),

@@ -10,12 +10,9 @@ Plugin_ComfyUI / nodes.py
 XEIRON: Nodos Oficiales de ComfyUI para inferencia de modelos XEIRON en contenedor .xeiron
 ===============================================================================
 Arquitectura Soberana:
-  1. XeironLoader: Carga autónoma desde archivo .xeiron sin requerir modelo base.
-     Instancia el esqueleto DiT en memoria (Zero-Base-Model) y acopla los pesos 4-bit
-     en SRAM L1.
-  2. XeironSampler: Integración 100% nativa con CONDITIONING y LATENT de ComfyUI.
-     Muestreo llamando al transformer de diffusers
-     con soporte de Scheduler Shift y Telemetría E_L.
+  1. XeironLoader: carga un .xeiron sin requerir el modelo base y devuelve un MODEL nativo
+     de ComfyUI (modelo_nativo.py): vale para KSampler, LoRA y demás nodos de MODEL.
+  2. XeironSampler: bucle propio con los samplers/schedulers del proyecto y telemetría.
   3. XeironVAEDecode: Decodificación de latentes a tensores de imagen ComfyUI [B, H, W, C]
      con soporte opcional de Tiling para 4K/8K.
 ===============================================================================
@@ -40,21 +37,20 @@ def setup_paths():
     forge_candidates = [
         os.environ.get("XEIRON_ROOT", ""),
         os.path.dirname(os.path.dirname(real_path)),
-        os.path.abspath(os.path.join(os.path.dirname(real_path), "..", ".."))
+        os.path.abspath(os.path.join(os.path.dirname(real_path), "..", "..")),
     ]
     for cand in forge_candidates:
-        if cand and os.path.exists(os.path.join(cand, "nucleo")):
+        if cand and os.path.isdir(os.path.join(cand, "nucleo")):
             if cand not in sys.path:
                 sys.path.insert(0, cand)
             print(f"[XEIRON] Inyectando ruta raíz de dependencias: {cand}")
             return cand
-    print(f"[XEIRON] [WARN] No se localizó automáticamente la carpeta 'nucleo'.")
+    print("[XEIRON] [WARN] No se encuentra la carpeta 'nucleo'. Define la variable de entorno XEIRON_ROOT con la ruta del repositorio.")
 
-_RAIZ_REPO = os.environ.get("XEIRON_ROOT") or os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-setup_paths()
+RAIZ = setup_paths() or os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 from nucleo.transformer.xeiron_loader_onthefly import patch_transformer_with_clifford_polar
-from .forward_directo import forward_directo, detectar_arch
+from .forward_directo import velocidad
 from . import gestor_vram
 from nucleo.common.reader import XeironReader
 
@@ -68,6 +64,11 @@ def aplicar_int8(int8_gemm=True, int8_group=64, int8_max_bits=6):
     dq._GEMM_INT8 = bool(int8_gemm)
     gk._GX = int(int8_group)
     gk._MAX_BITS = int(int8_max_bits)
+    try:                                 # que el próximo modelo vuelva a poner sus ajustes
+        from . import modelo_nativo
+        modelo_nativo._AJUSTE_ACTIVO = None
+    except ImportError:
+        pass
     return f"int8={'on' if int8_gemm else 'off'} GX={int(int8_group)} max_bits={int(int8_max_bits)}"
 
 try:
@@ -133,11 +134,24 @@ SCHEDULER_NAMES = ["model_default", "linear", "normal", "karras", "exponential",
                    "polyexponential", "beta", "cosine", "quadratic", "sqrt"]
 
 
+MU_DESTILADO = 1.15                       # Krea2Pipeline: mu fijo en Turbo; en Raw depende de la resolución
+
+
+def mu_krea(info, lat_h, lat_w):
+    """mu del programa de Krea2, igual que Krea2Pipeline: 1.15 si es destilado; si no, lineal con el número de tokens de imagen."""
+    if info.get("destilado", True):
+        return MU_DESTILADO
+    c = info.get("scheduler") or {}
+    b0, m0 = c.get("base_image_seq_len", 256), c.get("max_image_seq_len", 6400)
+    s0, s1 = c.get("base_shift", 0.5), c.get("max_shift", 1.15)
+    return s0 + ((lat_h // 2) * (lat_w // 2) - b0) * (s1 - s0) / (m0 - b0)
+
+
 def _apply_shift(s, scheduler, arch):
     """Deforma sigmas base (0..1] con el shift del modelo: estatico (Z-Image) o
     exponencial dinamico (Krea2, mu=1.15)."""
     if arch == "krea" or scheduler.config.get("use_dynamic_shifting", False):
-        mu = 1.15
+        mu = getattr(scheduler, "xeiron_mu", MU_DESTILADO)
         e = math.exp(mu)
         return e / (e + (1.0 / s - 1.0))
     shift = float(scheduler.config.get("shift", 1.0))
@@ -159,7 +173,7 @@ def build_sigmas(scheduler_name, scheduler, arch, steps, lat_h, lat_w):
         else:
             import inspect
             if "mu" in inspect.signature(scheduler.set_timesteps).parameters:
-                kw["mu"] = 1.15
+                kw["mu"] = getattr(scheduler, "xeiron_mu", MU_DESTILADO)
             scheduler.set_timesteps(steps, **kw)
         return scheduler.sigmas.detach().cpu().double()
 
@@ -307,12 +321,15 @@ def integrate(sampler_name, f, x, sigmas, generator=None, step_cb=None):
 
 
 def _dirs_checkpoints():
-    """Carpetas de 'checkpoints' de ComfyUI (incluye las de extra_model_paths.yaml)."""
-    try:
-        import folder_paths
-        return [d for d in folder_paths.get_folder_paths("checkpoints") if os.path.isdir(d)]
-    except Exception:
-        return []
+    """Carpetas de ComfyUI donde se buscan .xeiron (incluye las de extra_model_paths.yaml)."""
+    dirs = []
+    for tipo in ("checkpoints", "diffusion_models", "text_encoders"):
+        try:
+            import folder_paths
+            dirs += [d for d in folder_paths.get_folder_paths(tipo) if os.path.isdir(d) and d not in dirs]
+        except Exception:
+            pass
+    return dirs
 
 
 def listar_xeiron_checkpoints():
@@ -338,6 +355,24 @@ def resolver_xeiron(nombre):
     return nombre
 
 
+def leer_seguido(ruta, trozo=16 * 1024 ** 2, muestra=256 * 1024 ** 2, rapido=600 * 1024 ** 2):
+    """Pasa el fichero por la caché del sistema de un tirón. El lector va saltando de tensor en tensor y en un disco duro eso baja a un
+    tercio de la velocidad de lectura seguida. Si el disco es rápido o el fichero ya está en caché, lo deja tras `muestra` bytes."""
+    import time
+    try:
+        import psutil
+        if psutil.virtual_memory().available < os.path.getsize(ruta) * 2:      # no cabría en caché junto con el modelo
+            return
+        t0, leido, buf = time.perf_counter(), 0, bytearray(trozo)
+        with open(ruta, "rb", buffering=0) as f:
+            while n := f.readinto(buf):
+                leido += n
+                if leido == muestra and leido / (time.perf_counter() - t0) > rapido:
+                    return
+    except (OSError, ImportError):
+        pass
+
+
 def get_xeiron_models():
     """Localiza todos los archivos de pesos cuantizados .xeiron."""
     xeiron_files = []
@@ -347,22 +382,89 @@ def get_xeiron_models():
     except Exception:
         pass
 
-    default_dirs = [
-        Path(_RAIZ_REPO) / "models-export",
-        Path(_RAIZ_REPO) / "models",
-    ]
+    default_dirs = [Path(RAIZ) / "models-export", Path(RAIZ) / "models"]
     for d in default_dirs:
         if d.exists():
             for p in d.glob("**/*.xeiron"):
                 xeiron_files.append(str(p))
 
     if not xeiron_files:
-        return [r"krea-2-turbo-xeiron\Krea-2-Turbo-A4-S.xeiron"]
+        return ["Krea-2-Turbo-A4-S.xeiron"]
 
     return sorted(list(set(xeiron_files)))
 
 
-from nucleo.transformer.diffusers_loader import _z_image_static_shift, build_dit_skeleton_for_xeiron  # noqa: E402
+def _z_image_static_shift(xeiron_path: str) -> float:
+    """Shift estatico real del scheduler de Z-Image, leido de scheduler_config.json
+    cuando esta disponible -- Turbo (destilado, 8 pasos) usa shift=3.0, Base (no
+    destilado, 28-50 pasos + CFG) usa shift=6.0, pese a ser la MISMA arquitectura
+    (521 tensores identicos). El .xeiron
+    no trae el scheduler -- se infiere la variante por el nombre del fichero
+    ("base"/"turbo") y se lee el valor real de la carpeta HF correspondiente;
+    si no esta disponible (modelo no descargado), cae al valor conocido de esa
+    variante en vez de asumir siempre Turbo."""
+    es_base = "base" in Path(xeiron_path).name.lower()
+    nombre_carpeta = "Z-Image-Base" if es_base else "Z-Image-Turbo"
+    defecto = 6.0 if es_base else 3.0
+    try:
+        with open(os.path.join(RAIZ, "models", nombre_carpeta, "scheduler", "scheduler_config.json"), encoding="utf-8") as f:
+            return float(json.load(f).get("shift", defecto))
+    except (OSError, ValueError):
+        return defecto
+
+
+CONFIG_POR_DEFECTO = {                    # para .xeiron antiguos, sin la configuración embebida
+    "krea": dict(in_channels=64, num_layers=28, num_refiner_text_blocks=2, num_attention_heads=48, num_key_value_heads=12,
+                 text_hidden_dim=2560, rope_theta=1000.0, axes_dims_rope=[32, 48, 48], attention_head_dim=128, intermediate_size=16384,
+                 num_layerwise_text_blocks=2, num_text_layers=12, text_intermediate_size=6912, text_num_attention_heads=20,
+                 text_num_key_value_heads=20, timestep_embed_dim=256, norm_eps=1e-05),
+    "z_image": dict(all_f_patch_size=[1], all_patch_size=[2], axes_dims=[32, 48, 48], axes_lens=[1536, 512, 512], cap_feat_dim=2560,
+                    dim=3840, in_channels=16, n_heads=30, n_kv_heads=30, n_layers=30, n_refiner_layers=2, norm_eps=1e-05, qk_norm=True,
+                    rope_theta=256.0, t_scale=1000.0),
+}
+CLASE_DIT = {"krea": "Krea2Transformer2DModel", "z_image": "ZImageTransformer2DModel"}
+
+
+def config_de(reader):
+    """{ruta: dict} con los JSON de configuración que lleva dentro el .xeiron (vacío en los antiguos)."""
+    out = {}
+    for ruta, texto in reader.config_embebida().items():
+        if ruta.endswith(".json") and "token" not in ruta:
+            try:
+                out[ruta] = json.loads(texto)
+            except ValueError:
+                pass
+    return out
+
+
+def build_dit_skeleton_for_xeiron(xeiron_path: str, arch_tag: str = "auto"):
+    """(esqueleto en device 'meta', arquitectura, config embebida). No requiere el modelo base.
+
+    El esqueleto se devuelve SIN to_empty: cargar_modelo() sustituye las capas cuantizadas y materializa solo los passthrough que
+    siguen en meta. to_empty() reservaba el modelo denso con basura y destruía los buffers no persistentes."""
+    import diffusers
+    reader = XeironReader(xeiron_path, verify_sha256=False)
+    claves = set(reader.keys())
+    cfg = config_de(reader)
+    raices = {k.split(".")[0] for k in claves}
+    if "transformer_blocks" in raices and "text_fusion" in raices:
+        arch = "krea"
+    elif "cap_embedder" in raices and "noise_refiner" in raices:
+        arch = "z_image"
+    else:
+        raise ValueError(f"{Path(xeiron_path).name} no es un modelo de imagen Z-Image ni Krea2 (contiene: {', '.join(sorted(raices)[:6])}). "
+                         "Los text encoders van en XeironCLIPLoader.")
+    pedida = {"krea2": "krea", "z-image": "z_image"}.get(arch_tag, arch_tag)
+    if pedida not in ("auto", arch):
+        print(f"[XEIRON] [WARN] arch_tag={arch_tag}, pero el fichero es {arch}: se usa {arch}.")
+
+    conf = {k: v for k, v in cfg.get("transformer/config.json", {}).items() if not k.startswith("_")} or CONFIG_POR_DEFECTO[arch]
+    with torch.device("meta"):
+        model = getattr(diffusers, CLASE_DIT[arch])(**conf)
+    faltan = [k for k in model.state_dict() if k not in claves]
+    if faltan:
+        raise ValueError(f"A {Path(xeiron_path).name} le faltan {len(faltan)} pesos (p. ej. {faltan[:3]}): fichero incompleto o de otra versión.")
+    return model, arch, cfg
 
 
 class XeironLoader:
@@ -375,20 +477,25 @@ class XeironLoader:
             },
             "optional": {
                 "arch_tag": (["auto", "z_image", "krea"], {"default": "auto"}),
-                "cpu_offload": ("BOOLEAN", {"default": False}),
-                "low_vram": ("BOOLEAN", {"default": False}),
-                "compile_dit": ("BOOLEAN", {"default": False}),
-                "int8_gemm": ("BOOLEAN", {"default": True, "tooltip": "GEMM XEIRON int8 en los tensor cores (1,3-1,7x mas rapido). Desactivar = ruta bf16 de siempre."}),
+                "cpu_offload": ("BOOLEAN", {"default": False, "tooltip": "Igual que low_vram (se mantiene por los workflows guardados)."}),
+                "low_vram": ("BOOLEAN", {"default": False, "tooltip": "Deja los bloques en RAM y los sube a la GPU de uno en uno: mínima VRAM, más lento. Desactivado, ComfyUI decide solo cuántos caben."}),
+                "compile_dit": ("BOOLEAN", {"default": False, "tooltip": "torch.compile del transformer (experimental, sin validar)."}),
+                "int8_gemm": ("BOOLEAN", {"default": True, "tooltip": "GEMM XEIRON int8 en los tensor cores (1,3-1,7x mas rapido). Dejalo activado: los modelos con enrejado tardan un 22 % mas que los normales sin int8. Desactivar = ruta bf16 de siempre."}),
                 "int8_group": (["64", "256"], {"default": "64", "tooltip": "Grupo de la escala de la entrada: 64 = mas preciso (recomendado), 256 = algo mas rapido."}),
                 "int8_max_bits": (["6", "8"], {"default": "6", "tooltip": "6 = las capas de 7-8 bits van por bf16 (calidad). 8 = todo int8 (maxima velocidad; en 6b/8b pierde 1-2,5 dB)."}),
-                "fusion": ("BOOLEAN", {"default": False, "tooltip": "Con fusion: kernels Triton fusionados para Z-Image y Krea2 (en el repo, pasos 31-39 % y 23 % mas rapidos). Sin fusion: forward estandar de diffusers. Se puede alternar sin reiniciar; si falla, se avisa y se sigue sin fusion. XEIRON_FUSION=0 impide activarla."}),
+                "fusion": ("BOOLEAN", {"default": True, "tooltip": "Con fusion: kernels Triton fusionados para Z-Image y Krea2 (en el repo, pasos 31-39 % y 23 % mas rapidos). Sin fusion: forward estandar de diffusers. Se puede alternar sin reiniciar; si falla, se avisa y se sigue sin fusion. XEIRON_FUSION=0 impide activarla."}),
             },
             "hidden": {"unique_id": "UNIQUE_ID"},
         }
 
     @classmethod
-    def IS_CHANGED(cls, **kw):
-        return gestor_vram.token_de("XeironLoader", kw)
+    def IS_CHANGED(cls, xeiron_model="", **kw):
+        """Vuelve a cargar si el fichero se ha regenerado con el mismo nombre."""
+        try:
+            s = os.stat(resolver_xeiron(xeiron_model))
+            return f"{s.st_mtime_ns}-{s.st_size}"
+        except OSError:
+            return ""
 
     RETURN_TYPES = ("MODEL",)
     RETURN_NAMES = ("model",)
@@ -405,51 +512,20 @@ class XeironLoader:
         int8_gemm=True,
         int8_group="64",
         int8_max_bits="6",
-        fusion=False,
+        fusion=True,
         unique_id=None,
     ):
         import time
         t0 = time.perf_counter()
-        print(f"[XEIRON LOADER] GEMM: {aplicar_int8(int8_gemm, int8_group, int8_max_bits)}")
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        if device == "cuda":
-            torch.cuda.reset_peak_memory_stats(device)
-        xeiron_path = xeiron_model
-
         xeiron_path = resolver_xeiron(xeiron_model)
+        if not os.path.exists(xeiron_path):
+            raise FileNotFoundError(f"No se encuentra el modelo {xeiron_model!r}. Ponlo en models/checkpoints o models/diffusion_models de ComfyUI.")
+        print(f"[*] [XEIRON LOADER] {xeiron_path} | arch={arch_tag} low_vram={low_vram or cpu_offload} fusion={fusion}")
 
-        print(f"\n================================================================================")
-        print(f"[*] [XEIRON LOADER] Carga del modelo XEIRON desde el contenedor .xeiron")
-        print(f"[*] Archivo XEIRON: {xeiron_path}")
-        print(f"[*] Flags: arch_tag={arch_tag}, cpu_offload={cpu_offload}, low_vram={low_vram}")
-        print(f"================================================================================")
-
-        # 0. Hacer sitio en la GPU (libera modelos Xeiron previos si no caben)
-        _clave = gestor_vram.clave_de("XeironLoader", dict(xeiron_model=xeiron_model))
-        try:
-            _est = int(os.path.getsize(xeiron_path) * 1.7)
-        except OSError:
-            _est = 8 * 1024 ** 3
-        gestor_vram.hacer_sitio(_clave, _est)
-        _alloc0 = torch.cuda.memory_allocated() if torch.cuda.is_available() else 0
-
-        # 1. Instanciar esqueleto DiT en memoria (Zero-Base-Model)
-        dit_skeleton, arch_name = build_dit_skeleton_for_xeiron(xeiron_path, arch_tag=arch_tag)
-        if arch_name in ("z_image", "krea"):
-            _nom, _mod = ("Z-Image", "fusion_z_image") if arch_name == "z_image" else ("Krea2", "fusion_krea2")
-            try:
-                import importlib
-                _modulo = importlib.import_module(f"nucleo.transformer.{_mod}")
-                if fusion:
-                    print(f"[XEIRON LOADER] Fusion {_nom}: {'activada' if _modulo.activar() else 'no activada (XEIRON_FUSION=0)'}")
-                else:
-                    _modulo.desactivar()
-                    print(f"[XEIRON LOADER] Fusion {_nom}: sin fusion")
-            except Exception as e:
-                print(f"[XEIRON LOADER] [WARN] Fusion {_nom} no disponible, se sigue sin ella: {e!r}")
-
-        # 2. Carga de las capas cuantizadas desde el .xeiron
-        patch_transformer_with_clifford_polar(dit_skeleton, str(xeiron_path), device=device, verbose=True)
+        # Se carga en RAM: ComfyUI lo sube a la GPU al muestrear, según la memoria libre en ese momento.
+        leer_seguido(xeiron_path)
+        dit_skeleton, arch_name, cfg_fichero = build_dit_skeleton_for_xeiron(xeiron_path, arch_tag=arch_tag)
+        patch_transformer_with_clifford_polar(dit_skeleton, str(xeiron_path), device="cpu", verbose=False)
 
         # 2b. Auditoría: buffers que el .xeiron no cubre quedan sin inicializar
         # (torch.empty) al materializar desde meta -- p.ej. buffers no persistentes.
@@ -481,73 +557,41 @@ class XeironLoader:
             except Exception:
                 pass
 
-        # 4. Gestión de Dispositivo y VRAM
-        if not cpu_offload and not low_vram:
-            for p in dit_skeleton.parameters():
-                if p.device.type != device:
-                    p.data = p.data.to(device=device, dtype=torch.bfloat16)
-            for b in dit_skeleton.buffers():
-                if b.device.type != device:
-                    b.data = b.data.to(device=device)
+        if compile_dit:
+            print("[XEIRON] El transformer se compilará con torch.compile en el primer paso.")
+            dit_skeleton.compile(mode="reduce-overhead")
 
-        if compile_dit and hasattr(torch, "compile"):
-            print("[XEIRON] Compilando DiT con torch.compile (inductor)...")
-            try:
-                dit_skeleton = torch.compile(dit_skeleton, mode="reduce-overhead")
-            except Exception as e:
-                print(f"[XEIRON] [WARN] No se pudo compilar: {e}")
-
-        # Valores tomados directamente de <modelo>/scheduler/scheduler_config.json
-        # (no se lee el fichero real -- filosofia "Zero-Base-Model" de este loader,
-        # sin modelo base -- pero antes ambas arquitecturas usaban el MISMO scheduler
-        # hardcodeado con shift=1.0/use_dynamic_shifting=False, que es la calibracion
-        # correcta de NINGUNA de las dos: Z-Image-Turbo usa shift ESTATICO 3.0, Krea2
-        # usa shift DINAMICO (use_dynamic_shifting=True, base_shift/max_shift/
-        # base_image_seq_len/max_image_seq_len propios, ver models/Krea-2-Turbo/
-        # scheduler/scheduler_config.json). Con el shift equivocado el programa de
-        # ruido no coincide con el que el modelo espera -- ruido residual (grano)
-        # visible tras pocos pasos, y ademas invisible desde el nodo XeironSampler
-        # porque `scheduler.config.shift = X` no persiste (ver mas abajo).
-        from diffusers import FlowMatchEulerDiscreteScheduler
+        # Z-Image usa shift ESTÁTICO (Turbo 3.0, Base 6.0) y Krea2 shift exponencial (Turbo mu=1.15, Raw según la resolución).
+        # Con otro shift el programa de ruido no es el que espera el modelo y queda grano. Se lee del propio .xeiron; los ficheros
+        # antiguos no lo llevan y se deduce del nombre.
+        sched = cfg_fichero.get("scheduler/scheduler_config.json", {})
+        destilado = cfg_fichero.get("model_index.json", {}).get("is_distilled", "raw" not in Path(xeiron_path).stem.lower())
+        info = {"path": xeiron_path, "low_vram": bool(low_vram or cpu_offload), "scheduler": sched, "destilado": destilado}
         if arch_name == "krea":
-            scheduler = FlowMatchEulerDiscreteScheduler(
-                num_train_timesteps=1000,
-                use_dynamic_shifting=True,
-                base_shift=0.5,
-                max_shift=1.15,
-                base_image_seq_len=256,
-                max_image_seq_len=6400,
-                time_shift_type="exponential",
-            )
+            shift = mu_krea(info, 128, 128)          # KSampler usa un valor fijo: el de 1024x1024. XeironSampler lo ajusta al tamaño.
         else:
-            z_shift = _z_image_static_shift(xeiron_path)
-            scheduler = FlowMatchEulerDiscreteScheduler(
-                num_train_timesteps=1000,
-                shift=z_shift,
-                use_dynamic_shifting=False,
-            )
-            print(f"[XEIRON] Z-Image shift estatico: {z_shift} ({'Base' if 'base' in Path(xeiron_path).name.lower() else 'Turbo'})")
+            shift = float(sched.get("shift") or _z_image_static_shift(xeiron_path))
+        info["shift"] = shift
 
-        model_bundle = {
-            "transformer": dit_skeleton,
-            "scheduler": scheduler,
-            "arch": arch_name,
-            "xeiron_path": xeiron_path,
-            "cpu_offload": cpu_offload,
-            "low_vram": low_vram
-        }
+        from .modelo_nativo import crear_model_patcher
+        modelo = crear_model_patcher(
+            arch_name, dit_skeleton,
+            info, shift=shift, int8=dict(int8_gemm=bool(int8_gemm), int8_group=int(int8_group), int8_max_bits=int(int8_max_bits)),
+            fusion=bool(fusion))
+        node_status(unique_id, f"[OK] [XEIRON LOADER] {arch_name}, shift {shift:.3g}, {modelo.model_size() / 1024**3:.2f} GiB "
+                               f"en RAM en {time.perf_counter() - t0:.1f}s")
+        return (modelo,)
 
-        elapsed = time.perf_counter() - t0
-        vram_txt = ""
-        if device == "cuda":
-            alloc = torch.cuda.memory_allocated(device) / 1024**3
-            peak = torch.cuda.max_memory_allocated(device) / 1024**3
-            vram_txt = f" | VRAM: {alloc:.2f} GB (pico carga {peak:.2f} GB)"
-        node_status(unique_id, f"[OK] [XEIRON LOADER] Modelo XEIRON montado en {elapsed:.1f}s{vram_txt}")
-        def _soltar(b=model_bundle):
-            b["transformer"] = None
-        gestor_vram.registrar(_clave, gestor_vram.medir_bytes(_alloc0), _soltar)
-        return (model_bundle,)
+
+def _scheduler_de(arch, shift):
+    """`shift`: el estático de Z-Image o el mu de Krea2."""
+    from diffusers import FlowMatchEulerDiscreteScheduler
+    if arch == "krea":
+        s = FlowMatchEulerDiscreteScheduler(num_train_timesteps=1000, use_dynamic_shifting=True, base_shift=0.5, max_shift=1.15,
+                                            base_image_seq_len=256, max_image_seq_len=6400, time_shift_type="exponential")
+        s.xeiron_mu = shift
+        return s
+    return FlowMatchEulerDiscreteScheduler(num_train_timesteps=1000, shift=shift, use_dynamic_shifting=False)
 
 
 class XeironSampler:
@@ -571,8 +615,11 @@ class XeironSampler:
             "optional": {
                 "sampler_name": (SAMPLER_NAMES, {"default": "euler"}),
                 "scheduler": (SCHEDULER_NAMES, {"default": "model_default"}),
-                "scheduler_shift": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 10.0, "step": 0.1}),
+                "scheduler_shift": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 10.0, "step": 0.1,
+                                               "tooltip": "0 = el shift del modelo. Solo Z-Image; en Krea2 no tiene efecto."}),
                 "show_telemetry": ("BOOLEAN", {"default": True}),
+                "denoise": ("FLOAT", {"default": 1.0, "min": 0.01, "max": 1.0, "step": 0.01,
+                                      "tooltip": "img2img: por debajo de 1.0 conserva parte del latente de entrada (como en KSampler)."}),
             },
             "hidden": {"unique_id": "UNIQUE_ID"},
         }
@@ -595,125 +642,119 @@ class XeironSampler:
         scheduler="model_default",
         scheduler_shift=0.0,
         show_telemetry=True,
+        denoise=1.0,
         unique_id=None,
     ):
         import time
+        import comfy.model_management as mm
+        import comfy.utils
         t0 = time.perf_counter()
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        generator = torch.Generator(device=device).manual_seed(seed)
+        info = getattr(getattr(model, "model", None), "xeiron_info", None)
+        if info is None:
+            raise RuntimeError("XeironSampler solo acepta el MODEL de XeironLoader (con LoRA o sin ellas). Para otros modelos usa KSampler.")
+        arch = info["arch"]
+        for nombre, c in (("positive", positive), ("negative", negative)):
+            if len(c) > 1 and (nombre == "positive" or cfg > 1.0):
+                print(f"[XEIRON SAMPLER] [WARN] `{nombre}` trae {len(c)} condiciones y este nodo solo usa la primera; KSampler las combina todas.")
+        if latent_image.get("noise_mask") is not None:
+            print("[XEIRON SAMPLER] [WARN] Este nodo ignora la máscara de inpaint; usa KSampler para inpaint.")
 
-        # Telemetría de VRAM pico durante el muestreo (equivalente al nodo
-        # ModelMemoryUseReportPatch de kjnodes, que no funciona sobre la salida de
-        # XeironLoader -- ver README, "Incompatible con nodos de terceros...").
-        # reset aquí, informe al final del método, alrededor del bucle de muestreo.
-        if show_telemetry and device == "cuda":
+        # 1. Latente [B,C,H,W] (Wan21/Krea2 puede traer [B,C,1,H,W])
+        muestras = latent_image["samples"]
+        was_5d = muestras.ndim == 5
+        if was_5d:
+            muestras = muestras[:, :, 0]
+        if muestras.shape[1] != 16:
+            raise RuntimeError(f"El latente tiene {muestras.shape[1]} canales y el modelo usa 16: conecta EmptySD3LatentImage.")
+        if muestras.shape[-1] % 2 or muestras.shape[-2] % 2:
+            raise RuntimeError("Ancho y alto tienen que ser múltiplos de 16 px.")
+        lat_h, lat_w = muestras.shape[-2:]
+
+        # 2. Modelo en la GPU (ComfyUI hace sitio); aquí se activan también las LoRA
+        model.hacer_sitio()
+        forma = [muestras.shape[0] * (2 if cfg > 1.0 else 1), *muestras.shape[1:]]
+        mm.load_models_gpu([model], memory_required=model.memory_required(forma))
+        device = model.load_device
+        dm = model.model.diffusion_model
+        dm.preparar()
+        if show_telemetry and device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(device)
 
-        transformer = model["transformer"] if isinstance(model, dict) else getattr(model, "transformer", model)
-        if transformer is None:
-            raise RuntimeError("El modelo Xeiron se liberó de la GPU para hacer sitio a otro. Vuelve a ejecutar el workflow (el cargador se reejecutará solo).")
-        model_scheduler = model["scheduler"] if isinstance(model, dict) else getattr(model, "scheduler", None)
+        pos = positive[0][0].to(device=device, dtype=torch.bfloat16)
+        neg = negative[0][0].to(device=device, dtype=torch.bfloat16) if cfg > 1.0 else None
 
-        # scheduler_shift=0.0 => usar el shift propio del modelo (Z-Image 3.0, Krea2
-        # dinámico); solo se sobrescribe si el usuario pide un valor explícito.
-        if model_scheduler is not None and scheduler_shift > 0 and hasattr(model_scheduler.config, "shift"):
-            # OJO: `scheduler.config.shift = X` NO funciona -- scheduler.config es un
-            # FrozenDict (diffusers.configuration_utils); la asignacion por atributo
-            # crea un atributo sombra en la instancia (`scheduler.config.shift` lo
-            # devuelve tal cual), pero `.config.get("shift")` -- lo que realmente lee
-            # set_timesteps() internamente -- sigue devolviendo el valor
-            # original congelado. Verificado experimentalmente: sin esto, cambiar
-            # `scheduler_shift` en este nodo no tenia NINGUN efecto en la generacion,
-            # por muy distinto que se pusiera. register_to_config() es la API real de
-            # diffusers para mutar un ConfigMixin despues de construido.
-            model_scheduler.register_to_config(shift=scheduler_shift)
-
-        # 1. Extraer tensores de acondicionamiento ComfyUI estándar
-        prompt_embeds = positive[0][0].to(device=device, dtype=torch.bfloat16)
-
-        # Krea2: el CLIPTextEncode nativo aplana las 12 capas del encoder en
-        # (B, seq, 12*D); el DiT de diffusers espera (B, seq, 12, D).
-        n_text_layers = getattr(getattr(transformer, "config", None), "num_text_layers", None)
-        if isinstance(model, dict) and model.get("arch") == "krea" and n_text_layers:
-            def _unpack_text_layers(e):
-                if e.ndim == 3 and e.shape[-1] % n_text_layers == 0:
-                    return e.reshape(e.shape[0], e.shape[1], n_text_layers, e.shape[-1] // n_text_layers)
-                return e
-            prompt_embeds = _unpack_text_layers(prompt_embeds)
+        # 3. Sigmas. Con denoise < 1 se calcula un programa más largo y se usa su cola (igual que KSampler).
+        # Prioridad del shift: este nodo > un nodo ModelSampling* aplicado al MODEL > el del modelo
+        if scheduler_shift > 0 and arch != "krea":
+            shift = scheduler_shift
+        elif hasattr(model.object_patches.get("model_sampling"), "shift"):
+            shift = float(model.object_patches["model_sampling"].shift)
         else:
-            _unpack_text_layers = lambda e: e
-        # CFG real: solo se activa si el batch de embeddings es 2x el de latentes,
-        # con orden [uncond, cond] (chunk(2) -> v_uncond, v_cond).
-        if cfg > 1.0:
-            neg_embeds = _unpack_text_layers(negative[0][0].to(device=device, dtype=torch.bfloat16))
-            if neg_embeds.shape[1] != prompt_embeds.shape[1]:
-                # longitudes de texto distintas: rellenar con ceros (dim de secuencia = 1) hasta igualar
-                L = max(neg_embeds.shape[1], prompt_embeds.shape[1])
-                tail = (0, 0) * (neg_embeds.ndim - 2)
-                neg_embeds = F.pad(neg_embeds, tail + (0, L - neg_embeds.shape[1]))
-                prompt_embeds = F.pad(prompt_embeds, tail + (0, L - prompt_embeds.shape[1]))
-            prompt_embeds = torch.cat([neg_embeds, prompt_embeds], dim=0)
+            shift = mu_krea(info, lat_h, lat_w) if arch == "krea" else info["shift"]
+        if any("cfg" in k and "function" in k and v for k, v in model.model_options.items()):
+            print("[XEIRON SAMPLER] [WARN] El MODEL lleva un nodo que cambia el CFG (RescaleCFG, PerpNeg...): solo actúa con KSampler.")
+        sched = _scheduler_de(arch, shift)
+        total = max(steps, int(steps / denoise))
+        sigmas = build_sigmas(scheduler, sched, arch, total, lat_h, lat_w)[-(steps + 1):]
 
-        # 2. Extraer latente inicial y dimensiones espaciales nativas de ComfyUI
-        init_latents = latent_image["samples"].to(device=device, dtype=torch.bfloat16)
-        was_5d = init_latents.ndim == 5  # Wan21/Krea2 pueden traer [B,C,1,H,W]
-        if was_5d:
-            init_latents = init_latents[:, :, 0]
-        batch_size, channels, lat_h, lat_w = init_latents.shape
-
-        # Si el tensor latente es vacío (todo ceros, proveniente de EmptyLatentImage/EmptySD3LatentImage),
-        # inicializar con ruido Gaussiano usando la semilla especificada.
-        arch = model.get("arch") if isinstance(model, dict) else None
-        if torch.all(init_latents == 0):
-            latents = torch.randn(init_latents.shape, generator=generator, device=device, dtype=torch.bfloat16)
+        # 4. Ruido inicial: x = sigma*ruido + (1-sigma)*latente
+        generator = torch.Generator(device=device).manual_seed(seed)
+        ruido = torch.randn(muestras.shape, generator=generator, device=device, dtype=torch.bfloat16).float()
+        if torch.count_nonzero(muestras) == 0:
+            if denoise < 1.0:
+                print("[XEIRON SAMPLER] [WARN] denoise < 1 con un latente vacío: conecta un VAEEncode para hacer img2img.")
+            latente = torch.zeros_like(ruido)
         else:
-            latents = latent_process_in(arch, init_latents)  # process_latent_in
+            latente = latent_process_in(arch, muestras.to(device=device, dtype=torch.float32))
+        s0 = float(sigmas[0])
+        latents = s0 * ruido + (1.0 - s0) * latente
 
-        print(f"\n[*] [XEIRON SAMPLER] Muestreo: {lat_w * 8}x{lat_h * 8} px ({steps} pasos, CFG={cfg}, shift={scheduler_shift if scheduler_shift > 0 else 'modelo'}, sampler={sampler_name}, scheduler={scheduler}, seed={seed})")
+        print(f"[*] [XEIRON SAMPLER] {lat_w * 8}x{lat_h * 8} px | {steps} pasos, CFG={cfg}, denoise={denoise}, sampler={sampler_name}, "
+              f"scheduler={scheduler}, seed={seed} | sigmas={[round(float(v), 4) for v in sigmas]}")
 
-        # 3. Muestreo: bucle propio que llama al transformer de diffusers (forward_directo.py).
-        arch_loop = arch if arch in ("z_image", "krea") else detectar_arch(transformer)
-        dev_t = next(transformer.parameters()).device
-        latents = latents.to(device=dev_t, dtype=transformer.dtype)
-        sigmas = build_sigmas(scheduler, model_scheduler, arch_loop, steps, lat_h, lat_w)
-        do_cfg = cfg > 1.0 and prompt_embeds.shape[0] == 2 * latents.shape[0]
-        # dx/dsigma = sign * v ; z_image predice -v respecto a la convención del scheduler
-        sign = -1.0 if arch_loop == "z_image" else 1.0
-        print(f"[XEIRON] Muestreo | sampler={sampler_name} scheduler={scheduler} | "
-              f"arq={arch_loop} | CFG={do_cfg} | sigmas={[round(float(v), 4) for v in sigmas]}")
+        ultimo = {}
+        opciones = model.model_options.get("transformer_options", {})          # ControlNet y demás parches puestos al MODEL
 
         def f(x, sigma):
-            t_val = 1.0 - sigma if arch_loop == "z_image" else sigma
-            v = forward_directo(transformer, arch_loop, x.to(transformer.dtype), prompt_embeds, t_val,
-                                lat_h, lat_w, cfg, do_cfg)
-            return sign * v.float()
+            mm.throw_exception_if_processing_interrupted()
+            v = velocidad(dm, x.to(torch.bfloat16), pos, neg, sigma, cfg, opciones).float()
+            ultimo["x0"] = x - sigma * v
+            return v
 
-        # Barra de progreso por paso de difusión (no por evaluación de f) -- comparable
-        # a GGUF, que reportan it/s de pasos, no de forwards internos del sampler.
+        # Barra por paso de difusión (no por evaluación de f), en consola y en el nodo, con vista previa
         pbar = None
         if show_telemetry:
             from tqdm import tqdm
-            pbar = tqdm(total=len(sigmas) - 1, desc=f"XEIRON {sampler_name}", file=sys.stdout)
+            pbar = tqdm(total=steps, desc=f"XEIRON {sampler_name}", file=sys.stdout)
+        try:
+            import latent_preview
+            vista = latent_preview.prepare_callback(model, steps)
+        except Exception:
+            barra = comfy.utils.ProgressBar(steps)
+            vista = lambda i, x0, x, n: barra.update_absolute(i + 1, n)
 
-        def step_cb(i, _pbar=pbar):
-            if _pbar is not None:
-                _pbar.update(1)
+        def step_cb(i):
+            if pbar is not None:
+                pbar.update(1)
+            x0 = ultimo["x0"]
+            vista(i, x0.unsqueeze(2) if arch == "krea" else x0, None, steps)
 
-        with torch.inference_mode():
-            out_latents = integrate(sampler_name, f, latents.float(), sigmas, generator=generator,
-                                     step_cb=step_cb).to(transformer.dtype)
-        if pbar is not None:
-            pbar.close()
+        try:
+            with torch.inference_mode():
+                out_latents = integrate(sampler_name, f, latents, sigmas, generator=generator, step_cb=step_cb)
+        finally:
+            if pbar is not None:
+                pbar.close()
 
         elapsed = time.perf_counter() - t0
         vram_txt = ""
-        if show_telemetry and device == "cuda":
+        if show_telemetry and device.type == "cuda":
             max_alloc = torch.cuda.max_memory_allocated(device) / 1024**3
             max_reserved = torch.cuda.max_memory_reserved(device) / 1024**3
             vram_txt = f" | VRAM: allocated={max_alloc:.2f} GB reserved={max_reserved:.2f} GB"
 
         # process_latent_out: mismo contrato que el KSampler nativo (el VAE no escala).
-        out_latents = latent_process_out(arch, out_latents.float())
+        out_latents = latent_process_out(arch, out_latents.float()).to(mm.intermediate_device())
 
         if was_5d:
             out_latents = out_latents.unsqueeze(2)

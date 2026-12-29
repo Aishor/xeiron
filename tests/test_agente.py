@@ -520,3 +520,24 @@ def test_turno_gastado_razonando_se_reintenta_sin_razonar(obra):
     a = correr(obra, g)
     assert g.modos == [True, False, True]      # solo el reintento va sin razonar
     assert a.estado["estado"] == "terminado"
+
+
+def test_cliente_toma_la_temperatura_del_modelo_y_apaga_el_razonamiento_de_forma_explicita(obra, monkeypatch):
+    enviados = []
+
+    def resp(datos):
+        return type("R", (), {"status_code": 200, "text": "", "json": lambda self: datos})()
+    monkeypatch.setattr(ag.httpx, "get", lambda *a, **k: resp({"data": [{"id": "c", "meta": {"context_window": 65536, "temperature": 1.0}},
+                                                                       {"id": "q", "meta": {"context_window": 32768, "temperature": None}}]}))
+    monkeypatch.setattr(ag.httpx, "post", lambda *a, **k: enviados.append(k["json"]) or resp(
+        {"choices": [{"message": {"content": "Fin.", "reasoning_content": "pienso"}, "finish_reason": "stop"}]}))
+    for modelo, t in (("c", 1.0), ("q", 0.2)):
+        c = ag.ClienteOpenAI("http://x", modelo, razonar=True)
+        a = ag.Agente("tarea", str(obra), c, ventana=c.ventana())
+        a.ejecutar()
+        assert enviados[-1]["temperature"] == t and a.respuesta_final == "Fin."
+        assert enviados[-1]["chat_template_kwargs"] == {"enable_thinking": True}
+        a._cerrar("Se acabó.")                                    # el resumen final va sin razonar y luego se repone
+        assert enviados[-1]["chat_template_kwargs"] == {"enable_thinking": False} and c.razonar is True
+    ag.ClienteOpenAI("http://x", "q")([], None, 10, 0.2)          # servidor ajeno: el campo no se manda
+    assert "chat_template_kwargs" not in enviados[-1]

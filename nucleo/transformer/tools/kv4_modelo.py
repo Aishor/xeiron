@@ -52,6 +52,7 @@ class Kv4Runtime:
         self.max_len = max_len
         self.cache = CacheKVq4(len(self.capas) + capas_extra, self.nkv, max_len, self.dev, grupo=self.G)
         self.pos = torch.zeros(1, dtype=torch.long, device=self.dev)     # posicion base del paso actual (troncal)
+        self.max_t = MAX_T_DECODE                                       # decode_mtp lo sube a 8 al capturar la ronda de copia: va de 4 en 4
         self.LM = torch.tensor(_LM_NIVEL, device=self.dev)
         self.H = self.cache.H                                           # Hadamard 256 bf16 (simetrica, ortogonal)
         self.bloque = bloque
@@ -80,7 +81,13 @@ class Kv4Runtime:
         return self._prefill(slot, q, k, v, pos1)
 
     def atender_qkv_fusionado(self, slot: int, q_proj_out, k_proj_out, v_proj_out, wq, wk, eps: float, cos, sin, pos1: torch.Tensor):
-        return self.cache.atender_qkv_fusionado(slot, q_proj_out, k_proj_out, v_proj_out, wq, wk, eps, cos, sin, pos1)
+        T, n = q_proj_out.shape[1], MAX_T_DECODE
+        if T <= n:
+            return self.cache.atender_qkv_fusionado(slot, q_proj_out, k_proj_out, v_proj_out, wq, wk, eps, cos, sin, pos1)
+        # el kernel escribe K/V antes de atender, asi que cada grupo ve a los anteriores
+        return torch.cat([self.cache.atender_qkv_fusionado(slot, q_proj_out[:, a:a + n].contiguous(), k_proj_out[:, a:a + n].contiguous(), v_proj_out[:, a:a + n].contiguous(),
+                                                           wq, wk, eps, cos[..., a:a + n, :].contiguous(), sin[..., a:a + n, :].contiguous(), pos1 + a).clone()
+                          for a in range(0, T, n)], 1)
 
     def _descuantizar(self, slot: int, s: int, e: int):
         """K y V rotados [nkv, e-s, 256] bf16 de las posiciones s..e-1."""
@@ -185,7 +192,7 @@ def _parchear_atencion():
         rt, slot = kv
         B, T = hidden_states.shape[:2]
         assert B == 1, "--kv4 solo soporta batch 1"
-        if (T <= MAX_T_DECODE and hidden_states.dtype == torch.bfloat16
+        if (T <= rt.max_t and hidden_states.dtype == torch.bfloat16
                 and hasattr(self.q_norm, "weight") and hasattr(self.k_norm, "weight")
                 and self.q_norm.weight.dtype == torch.bfloat16 and self.k_norm.weight.dtype == torch.bfloat16):
             cos, sin = position_embeddings

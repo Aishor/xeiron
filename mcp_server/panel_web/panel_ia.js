@@ -33,7 +33,9 @@ textarea{width:100%;resize:vertical}input[type=text]{min-width:220px}input[type=
 .msg details{color:var(--muted);font-size:12px;margin:4px 0}
 iframe.vista-previa{width:100%;height:340px;border:1px solid var(--line);border-radius:8px;background:#fff}
 .campo{display:grid;grid-template-columns:minmax(230px,340px) 1fr;gap:10px;align-items:center;padding:4px 0}
-.campo code{font-family:var(--mono);font-size:12px}
+.campo code{font-family:var(--mono);font-size:11px;color:var(--muted)}
+input[type=file]{background:none;border:0;padding:0;color:var(--muted);font-size:12px;max-width:100%}::file-selector-button{font:inherit;color:var(--ink);background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:6px 12px;margin-right:10px;cursor:pointer}
+@media(min-width:901px){.chat>section{display:flex;flex-direction:column;height:calc(100vh - 92px);min-height:480px}.chat .hilo{flex:1;height:auto;min-height:0}.chat aside{max-height:calc(100vh - 92px)}#ch-pie .fila #ch-enviar{margin-left:auto}}
 @media(max-width:760px){.chat{grid-template-columns:1fr}.chat aside{max-height:120px}.campo{grid-template-columns:1fr}}
 </style>`));
 
@@ -54,9 +56,9 @@ vistaNueva("chat", "Chat", `
  <aside class="panel cuerpo"><button id="ch-nuevo">＋ Chat nuevo</button><div id="ch-lista"></div></aside>
  <section class="panel">
   <div class="panel-bar"><div class="fila">
-    <label class="small"><input type="checkbox" id="ch-razonar"> Pensar antes de responder</label>
-    <label class="small">Temperatura <input type="number" id="ch-temp" value="0.7" min="0" max="2" step="0.1"></label>
-    <label class="small">Máx. tokens <input type="number" id="ch-max" value="2048" min="1" max="32768"></label>
+    <label class="small">Pensar antes de responder <select id="ch-razonar"><option value="">Según el modelo</option><option value="si">Sí</option><option value="no">No</option></select></label>
+    <label class="small">Temperatura <input type="number" id="ch-temp" placeholder="auto" title="Vacío: la que tenga el modelo en su ficha, o 0,7" min="0" max="2" step="0.1"></label>
+    <label class="small">Máx. tokens <input type="number" id="ch-max" placeholder="auto" title="Vacío: la que tenga el modelo en su ficha, o 2048" min="1" max="262144"></label>
     <select id="ch-plantilla" aria-label="Plantillas"></select><button id="ch-exportar">Exportar</button>
   </div><span class="small" id="ch-estado"></span></div>
   <div class="hilo" id="ch-hilo"></div>
@@ -81,8 +83,9 @@ function rico(texto) {
 }
 function partir(salida, pensando) {
   // El cierre real del razonamiento va solo en su línea
-  if (!pensando) return ["", salida];
+  if (pensando === false) return ["", salida];
   const m = /^[ \t]*<\/think>[ \t]*$/m.exec(salida);
+  if (!m && pensando === undefined) return ["", salida];
   return m ? [salida.slice(0, m.index).trim(), salida.slice(m.index + m[0].length).trim()] : [salida, ""];
 }
 function burbuja(m) {
@@ -171,15 +174,16 @@ async function responder() {
   const t = (ultimoEstado && ultimoEstado.telemetria) || {}, modelo = (t.loaded_models || [])[0];
   if (!modelo) return aviso("No hay ningún modelo cargado: ve a Modelos y carga uno.");
   chat.id = chat.id || "c" + Date.now();
-  const sistema = $("ch-sistema").value.trim(), pensar = $("ch-razonar").checked;
+  const sistema = $("ch-sistema").value.trim(), pensar = { si: true, no: false }[$("ch-razonar").value];      // sin definir: lo que diga la ficha del modelo
   const messages = (sistema ? [{ role: "system", content: sistema }] : []).concat(chat.messages.map(m => ({ role: m.role, content: m.content })));
-  const resp = { role: "assistant", content: "" }; let salida = "", usados = 0, motivo = "";
+  const resp = { role: "assistant", content: "" }; let salida = "", aparte = "", usados = 0, motivo = "";
+  const separar = () => aparte ? [aparte.trim(), salida.trim()] : partir(salida, pensar);     // Cascade-3 manda el razonamiento aparte
   const nodo = burbuja(resp), h = $("ch-hilo"); h.appendChild(nodo);
   corte = new AbortController(); $("ch-parar").hidden = false; $("ch-enviar").disabled = true;
   const t0 = performance.now(); let primero = 0, pintado = 0;
   try {
     const r = await fetch("/api/ia/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: corte.signal,
-      body: JSON.stringify({ model: modelo, messages, razonar: pensar, temperature: +$("ch-temp").value, max_tokens: +$("ch-max").value }) });
+      body: JSON.stringify({ model: modelo, messages, razonar: pensar, temperature: $("ch-temp").value === "" ? null : +$("ch-temp").value, max_tokens: +$("ch-max").value || null }) });
     if (!r.ok) throw new Error((await r.json()).error);
     const lector = r.body.getReader(), dec = new TextDecoder(); let resto = "";
     for (;;) {
@@ -191,19 +195,20 @@ async function responder() {
         const d = JSON.parse(l.slice(5));
         if (d.error) throw new Error(d.error.message || d.error);
         const c = d.choices && d.choices[0];
+        if (c && c.delta && c.delta.reasoning_content) { if (!primero) primero = performance.now(); aparte += c.delta.reasoning_content; }
         if (c && c.delta && c.delta.content) { if (!primero) primero = performance.now(); salida += c.delta.content; }
         if (c && c.finish_reason) motivo = c.finish_reason;
         if (d.usage) usados = d.usage.completion_tokens;
       }
       if (performance.now() - pintado > 80) {
         pintado = performance.now();
-        const [p, a] = partir(salida, pensar);
+        const [p, a] = separar();
         nodo.querySelector(".txt").innerHTML = a ? rico(a) : esc(p ? IDIOMA.T("Pensando…") + " " + p.slice(-400) : "…");
         h.scrollTop = h.scrollHeight;
       }
     }
   } catch (e) { if (e.name !== "AbortError") aviso(e.message); }
-  [resp.pensado, resp.content] = partir(salida, pensar);
+  [resp.pensado, resp.content] = separar();
   const seg = (performance.now() - (primero || t0)) / 1000;
   resp.info = [primero && `primer token ${fmt((primero - t0) / 1000, 2)} s`, usados && seg > 0 && `${fmt(usados / seg, 1)} tok/s`, motivo === "length" && "cortado por máx. tokens"].filter(Boolean).join(" · ");
   if (resp.content || resp.pensado) chat.messages.push(resp);
@@ -237,9 +242,7 @@ async function plantillas(tipo) {
 
 // ═══ Control del servidor (en Modelos) ═══
 $("v-modelos").prepend(el(`<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Servidor</h2>
- <div class="fila"><span class="small" id="srv-estado"></span><button id="srv-arrancar">Arrancar</button><button id="srv-parar">Parar</button><button id="srv-reiniciar">Reiniciar</button></div></div>
- <div class="cuerpo small">Pico de VRAM medido del 27B (RTX 5070 Ti de 16 303 MiB, mtp-kv4, contexto 81 920; A4-S a 8 192), en MiB, con visión off / a demanda / residente:
- A3-S 13 936 / 14 012 / 14 260 · A3-L 15 130 / 15 248 / 15 462 · A3-G16 15 318 / 15 340 / 15 608 · A4-S 15 442 / 15 612 / 15 760.</div></section>`));
+ <div class="fila"><span class="small" id="srv-estado"></span><button id="srv-arrancar">Arrancar</button><button id="srv-parar">Parar</button><button id="srv-reiniciar">Reiniciar</button></div></div></section>`));
 async function verServidor() {
   const s = await lee("servidor");
   $("srv-estado").textContent = s.en_curso ? "Arrancando…" : s.error || (ultimoEstado && ultimoEstado.xeiron_ok ? "En marcha" : "Apagado");
@@ -387,45 +390,146 @@ $("bu-res").onclick = ev => {
 };
 
 // ═══ Ajustes ═══
+const FORMATOS_KV = { "": "Automática", bf16: "Normal, 16 bits", int8: "8 bits", k8v4: "8 y 4 bits", enr5: "5 bits, comprimida", int4: "4 bits", enr4: "4 bits, comprimida" };
+// clave: [nombre, explicación, { opción: texto }]. El orden y el grupo se deciden aquí, no en config.json.
+const AJUSTES = [
+  ["Modelo de arranque", "", {
+    XEIRON_AUTO_LOAD: ["Modelo que se carga al encender", ""],
+    XEIRON_AUTOARRANQUE: ["Encender el modelo cuando otra IA lo pida", "Claude, Codex y otros programas conectados"],
+  }],
+  ["Valores generales de los modelos", "Valen para los modelos que no tengan los suyos. Lo que pongas en la ficha de un modelo manda sobre esto.", {
+    XEIRON_CTX: ["Contexto en tokens", "«auto» = el mayor que quepa"],
+    XEIRON_VARIANT: ["Forma de generar", "Los modelos que no la admiten usan la normal", { auto: "Automática", normal: "Normal, sin borrador", dflash: "Borrador de Muse", mtp: "Borrador de Qwen 27B", kv4: "Caché a 4 bits (Qwen 27B)", "mtp-kv4": "Borrador y caché a 4 bits (Qwen 27B)" }],
+    XEIRON_VISION: ["Ver imágenes", "", { auto: "Automático", off: "Apagado", demanda: "Solo al usarla", residente: "Siempre en la tarjeta" }],
+    XEIRON_THINKING: ["Razonar antes de responder", "Cascade-3 razona siempre, salvo que lo apagues en su ficha"],
+    XEIRON_KV_DTYPE: ["Caché de contexto de Muse", "Más pequeña = más contexto en la misma memoria", FORMATOS_KV],
+    XEIRON_PREFIJO_RAM_GB: ["Memoria RAM para guardar conversaciones, en GB", "Al volver a una conversación larga no hay que releerla. Muse, y Qwen 27B con la caché a 4 bits; 0 lo apaga"],
+    XEIRON_DEFAULT_MAX_TOKENS: ["Longitud máxima de cada respuesta", "En tokens, si el programa que pregunta no la indica"],
+  }],
+  ["Conexión", "Para abrir el servidor a tu red hace falta además la variable de entorno XEIRON_API_KEY.", {
+    XEIRON_HOST: ["Quién puede usar el servidor", "", { "127.0.0.1": "Solo este ordenador", "0.0.0.0": "Toda tu red" }],
+    XEIRON_PORT: ["Puerto del servidor", ""],
+    PANEL_HOST: ["Quién puede ver el panel", "Desde la red solo se ven el estado y los modelos", { "127.0.0.1": "Solo este ordenador", "0.0.0.0": "Toda tu red" }],
+    PANEL_PORT: ["Puerto del panel", ""],
+    PANEL_COMFYUI_URL: ["Dirección de ComfyUI", "Para generar imágenes"],
+  }],
+  ["Agente", "", {
+    XEIRON_AGENTE_LOGS: ["Carpeta de trabajos del agente", ""],
+    XEIRON_AGENTE_MEMORIA: ["Carpeta de memoria del agente", "«off» la apaga"],
+    XEIRON_TAREA_MAX_CARACTERES: ["Texto máximo por tarea, en caracteres", ""],
+  }],
+  ["Avanzado", "", {
+    XEIRON_MTP_K: ["Palabras que adelanta el borrador", "Solo Qwen 27B. También se puede elegir en su ficha"],
+    XEIRON_VISION_MAX_PX: ["Tamaño máximo de imagen, en píxeles", "Las mayores se reducen"],
+    XEIRON_PREFIX_CACHE: ["Recordar lo ya leído entre preguntas", "Las conversaciones largas responden antes"],
+    XEIRON_REPETICION: ["Copiar texto que ya está en la conversación", "Acelera al repetir o editar un texto. Muse y Qwen 27B, con borrador"],
+    XEIRON_TENSOR: ["Usar los núcleos tensoriales con el borrador", "RTX 30 o posterior"],
+    XEIRON_KV_TRANSF: ["Transformar la caché antes de comprimirla", "Solo para pruebas: apagarlo empeora la calidad"],
+    XEIRON_GEMM_INT8: ["Lectura rápida del texto (int8)", ""],
+    XEIRON_FUSION_Q35: ["Unir operaciones para ir más rápido", "Solo la familia Qwen3.5 y Qwen3.8"],
+    XEIRON_MONITOR_ATENCION: ["Permitir ver la atención en vivo", "Para la página Atención"],
+    XEIRON_MAX_SEQ_LEN: ["Contexto de reserva", "Con un valor distinto de 4096 sustituye al contexto automático"],
+    XEIRON_VRAM_LIBRE_MIN_MB: ["Memoria libre necesaria para encender, en MB", ""],
+    XEIRON_ESPERA_ARRANQUE_S: ["Espera máxima al encender, en segundos", ""],
+    XEIRON_SERVER_URL: ["Dirección del servidor", "La que usan el panel y las herramientas"],
+    PANEL_INTERVALO: ["Segundos entre lecturas", ""],
+    PANEL_HISTORIAL: ["Lecturas que se recuerdan", ""],
+    XEIRON_AGENTE_PYTHON: ["Python que usa el agente", "Por seguridad, solo se cambia editando el fichero"],
+    PANEL_BENCHMARK_URL: ["Adónde se envían los reportes", "Por seguridad, solo se cambia editando el fichero"],
+  }]];
 let originales = {};
 vistaNueva("ajustes", "Ajustes", `
-<section class="panel"><div class="panel-bar"><h2>config.json</h2><div class="fila"><span class="small" id="aj-nota"></span><button id="aj-guardar">Guardar cambios</button></div></div>
+<section class="panel"><div class="panel-bar"><h2>Ajustes generales</h2><div class="fila"><span class="small" id="aj-nota" role="status"></span><button id="aj-reiniciar" hidden>Reiniciar el servidor</button><button id="aj-guardar" disabled>Guardar cambios</button></div></div>
  <div class="cuerpo" id="aj-campos"></div></section>`, async () => {
   if ($("aj-campos").childElementCount) return;          // no repintar mientras se edita
   await seguro(pintarAjustes);
 });
-async function pintarAjustes() {
-  const d = await lee("ajustes"); originales = {};
-  $("aj-campos").innerHTML = `<div class="small">${esc(d.fichero)}</div>` + d.secciones.map(s => `<h2 style="margin:14px 0 4px">${esc(s.nombre)}</h2><div class="small">${esc(s.nota)}</div>` + s.campos.map(c => {
-    originales[c.clave] = c.valor;
-    const bloqueado = c.tipo === "fijo" ? "disabled" : "";
-    let control;
-    if (c.tipo === "bool") control = `<input type="checkbox" data-k="${c.clave}" ${c.valor ? "checked" : ""}>`;
-    else if (c.tipo === "enum") control = `<select data-k="${c.clave}">${["", ...c.opciones].map(o => `<option value="${esc(o)}" ${String(c.valor) === o ? "selected" : ""}>${esc(o || "(defecto)")}</option>`).join("")}</select>`;
-    else control = `<input type="${(c.tipo === "int" || c.tipo === "float") && c.valor !== "auto" && c.clave !== "XEIRON_CTX" ? "number" : "text"}" data-k="${c.clave}" value="${esc(String(c.valor ?? ""))}" ${bloqueado} style="width:100%">`;
-    return `<div class="campo"><code>${esc(c.clave)}</code><div>${control}${c.entorno !== null ? `<div class="small">el entorno manda: ${esc(c.entorno)}</div>` : ""}</div></div>`;
-  }).join("")).join("");
+const valorDe = i => i.type === "checkbox" ? i.checked : i.value;
+const cambiado = i => String(valorDe(i)) !== String(originales[i.dataset.k] ?? "");
+const editables = () => [...document.querySelectorAll("#aj-campos [data-k]:not([disabled])")];
+function campoAjuste(c, [nombre, nota, textos = {}], modelos) {
+  originales[c.clave] = c.valor;
+  const valor = String(c.valor ?? ""), k = `data-k="${esc(c.clave)}" aria-label="${esc(nombre)}"`;
+  const opciones = lista => lista.map(([v, t]) => `<option value="${esc(v)}" ${valor === v ? "selected" : ""}>${esc(t)}</option>`).join("");
+  let control;
+  if (c.tipo === "bool") control = `<input type="checkbox" ${k} ${c.valor ? "checked" : ""}>`;
+  else if (c.clave === "XEIRON_AUTO_LOAD" && modelos.length) {
+    const lista = modelos.map(m => [m, m]);
+    if (!modelos.includes(valor)) lista.unshift([valor, valor ? `${valor} (no está en el disco)` : "El de fábrica"]);
+    control = `<select ${k}>${opciones(lista)}</select>`;
+  } else if (c.tipo === "enum") control = `<select ${k}>${opciones([...(valor && !textos[""] ? [] : [["", textos[""] || "El de fábrica"]]), ...c.opciones.map(o => [o, textos[o] || o])])}</select>`;
+  else {
+    const numero = c.rango && c.clave !== "XEIRON_CTX";
+    control = `<input ${numero ? `type="number" min="${c.rango[0]}" max="${c.rango[1]}" step="${c.tipo === "int" ? 1 : "any"}"` : 'type="text" style="width:100%"'} ${k} value="${esc(valor)}" placeholder="El de fábrica" ${c.tipo === "fijo" ? "disabled" : ""}>`;
+  }
+  if (c.rango) nota = [nota, `Entre ${c.rango[0]} y ${c.rango[1]}`].filter(Boolean).join(" · ");
+  return `<div class="campo"><div><div>${esc(nombre)}</div><code>${esc(c.clave)}</code></div><div>${control}${nota ? `<div class="small">${esc(nota)}</div>` : ""}${c.entorno !== null ? `<div class="small">Fijado fuera del panel: ${esc(c.entorno)}</div>` : ""}</div></div>`;
 }
-$("aj-guardar").onclick = ev => seguro(async () => {
-  const cambios = {};
-  document.querySelectorAll("#aj-campos [data-k]:not([disabled])").forEach(i => {
-    const k = i.dataset.k, v = i.type === "checkbox" ? i.checked : i.value;
-    if (String(v) !== String(originales[k] ?? "")) cambios[k] = v;
-  });
-  if (!Object.keys(cambios).length) { $("aj-nota").textContent = "Sin cambios."; return; }
-  if (cambios.XEIRON_HOST === "0.0.0.0" && !confirm("Con 0.0.0.0 el servidor queda accesible desde tu red. Define antes XEIRON_API_KEY. ¿Continuar?")) return;
-  $("aj-nota").textContent = (await escribe("ajustes", { cambios })).nota;
+async function pintarAjustes() {
+  const abierto = $("aj-campos").querySelector("details")?.open;
+  const [d, m] = await Promise.all([lee("ajustes"), api("/api/modelos").catch(() => ({}))]);
+  const modelos = (m.models || []).filter(x => x.type === "llm").map(x => x.model_id);
+  const campos = new Map(d.secciones.flatMap(s => s.campos).map(c => [c.clave, c])); originales = {};
+  const grupos = AJUSTES.map(([titulo, nota, claves]) => [titulo, nota, Object.entries(claves).filter(([k]) => campos.has(k)).map(([k, info]) => { const c = campos.get(k); campos.delete(k); return campoAjuste(c, info, modelos); })]);
+  grupos.at(-1)[2].push(...[...campos.values()].map(c => campoAjuste(c, [c.clave, ""], modelos)));      // los que el usuario haya añadido al fichero
+  $("aj-campos").innerHTML = grupos.map(([titulo, nota, lista], i) => {
+    const dentro = (nota ? `<div class="small">${esc(nota)}</div>` : "") + lista.join("");
+    return i < grupos.length - 1 ? `<h2 style="margin:${i ? 22 : 4}px 0 4px">${esc(titulo)}</h2>${dentro}`
+      : `<details style="margin-top:22px" ${abierto ? "open" : ""}><summary style="cursor:pointer;font-weight:600">${esc(titulo)}</summary>${dentro}</details>`;
+  }).join("") + `<div class="small" style="margin-top:18px">Se guardan en <code>${esc(d.fichero)}</code></div>`;
+  $("aj-guardar").disabled = true;
+}
+$("aj-campos").oninput = () => {
+  const n = editables().filter(cambiado).length;
+  $("aj-guardar").disabled = !n; $("aj-nota").textContent = n ? "Hay cambios sin guardar" : "";
+};
+addEventListener("beforeunload", ev => { if (editables().some(cambiado)) ev.preventDefault(); });
+$("aj-guardar").onclick = () => seguro(async () => {
+  const mal = editables().find(i => !i.checkValidity());
+  if (mal) { mal.closest("details")?.setAttribute("open", ""); mal.reportValidity(); return; }
+  const cambios = Object.fromEntries(editables().filter(cambiado).map(i => [i.dataset.k, valorDe(i)]));
+  if ([cambios.XEIRON_HOST, cambios.PANEL_HOST].includes("0.0.0.0") && !confirm("Quedará accesible desde toda tu red. Define antes XEIRON_API_KEY. ¿Continuar?")) return;
+  const r = await escribe("ajustes", { cambios });
   await pintarAjustes();
+  const encendido = r.servidor && await api("/api/modelos").then(m => !m.local, () => false);
+  $("aj-reiniciar").hidden = !encendido;
+  $("aj-nota").textContent = ["Guardado.", encendido ? "Reinicia el servidor para aplicarlo." : r.servidor ? "Se aplicará al encender." : "",
+    r.programas ? "Cierra y vuelve a abrir XEIRON, y los programas que lo usan, para aplicarlo." : ""].filter(Boolean).join(" ");
+});
+$("aj-reiniciar").onclick = ev => confirm("¿Reiniciar el servidor XEIRON? Se corta lo que esté generando.") && seguro(async () => {
+  await escribe("servidor/parar", {}); await escribe("servidor/arrancar", {});
+  $("aj-reiniciar").hidden = true; $("aj-nota").textContent = "El servidor se está reiniciando: tarda alrededor de un minuto.";
 }, ev.target);
 
+// Iconos del menú y de la portada (trazos de 24 × 24)
+const ICONOS = {
+  inicio: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/>',
+  chat: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
+  tareas: '<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>',
+  imagenes: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4 3.5 3 3-2.5 5 4"/>',
+  resumen: '<path d="M4 20V11M9.3 20V5M14.7 20v-7M20 20V8"/>',
+  equipo: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/>',
+  motor: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
+  atencion: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  agentes: '<rect x="4.5" y="8" width="15" height="11" rx="2.5"/><path d="M12 8V4M9 13v1.5M15 13v1.5"/>',
+  orquestadores: '<circle cx="12" cy="5.5" r="2.5"/><circle cx="5.5" cy="18" r="2.5"/><circle cx="18.5" cy="18" r="2.5"/><path d="M10.8 7.7L6.7 15.8M13.2 7.7l4.1 8.1"/>',
+  aprendizaje: '<path d="M4 5.5c3-1.3 6-1 8 .8 2-1.8 5-2.1 8-.8v13c-3-1.3-6-1-8 .8-2-1.8-5-2.1-8-.8zM12 6.3v13"/>',
+  benchmark: '<path d="M4.5 18a8.5 8.5 0 1 1 15 0M12 14.5l4-5"/><circle cx="12" cy="14.5" r="1.2"/>',
+  estadisticas: '<path d="M12 3.5V12l6 6"/><circle cx="12" cy="12" r="8.5"/>',
+  peticiones: '<path d="M4 7h10M4 12h16M4 17h7"/>',
+  modelos: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
+  bajar: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>',
+  ajustes: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  registros: '<path d="M5 4h14v16H5zM8.5 9l2.5 2.5-2.5 2.5M13 15h3"/>',
+};
 // Menú por grupos. Lo llama panel_monitor.js cuando ya existen todas las vistas
-const GRUPOS = [["Usar", ["chat", "tareas", "imagenes"]], ["Vigilar", ["resumen", "equipo", "motor", "atencion"]], ["Agentes", ["agentes", "orquestadores", "aprendizaje"]],
+const GRUPOS = [["", ["inicio"]], ["Usar", ["chat", "tareas", "imagenes"]], ["Vigilar", ["resumen", "equipo", "motor", "atencion"]], ["Agentes", ["agentes", "orquestadores", "aprendizaje"]],
   ["Medir", ["benchmark", "estadisticas", "peticiones"]], ["Sistema", ["modelos", "bajar", "ajustes", "registros"]]];
 function ordenar() {
   for (const [titulo, vistas] of GRUPOS) {
-    nav.appendChild(el(`<h3>${titulo}</h3>`));
-    vistas.forEach(v => { const b = nav.querySelector(`[data-v="${v}"]`); if (b) nav.appendChild(b); });
+    if (titulo) nav.appendChild(el(`<h3>${titulo}</h3>`));
+    vistas.forEach(v => { const b = nav.querySelector(`[data-v="${v}"]`); if (!b) return; b.prepend(el(`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONOS[v] || ""}</svg>`)); nav.appendChild(b); });
   }
 }
-window.PANEL = { el, lee, escribe, seguro, vistaNueva, ordenar };
+window.PANEL = { el, lee, escribe, seguro, vistaNueva, ordenar, abrirChat, iconos: ICONOS };
 })();

@@ -8,6 +8,7 @@ Se arranca **siempre con el lanzador** de esta carpeta:
 | `launch_server.bat` | Servidor HTTP. Por defecto `Qwen3.8-27B-A3-G16` con todas las optimizaciones de producción. Log en `logs/xeiron_server_<fecha>.txt` |
 | `launch_mcp.bat` | Servidor MCP (stdio) para agentes tipo Claude Code. Habla por HTTP con el servidor anterior y lo arranca solo si hace falta |
 | `launch_panel.bat` | Panel web de monitorización (GPU, VRAM, tok/s, modelos) en `http://127.0.0.1:8765/` |
+| `create_shortcut.bat` | Crea en el escritorio el acceso directo «XEIRON»: panel en su propia ventana y modelo encendido |
 
 Parar el servidor: `Ctrl+C` en su ventana, o matar el proceso que escucha en el puerto 8080.
 
@@ -41,6 +42,26 @@ Medido en la misma tarjeta con el modelo anterior, Qwen3.8-27B VBR 3.0b, `mtp-kv
 | Prefill en frío | ~900-1200 tok/s (un prompt de agente de 11K tokens: ~9 s) |
 | Turnos siguientes de un agente (prefijo reutilizado) | **1-2 s** en lugar de ~10 s (el historial no se recalcula) |
 | VRAM | ~15 GB de 16.3 GB, pico 15.9 GB en un prefill de 92K |
+
+## Nemotron-Labs Cascade-3 30B-A3B
+
+```powershell
+scripts-transformer\server\launch_server_auto.bat Nemotron-Labs-Cascade-3-30B-A3B-A3-S
+```
+
+Motor propio (`nucleo/transformer/cascade3`): 23 capas Mamba2, 23 de expertos y 6 de atención. Solo texto y herramientas;
+sin borrador ni KV a 4 bits. **Razona por defecto**: sin razonar se inventa el resultado en vez de llamar a las herramientas. El razonamiento llega aparte, en
+`reasoning_content`; se apaga con el ajuste «razonamiento» de la ficha del modelo o con `chat_template_kwargs: {"enable_thinking": false}`. Si el
+cliente no indica temperatura usa 1,0 con top-p 0,95, lo que recomienda NVIDIA; con temperaturas bajas, como agente a veces repite la misma llamada. RTX 5070 Ti, por la API (2026-12-28): 13,53 GB, contexto automático de 65.536 tokens (hasta 102.400 a mano, leyendo más
+despacio), pico de 15.624 MiB con el contexto lleno.
+
+| | 30K tokens | 59K tokens |
+|---|---|---|
+| Lectura en frío | ~1.450 tok/s | ~1.290 tok/s |
+| Escritura | ~140 tok/s | ~125 tok/s |
+| Turno siguiente del mismo historial | 0,4 s | 0,5 s |
+
+Reutiliza el historial entre turnos: guarda en la RAM hasta 6 copias del estado Mamba (~50 MB cada una).
 
 ## Variantes de decodificación
 

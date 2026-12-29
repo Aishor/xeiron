@@ -150,6 +150,22 @@ def test_un_fichero_danado_no_se_queda(hf):
     assert not list(_final().parent.iterdir())
 
 
+@pytest.mark.parametrize("pide, vale", [(["clifford_polar", "enrejado", "sin_centro"], True), (["clifford_polar", "del_futuro"], False)])
+def test_avisa_al_principio_si_el_motor_es_antiguo(hf, monkeypatch, pide, vale):
+    toc = json.dumps({"formato": {"nombre": "XEIRON", "required_features": pide}}, indent=1).encode()
+    datos = b"XEIRON\0\0".ljust(256, b"\0") + toc + DATOS[256 + len(toc):]
+    monkeypatch.setattr(sys.modules[__name__], "DATOS", datos)
+    hf["sha"] = hashlib.sha256(datos).hexdigest()
+    hf["lento"] = 0.05
+    descargas.descargar({"repo": REPO, "nombre": NOMBRE})
+    e = _esperar(descargas)
+    if vale:
+        assert e["fase"] == "lista" and _final().read_bytes() == datos
+    else:
+        assert e["fase"] == "error" and "del_futuro" in e["error"] and "clifford_polar" not in e["error"]
+        assert e["hecho"] == 0 and not list(_final().parent.iterdir())
+
+
 def test_no_pisa_lo_que_ya_hay_y_mira_el_disco(hf, monkeypatch):
     otro = descargas.MODELOS / "mi-carpeta" / NOMBRE
     otro.parent.mkdir(parents=True)

@@ -126,7 +126,7 @@ def main():
                 centers=tensors["centers"],
                 gravity=tensors["gravity"],
                 r_packed=tensors.get("r_packed"),
-                sub_scales=tensors.get("sub_scales"),
+                sub_scales=tensors.get("sub_scales"), tabla_enr=tensors.get("tabla_enr"),
                 block_size=entry.block_size,
                 pad_len=entry.pad_len,
                 bits=bits_val,

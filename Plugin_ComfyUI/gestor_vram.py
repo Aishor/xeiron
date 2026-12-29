@@ -9,7 +9,10 @@ Plugin_ComfyUI / gestor_vram.py
 ===============================================================================
 Gestor de VRAM de los nodos Xeiron.
 
-Problema: los cargadores devuelven un `dict` (no un ModelPatcher), así que
+Solo para modelos cuyo cargador devuelve un `dict`: el DiT (XeironLoader) y los text encoders (XeironCLIPLoader)
+los gestiona ComfyUI (modelo_nativo.py).
+
+Problema: esos cargadores devuelven un `dict` (no un ModelPatcher), así que
 ComfyUI nunca descarga esos modelos: se quedan en la GPU mientras la salida del
 cargador siga en su caché. Un Krea2 4b (15 GB) residente + MiniMax-H3 (12 GB)
 desborda 16 GB (WDDM pasa a memoria compartida y todo va 5-10x más lento).
@@ -77,6 +80,7 @@ def hacer_sitio(clave: str, estimado_bytes: int) -> None:
         return
     liberar(clave)                    # si se recarga el mismo, quitar el viejo antes
     _vaciar()
+    _pedir_a_comfy(estimado_bytes + HOLGURA_BYTES)
     while _vivos:
         libre, _ = torch.cuda.mem_get_info()
         if libre >= estimado_bytes + HOLGURA_BYTES:
@@ -84,6 +88,24 @@ def hacer_sitio(clave: str, estimado_bytes: int) -> None:
         liberar(next(iter(_vivos)))
         _vaciar()
     _vaciar()
+
+
+def _pedir_a_comfy(bytes_: int) -> None:
+    """Que ComfyUI baje a RAM lo que gestiona él (DiT y text encoders XEIRON incluidos) antes de soltar modelos nuestros."""
+    try:
+        import comfy.model_management as mm
+        mm.free_memory(bytes_, mm.get_torch_device())
+    except Exception as e:
+        print(f"[XEIRON VRAM] [WARN] ComfyUI no pudo liberar memoria: {e!r}")
+
+
+def asegurar(bytes_: int) -> None:
+    """Suelta modelos de este gestor hasta que quepan `bytes_` + holgura. Sin modelos vivos no hace nada."""
+    while _vivos and torch.cuda.is_available() and bytes_ > 0:
+        if torch.cuda.mem_get_info()[0] >= bytes_ + HOLGURA_BYTES:
+            return
+        liberar(next(iter(_vivos)))
+        _vaciar()
 
 
 def liberar_todos() -> None:

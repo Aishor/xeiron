@@ -27,6 +27,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from nucleo.transformer.server import perfiles
+from nucleo.transformer.server.model_manager import defecto_de
 
 router = APIRouter(prefix="/xeiron", tags=["xeiron"])
 
@@ -54,6 +55,7 @@ class LoadRequest(BaseModel):
     ctx: Optional[int] = None
     profile: Optional[str] = None      # perfil de la ficha (auto, rapido, contexto, imagenes, calidad o uno propio)
     draft: Optional[str] = None        # borrador: si | no | auto
+    settings: Optional[Dict[str, Any]] = None      # más ajustes de carga, solo para esta vez: borrador_k, cache_kv, kv4
     force: bool = False                # cargar aunque la cuenta diga que no cabe
 
 class FichaRequest(BaseModel):
@@ -99,6 +101,7 @@ async def list_models():
     """
     models = []
     loaded_ids = set(_manager.loaded_model_ids())
+    ajustados = _manager.fichas.ajustados()
     for info in _manager.list_models():
         models.append({
             "model_id": info.model_id,
@@ -112,6 +115,7 @@ async def list_models():
             "file_size_gb": round(info.file_size_bytes / (1024**3), 2),
             "sha256": info.sha256_short,
             "loaded": info.model_id in loaded_ids,
+            "ajustado": info.model_id in ajustados,
             "has_embedded_config": info.has_embedded_config,
             "quality_certified": bool(info.quality_report),
         })
@@ -140,17 +144,13 @@ async def model_detail(model_id: str):
 
 
 def _ficha(info) -> dict:
-    f = _manager.fichas.ficha(info.model_id)
     ajustes = _manager.ajustes_de(info)
-    cap = info.capacidades
-    d = {"model_id": info.model_id, **f, "perfiles": _manager.fichas.perfiles(info.model_id), "efectivos": ajustes,
-         "servidor": perfiles.del_servidor(_manager.config),
-         "admite": {"vision": cap.vision, "borrador": cap.borrador, "kv4": cap.kv4, "ctx_max": cap.ctx_max},
-         "calibrado": cap.calibrado, "plan": _manager.plan_de(info, ajustes).a_dict(), "cargado": None}
+    d = perfiles.describir(_manager.fichas, info.model_id, info.capacidades, perfiles.del_servidor(_manager.config), ajustes,
+                           _manager.plan_de(info, ajustes), defecto_de(info, _manager.config))
     cargado = _manager.get_loaded(info.model_id)
     if cargado is not None:
         d["cargado"] = {"ctx": cargado.ctx, "vision": cargado.vision_modo, "variant": cargado.variante,
-                        "vram_mb": round(cargado.vram_mb), "avisos": cargado.avisos, "al_dia": cargado.pedido == ajustes}
+                        "vram_mb": round(cargado.vram_mb), "avisos": cargado.avisos, "al_dia": perfiles.de_carga(cargado.pedido) == perfiles.de_carga(ajustes)}
     return d
 
 
@@ -216,7 +216,10 @@ async def load_model(req: LoadRequest):
     if info is None:
         raise HTTPException(status_code=404, detail=f"Modelo no encontrado: {req.model_id}")
 
-    op = dict(variante=req.variant, vision=req.vision, ctx=req.ctx, perfil=req.profile, borrador=req.draft)
+    op = dict(variante=req.variant, vision=req.vision, ctx=req.ctx, perfil=req.profile, borrador=req.draft, extra=req.settings)
+    fuera = [k for k in req.settings or {} if k not in perfiles.DE_CARGA]
+    if fuera:
+        raise HTTPException(status_code=400, detail=f"settings solo admite ajustes de carga ({', '.join(perfiles.DE_CARGA)}): sobra {', '.join(fuera)}")
     try:
         recarga = _manager.necesita_recarga(req.model_id, **op)
     except ValueError as e:
@@ -232,6 +235,7 @@ async def load_model(req: LoadRequest):
             "variant": loaded.variante,
             "vision": loaded.vision_modo,
             "ctx": loaded.ctx,
+            "cache_kv": getattr(loaded.plan, "cache_kv", ""),
             "avisos": loaded.avisos,
         }
     except ValueError as e:
@@ -282,8 +286,14 @@ def _detalle_cargado(model_id, cargado) -> dict:
     if isinstance(mtp, dict) and mtp.get("ciclos"):
         d["mtp"] = {"cycles": mtp["ciclos"], "accepted": mtp["aceptados"],
                     "tokens_per_cycle": round((mtp["ciclos"] + mtp["aceptados"]) / mtp["ciclos"], 2)}
+    if getattr(decoder, "copiar", False):
+        d["copy"] = {"rounds": decoder.copias, "tokens": decoder.copiados}
     prefijo = getattr(getattr(decoder, "_prefijo", None), "stats", None)
     if isinstance(prefijo, dict):
+        archivo = getattr(decoder._prefijo, "archivo", None)
+        if archivo is not None:                                  # chats que esperan en RAM: volver a ellos no obliga a releerlos
+            d["chats"] = {"count": len(archivo.lista), "ram_mb": round(archivo.bytes() / 2**20, 1), "limit_mb": round(archivo.limite / 2**20),
+                          "restored": archivo.recuperadas}
         d["prefix"] = {"requests": prefijo.get("peticiones", 0), "reused_requests": prefijo.get("reusadas", 0),
                        "reused_tokens": prefijo.get("tokens_reusados", 0), "total_tokens": prefijo.get("tokens_totales", 0)}
     return d

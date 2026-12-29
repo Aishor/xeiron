@@ -204,6 +204,7 @@ def gpus() -> list:
             "limite_w": round(limite / 1000) if limite else None,
             "mhz": lee(pynvml.nvmlDeviceGetClockInfo, pynvml.NVML_CLOCK_SM),
             "mhz_mem": lee(pynvml.nvmlDeviceGetClockInfo, pynvml.NVML_CLOCK_MEM),
+            "pantalla": bool(lee(pynvml.nvmlDeviceGetDisplayActive)),
             "ventilador": lee(pynvml.nvmlDeviceGetFanSpeed),
             "pcie_rx_mb": round(rx / 1024, 1) if rx is not None else None,
             "pcie_tx_mb": round(tx / 1024, 1) if tx is not None else None,
@@ -299,7 +300,7 @@ def _leer_procesos() -> None:
                 ram.append((titulo, i["memory_info"].rss / _MB))
         vram = None
         if os.name == "nt" and pynvml is not None:
-            s = subprocess.run(["powershell", "-NoProfile", "-Command", _CONTADOR], capture_output=True, text=True, timeout=20,
+            s = subprocess.run(["powershell", "-NoProfile", "-Command", _CONTADOR], capture_output=True, text=True, errors="replace", timeout=20,
                                creationflags=_NO_VENTANA)
             if s.returncode == 0:
                 vram = {g: agrupar([(nombres.get(pid, f"PID {pid}"), mb) for pid, mb in pids.items()], 10)

@@ -32,7 +32,9 @@ from __future__ import annotations
 import os
 
 import copy
+import functools
 import time
+import weakref
 from typing import Callable, Optional
 
 import torch
@@ -147,7 +149,7 @@ class CapaMTP(nn.Module):
         res = x
         y = capa.input_layernorm(x)
         T = y.shape[1]
-        if (self.rt is not None and T <= 4 and y.dtype == torch.bfloat16
+        if (self.rt is not None and T <= self.rt.max_t and y.dtype == torch.bfloat16
                 and at.q_norm.weight.dtype == torch.bfloat16 and at.k_norm.weight.dtype == torch.bfloat16):
             cos, sin = self.rotary(y, pos.view(1, 1, -1).expand(3, 1, -1))
             if cos.dtype == torch.bfloat16 and sin.dtype == torch.bfloat16:
@@ -183,13 +185,24 @@ class CapaMTP(nn.Module):
         return x
 
 
+@functools.lru_cache(maxsize=1)
+def _kernels_fla() -> tuple:
+    """(chunk, recurrente) de fla, o (None, None). transformers <= 5.14 los usaba solo; desde 5.25 tira de versiones en torch puro y
+    Qwen3.8-27B leia a la mitad de velocidad (8K: 6,7 s frente a 3,9 s; 2026-12-29)."""
+    try:
+        from fla.ops.gated_delta_rule import chunk_gated_delta_rule, fused_recurrent_gated_delta_rule
+        return chunk_gated_delta_rule, fused_recurrent_gated_delta_rule
+    except ImportError:
+        return None, None
+
+
 def _delta_por_tokens(mod, query, key, value, g, beta, initial_state, use_qk_l2norm_in_kernel=False):
     """Regla delta con compuerta token a token (T <= 4 con estado previo), con el kernel recurrente
     fusionado del modulo (fla si esta instalado). Los estados intermedios (tras el token 1, 2, ...)
     quedan referenciados en mod._estados_tras: si se rechaza un borrador, el estado correcto es uno de
     ellos, sin rehacer el paso ni copiar (dentro de un CUDA Graph los tensores tienen direccion fija)."""
     # transformers <= 5.14 lo guarda en el modulo; desde 5.25 es una funcion de modeling_qwen3_5
-    rec = getattr(mod, "recurrent_gated_delta_rule", None) or _modelado.torch_recurrent_gated_delta_rule
+    rec = getattr(mod, "recurrent_gated_delta_rule", None) or _kernels_fla()[1] or _modelado.torch_recurrent_gated_delta_rule
     S = initial_state
     outs, estados = [], []
     for i in range(query.shape[1]):
@@ -204,11 +217,11 @@ def _delta_por_tokens(mod, query, key, value, g, beta, initial_state, use_qk_l2n
     return torch.cat(outs, 1), S
 
 
-_capa_gdn = [None]          # GatedDeltaNet que se esta ejecutando (solo transformers >= 5.25)
+_capa_gdn = [lambda: None]  # referencia debil al GatedDeltaNet que se ejecuta (transformers >= 5.25): una normal retendria sus pesos al descargar
 
 
 def _anotar_capa(mod, _args):
-    _capa_gdn[0] = mod
+    _capa_gdn[0] = weakref.ref(mod)
 
 
 def _envolver_chunk(original, capa):
@@ -237,11 +250,14 @@ def parchear_gdn_pocos_tokens(modelo):
             mod.chunk_gated_delta_rule = _envolver_chunk(mod.chunk_gated_delta_rule, lambda _m=mod: _m)
         else:                                               # >= 5.25: funcion del modulo de modelado, comun a todas las capas
             if not getattr(_modelado.torch_chunk_gated_delta_rule, "_parcheado_mtp", False):
-                _modelado.torch_chunk_gated_delta_rule = _envolver_chunk(_modelado.torch_chunk_gated_delta_rule,
-                                                                         lambda: _capa_gdn[0])
+                _modelado.torch_chunk_gated_delta_rule = _envolver_chunk(_kernels_fla()[0] or _modelado.torch_chunk_gated_delta_rule,
+                                                                         lambda: _capa_gdn[0]())
             mod.register_forward_pre_hook(_anotar_capa)     # para saber que capa la esta llamando
         mod._parcheado_mtp = True
     return mods
+
+
+K_COPIA = 7                                      # borradores de una ronda de copia (prompt lookup, repeticion.py): 8 tokens por verificacion
 
 
 def cabeza_reducida(lm_head, ruta_ids: str):
@@ -379,7 +395,7 @@ class DecodificadorMTP:
             self.rt.instalar(modelo)
             from nucleo.transformer.tools.prefijo_cache import PrefijoGDN
             cfg_t = modelo.config.get_text_config() if hasattr(modelo.config, "get_text_config") else modelo.config
-            self._prefijo = PrefijoGDN(self.cache, cfg_t.layer_types, alinear=self.trozo if os.environ.get("XEIRON_PREFIJO_EXACTO", "1") == "1" else 0)    # reutilizacion del prefijo del prompt (prefijo_cache.py)
+            self._prefijo = PrefijoGDN(self.cache, cfg_t.layer_types, alinear=self.trozo if os.environ.get("XEIRON_PREFIJO_EXACTO", "1") == "1" else 0, kv=self.rt.cache)    # reutilizacion del prefijo del prompt (prefijo_cache.py)
             self._ar = torch.arange(self.T + 8, device=self.dev)
         self.mtp = CapaMTP(modelo, ruta_mtp, max_len, self.dev, bits=bits_mtp, rt=self.rt)
         self._mods_gdn = parchear_gdn_pocos_tokens(modelo)
@@ -395,6 +411,12 @@ class DecodificadorMTP:
         self.ce, self.ch, self.cp = z(1, 1, D), z(1, 1, D), z(1, dt=torch.long)
         self.gV = None
         self._pool_grafos = torch.cuda.graph_pool_handle()
+        # Ronda de copia: un grafo mas de verificacion (8 tokens) y sus rechazos. Solo con el GDN fusionado, que es el que sabe rehacer la recurrencia.
+        from nucleo.transformer.tools.repeticion import BuscadorRepeticion
+        self._Buscador = BuscadorRepeticion
+        self.copiar = os.environ.get("XEIRON_REPETICION", "1") == "1" and self.K_max >= 1
+        self.ms_ronda = {}                       # ms medidos por ronda (EMA): K normal (con sus borradores) y "copia"
+        self.copias = self.copiados = 0
         self.stats = {"ciclos": 0, "aceptados": 0, "emitidos": 0, "por_k": {k: [0, 0] for k in ks}}
 
     def set_borradores(self, k) -> None:
@@ -497,6 +519,7 @@ class DecodificadorMTP:
         self._rec = [c.recurrent_states[0] for c in capas]
         self._conv = [c.conv_states[0] for c in capas]
         self._conv_copia = [torch.empty_like(t) for t in self._conv]
+        self._capas_gdn = capas
 
     def _fijar_tras(self, n: int, T: int):
         """Rechazo: deja el GDN como tras procesar solo los n primeros tokens de una verificacion de T tokens.
@@ -544,6 +567,7 @@ class DecodificadorMTP:
         for k in self.ks:
             self.gV[k], (self.HV[k], self.aV[k], self.LV[k]) = self._capturar(lambda k=k: self._tronco(self.eV[k], self.pb))
             self.gR[k] = {j: self._capturar(lambda j=j, k=k: self._fijar_tras(j, k + 1))[0] for j in range(1, k + 1)}
+        self._capturar_copia()
         # celdas MTP (compartidas entre K): c = 1..T celdas; con cadena, dejan su residual en self.ch
         self.gM, self.dM, self.qM = {}, {}, {}
         if self.K_max >= 1:
@@ -555,6 +579,64 @@ class DecodificadorMTP:
             # propio residual en self.ch para el borrador siguiente (3er borrador)
             self.gC, (self.dC, self.qC) = self._capturar(
                 lambda: self._celdas_mtp(self.ce, self.ch, self.cp, self.ch if self.K_max >= 3 else None))
+
+    def _capturar_copia(self) -> None:
+        """Grafo de 8 tokens y los rechazos de 1 a 7. Si algo de la fusion no cubre 8 tokens, se queda sin rondas de copia."""
+        from nucleo.transformer import fusion_qwen3_5 as fq
+        T = K_COPIA + 1
+        if not self.copiar or self.gV.get("copia") is not None:
+            return
+        self.eC = torch.zeros(1, T, self.D, dtype=torch.bfloat16, device=self.dev)
+        for mod, r in zip(self._mods_gdn, self._rec):
+            mod._rec_ini, mod._rehacer = torch.empty_like(r), None
+        antes = fq.MAX_T_GDN, (self.rt.max_t if self.rt else None)
+        fq.MAX_T_GDN = T
+        if self.rt:
+            self.rt.max_t = T
+        try:
+            self._tronco(self.eC, self.pb)
+            if any(mod._rehacer is None for mod in self._mods_gdn):
+                self.copiar = False
+                return
+            self.gV["copia"], (self.HV["copia"], self.aV["copia"], self.LV["copia"]) = self._capturar(lambda: self._tronco(self.eC, self.pb))
+            # 8 celdas MTP sin borrador, para ponerla al dia despues de copiar. Las que sobren caen en posiciones futuras, que se reescriben antes de leerse.
+            self.eA, self.hA = torch.zeros_like(self.eC), torch.zeros_like(self.eC)
+            self.pA = torch.zeros(T, dtype=torch.long, device=self.dev)
+            self.gA = self._capturar(lambda: self.mtp(self.eA, self.hA, self.pA))[0]
+            self.gR["copia"] = {n: self._capturar(lambda n=n: [fq.rehacer_gdn(m, c, n) for m, c in zip(self._mods_gdn, self._capas_gdn)])[0] for n in range(1, T)}
+        finally:
+            fq.MAX_T_GDN = antes[0]
+            if self.rt:
+                self.rt.max_t = antes[1]
+            if not self.copiar:
+                for mod in self._mods_gdn:
+                    mod._rec_ini = mod._rehacer = None
+
+    def _elegir_copia(self, busca, K):
+        """(tokens, longitud) si se espera que copiar rinda mas por ms que la MTP con K borradores; si no, None."""
+        d, largo = self._vista = busca.proponer(K_COPIA)
+        if not d:
+            return None
+        ms = self.ms_ronda.get("copia", 1.35 * self.ms_ronda.get(K, 42.0)) + self.ms_ronda.get("al dia", 4.0)
+        n, a = self.stats["por_k"][K]            # tokens por ronda de la MTP
+        media = self._media_mtp if self._media_mtp else (a / n if n else 1.0 + 0.8 * K)
+        return (d, largo) if busca.esperados(largo, K_COPIA) / ms > busca.MARGEN * media / self.ms_ronda.get(K, 42.0) else None
+
+    def _anotar_ms(self, clave, ms):
+        self.ms_ronda[clave] = ms if clave not in self.ms_ronda else 0.85 * self.ms_ronda[clave] + 0.15 * min(ms, 3 * self.ms_ronda[clave])
+
+    def _poner_al_dia(self, pend):
+        """Celdas MTP de las rondas de copia, que se dejaron sin hacer: todas menos la ultima ronda, de una pasada y sin borrador."""
+        H = torch.cat([h for h, _, _ in pend], 1)
+        toks = [t for _, ts, _ in pend for t in ts]
+        p0 = pend[0][2]
+        for a in range(0, len(toks), K_COPIA + 1):
+            b = min(a + K_COPIA + 1, len(toks))
+            self.eA[:, :b - a].copy_(self._embed(toks[a:b]))
+            self.hA[:, :b - a].copy_(H[:, a:b])
+            self.pA.copy_(torch.arange(p0 + a, p0 + a + K_COPIA + 1))
+            self.gA.replay()
+        pend.clear()
 
     @staticmethod
     def _elegir(d_arg, L, prob):
@@ -611,8 +693,8 @@ class DecodificadorMTP:
             if self.abortar is not None and self.abortar.is_set():
                 from nucleo.transformer.tools.prefijo_cache import PrefillInterrumpido
                 raise PrefillInterrumpido()
-            if pf is not None and s == s_ult and s > 0:
-                pf.guardar(s, h_prev)                     # red de seguridad si cambia el final del prompt
+            if pf is not None and s > 0 and s in (s_ult, pf.corte):
+                pf.guardar(s, h_prev)                     # red de seguridad si cambia el final del prompt, o acaba lo compartido con otros chats
             e = min(s + self.trozo, n)
             self.rt.pos.fill_(s)
             H = self.m.model(inputs_embeds=self._embed(ids[s:e]), past_key_values=self.cache,
@@ -692,8 +774,65 @@ class DecodificadorMTP:
         if on_token:
             on_token(t)
         p = n  # posicion de t
+        copia_ok = self.copiar and "copia" in self.gV and n + max_new_tokens + K_COPIA + 2 <= self.max_len and K > 0
+        busca = self._Buscador(ids + [t]) if copia_ok else None
+        pend, self._media_mtp, faltan = [], None, False   # celdas MTP atrasadas; tokens por ronda recientes de la MTP; ds por calcular
         while len(gen) < max_new_tokens and t not in eos:
             t_ciclo = time.perf_counter()
+            copia = self._elegir_copia(busca, K) if busca else None
+            if copia:
+                d, largo = copia
+                self.eC.copy_(self._embed([t] + d)); self.pb.fill_(p)
+                self.gV["copia"].replay()
+                if muestreo:
+                    c, ultimo = self._aceptar_muestreo(prob(self.LV["copia"][0]), d, [None] * K_COPIA)
+                else:
+                    a = self.aV["copia"].tolist()
+                    c = 0
+                    while c < K_COPIA and d[c] == a[c]:
+                        c += 1
+                    ultimo = a[c]
+                if c < K_COPIA:
+                    self.gR["copia"][c + 1].replay()
+                nuevos = d[:c] + [ultimo]
+                pend.append((self.HV["copia"][:, :c + 1].clone(), nuevos, p))
+                if sum(len(x[1]) for x in pend[:-1]) >= 256:       # la ultima ronda se queda: de ella sale el borrador
+                    ult = pend.pop()
+                    self._poner_al_dia(pend)
+                    pend.append(ult)
+                busca.anotar(largo, c, K_COPIA)
+                busca.anadir(nuevos)
+                self.copias += 1
+                self.copiados += c + 1
+                self.stats["ciclos"] += 1
+                self.stats["aceptados"] += c
+                t, p, faltan = ultimo, p + c + 1, True
+                for tok in nuevos:
+                    if len(gen) >= max_new_tokens:
+                        break
+                    gen.append(tok)
+                    self.stats["emitidos"] += 1
+                    if on_token:
+                        on_token(tok)
+                    if tok in eos:
+                        t = tok
+                        break
+                self._anotar_ms("copia", (time.perf_counter() - t_ciclo) * 1000)
+                continue
+            if faltan:                                    # la MTP pone al dia las celdas de las rondas anteriores y propone desde la ultima
+                H, tk, p0 = pend.pop()
+                if len(tk) > self.T:
+                    pend.append((H[:, :-1], tk[:-1], p0))
+                    H, tk, p0 = H[:, -1:], tk[-1:], p0 + len(tk) - 1
+                if pend:                                  # se cobra a la copia, no a la MTP
+                    n_dia = sum(len(x[1]) for x in pend)
+                    self._poner_al_dia(pend)
+                    torch.cuda.synchronize()
+                    ahora = time.perf_counter()
+                    self._anotar_ms("al dia", (ahora - t_ciclo) * 1000 / (-(-n_dia // (K_COPIA + 1))))
+                    t_ciclo = ahora
+                ds, qs = self._borradores(len(tk), p0, tk, H, prob_b, K) if K > 0 else ([], [])
+                faltan = False
             self.eV[K].copy_(self._embed([t] + ds)); self.pb.fill_(p)
             self.gV[K].replay()
             if muestreo:
@@ -720,12 +859,20 @@ class DecodificadorMTP:
                 K_sig = pol.elegir(p + c + 1)
             else:
                 K_sig = K
-            if K_sig > 0:
+            if busca:                                     # se calculan al empezar la ronda siguiente, y solo si no toca copiar
+                pend.append((self.HV[K][:, :c + 1].clone(), celdas, p))
+                faltan = True
+            elif K_sig > 0:
                 ds, qs = self._borradores(c + 1, p, celdas, self.HV[K][:, :c + 1], prob_b, K_sig)
             else:
                 ds, qs = [], []
             K = K_sig
             t, p = ultimo, p + c + 1
+            if busca:
+                busca.observar(*self._vista)
+                busca.anadir(nuevos)
+                self._media_mtp = c + 1.0 if self._media_mtp is None else 0.85 * self._media_mtp + 0.15 * (c + 1)
+                self._anotar_ms(K, (time.perf_counter() - t_ciclo) * 1000)
             for tok in nuevos:
                 if len(gen) >= max_new_tokens:
                     break

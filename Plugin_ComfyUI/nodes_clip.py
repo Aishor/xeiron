@@ -43,15 +43,16 @@ real de producción sigue sin cerrarse, así que no se expone aquí como si
 fuera equivalente a CLIPLoaderGGUF.
 """
 
-import importlib
+import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 import torch
 
-from .nodes import setup_paths, node_status, listar_xeiron_checkpoints, resolver_xeiron
+from .nodes import setup_paths, node_status, leer_seguido, listar_xeiron_checkpoints, resolver_xeiron
 from . import gestor_vram
 
 _FORGE_ROOT = setup_paths()
@@ -65,8 +66,9 @@ DEFAULT_BASE_MODEL_DIR = Path(_FORGE_ROOT or ".") / "models" / "Qwen3-4B"
 # `model_type: "qwen3"` en su config.json (misma mecánica de carga exacta,
 # ver nucleo/transformer/tools/validar_krea2_te_xeiron.py).
 _TE_DIRS = [
-    Path(_FORGE_ROOT or ".") / "models-export" / "qwen3-4b-z-image-turbo-textencoder-xeiron",
     Path(_FORGE_ROOT or ".") / "models-export" / "qwen3-4b-xeiron",
+    Path(_FORGE_ROOT or ".") / "models-export" / "qwen3-4b-z-image-turbo-textencoder-xeiron",
+    Path(_FORGE_ROOT or ".") / "models-export" / "qwen3-4b-vl-krea-2-turbo-textencoder-xeiron",
     Path(_FORGE_ROOT or ".") / "models-export" / "qwen3_4b",
     Path(_FORGE_ROOT or ".") / "models-export" / "krea2_qwen_te",
     Path(_FORGE_ROOT or ".") / "models-export" / "minimax_h3_te",
@@ -119,6 +121,35 @@ def _generate_slug(text, max_len=15):
     return clean_slug[:max_len].strip("_")
 
 
+def _config_embebida_a_disco(xeiron_model):
+    """Carpeta temporal con el config.json y el tokenizer que lleva dentro el .xeiron, o None si es antiguo y no los lleva."""
+    from nucleo.common.reader import XeironReader
+    ficheros = XeironReader(xeiron_model, verify_sha256=False).config_embebida()
+    if "config.json" not in ficheros or "tokenizer.json" not in ficheros:
+        return None
+    tmp = tempfile.TemporaryDirectory(prefix="xeiron_te_", ignore_cleanup_errors=True)
+    for ruta, texto in ficheros.items():
+        if "/" not in ruta and "\\" not in ruta:
+            Path(tmp.name, ruta).write_text(texto, encoding="utf-8", newline="")
+    return tmp
+
+
+def _arreglar_rope(config, carpeta):
+    """transformers 5 guarda rope_theta dentro de `rope_parameters`; el 4.x lo ignora y usa 10000 sin avisar (el prompt saldría mal)."""
+    crudo = json.loads(Path(carpeta, "config.json").read_text(encoding="utf-8"))
+    theta = (crudo.get("rope_parameters") or {}).get("rope_theta")
+    if theta and "rope_theta" not in crudo and getattr(config, "rope_theta", theta) != theta:
+        config.rope_theta = theta
+
+
+def _subir(clip):
+    """Pone el text encoder en la GPU (si no está ya), haciendo sitio."""
+    import comfy.model_management as mm
+    p = clip["patcher"]
+    gestor_vram.asegurar(p.model_size() - p.loaded_size())
+    mm.load_models_gpu([p], memory_required=512 * 1024 ** 2, force_full_load=True)
+
+
 class XeironCLIPLoader:
     """Carga un text-encoder XEIRON (.xeiron, CEQ v11) -- misma mecánica que
     XeironLLMLoader, pero devuelve el Qwen3Model interno (sin lm_head) listo
@@ -132,23 +163,17 @@ class XeironCLIPLoader:
                 "arch": (ENCODER_ARCHS, {
                     "default": "z_image",
                     "tooltip": "Receta de codificación para este text-encoder (tokenizado, plantilla, capa). "
-                               "Solo 'z_image' está implementada -- 'krea2'/'minimax_h3' existen en el selector "
-                               "para dejar el sitio correcto ya preparado, pero XeironCLIPTextEncode lanza "
-                               "NotImplementedError con ellas (ver README, sección CLIP XEIRON)."
+                               "'z_image' y 'krea2' están implementadas; 'minimax_h3' todavía no."
                 }),
             },
             "optional": {
                 "base_model_path": ("STRING", {"default": "", "multiline": False,
                                                 "tooltip": "Directorio del modelo base (tokenizer + config.json). Vacío = "
-                                                           "el por defecto de `arch` (models/Qwen3-4B, "
-                                                           "models/Krea2-TextEncoder-text o models/MiniMax-H3-TextEncoder-text)."}),
+                                                           "el que lleva dentro el .xeiron; en los antiguos, el de `arch` "
+                                                           "en la carpeta models/ del repositorio."}),
             },
             "hidden": {"unique_id": "UNIQUE_ID"},
         }
-
-    @classmethod
-    def IS_CHANGED(cls, **kw):
-        return gestor_vram.token_de("XeironCLIPLoader", kw)
 
     RETURN_TYPES = ("XEIRON_CLIP",)
     RETURN_NAMES = ("clip",)
@@ -163,7 +188,13 @@ class XeironCLIPLoader:
             torch.cuda.reset_peak_memory_stats(device)
 
         xeiron_model = resolver_xeiron(xeiron_model)
-        base_model_path = base_model_path or str(_ARCH_DEFAULT_BASE_DIR[arch])
+        tmp = None
+        if not base_model_path:
+            tmp = _config_embebida_a_disco(xeiron_model)
+            base_model_path = tmp.name if tmp else str(_ARCH_DEFAULT_BASE_DIR[arch])
+        if not os.path.exists(os.path.join(base_model_path, "config.json")):
+            raise FileNotFoundError(f"{Path(xeiron_model).name} no lleva dentro el tokenizer y no existe {base_model_path}. "
+                                    "Indica en base_model_path la carpeta del modelo original (config.json y tokenizer).")
 
         from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
         from accelerate import init_empty_weights
@@ -185,6 +216,9 @@ class XeironCLIPLoader:
             tokenizer.pad_token = tokenizer.eos_token
 
         config = AutoConfig.from_pretrained(base_model_path, trust_remote_code=False)
+        _arreglar_rope(config, base_model_path)
+        if tmp:
+            tmp.cleanup()
         with init_empty_weights():
             # AutoModelForCausalLM (no AutoModel): el .xeiron guarda las claves con
             # prefijo "model." -- ver bug documentado en validar_krea2_te_xeiron.py
@@ -198,8 +232,8 @@ class XeironCLIPLoader:
             _est = int(os.path.getsize(xeiron_model) * 1.2)
         except OSError:
             _est = 5 * 1024 ** 3
+        leer_seguido(xeiron_model)
         gestor_vram.hacer_sitio(_clave, _est)
-        _alloc0 = torch.cuda.memory_allocated() if device == "cuda" else 0
         _cargar_modelo_ceq11(modelo_causal, xeiron_model, device=device, verify_sha=True)
         # Con el contenedor nuevo la lm_head puede venir cuantizada (sin .weight); solo se ata si es densa y quedó en meta.
         _w_head = getattr(modelo_causal.lm_head, "weight", None)
@@ -215,12 +249,10 @@ class XeironCLIPLoader:
         vram_txt = f" | VRAM: {torch.cuda.max_memory_allocated(device) / 1024**3:.2f} GB" if device == "cuda" else ""
         node_status(unique_id, f"[OK] [XEIRON CLIP LOADER] Montado en {device.upper()} en {elapsed:.1f}s{vram_txt}")
 
+        # El patcher permite que ComfyUI baje el text encoder a RAM para dejar sitio al DiT, y lo suba al codificar.
+        from .modelo_nativo import patcher_de_modulo
         bundle = {"tokenizer": tokenizer, "model": modelo, "device": device, "arch": arch,
-                  "xeiron_name": Path(xeiron_model).name}
-        modelo = modelo_causal = None
-        def _soltar(b=bundle):
-            b["model"] = None
-        gestor_vram.registrar(_clave, gestor_vram.medir_bytes(_alloc0), _soltar)
+                  "xeiron_name": Path(xeiron_model).name, "patcher": patcher_de_modulo(modelo, ya_en=device)}
         return (bundle,)
 
 
@@ -268,8 +300,7 @@ class XeironCLIPTextEncode:
         t0 = time.perf_counter()
         tokenizer = clip["tokenizer"]
         modelo = clip["model"]
-        if modelo is None:
-            raise RuntimeError("El text-encoder se liberó de la GPU para dejar sitio a otro modelo. Vuelve a ejecutar: el cargador se reejecutará solo.")
+        _subir(clip)
 
         prompt_ids = tokenizer(
             _KREA2_PREFIX + text, truncation=True,
@@ -310,8 +341,7 @@ class XeironCLIPTextEncode:
         t0 = time.perf_counter()
         tokenizer = clip["tokenizer"]
         modelo = clip["model"]
-        if modelo is None:
-            raise RuntimeError("El text-encoder se liberó de la GPU para dejar sitio a otro modelo. Vuelve a ejecutar: el cargador se reejecutará solo.")
+        _subir(clip)
         device = clip["device"]
 
         # Receta exacta de ZImagePipeline._encode_prompt (diffusers): plantilla de
@@ -358,7 +388,8 @@ class XeironCLIPTextEncode:
         n_real = int(inputs.attention_mask[0].sum().item())
         node_status(unique_id, f"[OK] [XEIRON CLIP ENCODE] {n_real}/{max_sequence_length} tokens reales en {elapsed:.2f}s{pt_saved}")
 
-        return ([[hidden, {"pooled_output": None}]],)
+        # Sin relleno: positivo y negativo van en pasadas separadas y la atención no necesita máscara (con máscara no puede usar cuDNN).
+        return ([[hidden[:, :n_real].clone(), {"pooled_output": None}]],)
 
 
 NODE_CLASS_MAPPINGS = {

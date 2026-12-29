@@ -24,7 +24,10 @@ El decodificador lo elige ModelManager según la variante de producción (normal
 """
 from __future__ import annotations
 
+import collections
+import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -41,9 +44,9 @@ _ROOT = _HERE.parent.parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from nucleo.transformer.server.model_manager import ModelManager, LoadedModel
+from nucleo.transformer.server.model_manager import ModelManager, LoadedModel, ajustes_de_respuesta, motor_propio
 from nucleo.transformer.server.telemetry import TelemetryMonitor
-from nucleo.transformer.server.tool_calls import parar_en_cadenas
+from nucleo.transformer.server.tool_calls import parar_en_cadenas, parse_tool_calls
 from nucleo.transformer.tools.prefijo_cache import PrefillInterrumpido
 from nucleo.transformer.vision_runtime import ErrorImagen
 
@@ -138,6 +141,82 @@ class _FiltroCanales:
         return False
 
 
+class _TextoLiteral:
+    """Un mensaje o un fichero pueden contener "<|im_end|>" y similares. Si la plantilla se tokeniza tal cual, ese texto pasa a ser la marca de verdad:
+    corta el turno o cuela uno falso. Aquí se tokeniza como letras sueltas, y las marcas que pone la plantilla siguen siendo marcas."""
+    _HUECO = re.compile("\ue0f0(\\d+)\ue0f1")
+
+    def __init__(self, tokenizer):
+        self.tok = tokenizer
+        self.marcas = sorted((t.content for t in tokenizer.added_tokens_decoder.values() if t.special), key=len, reverse=True)
+        self._re = re.compile("|".join(map(re.escape, self.marcas))) if self.marcas else None
+
+    def proteger(self, v):
+        """Copia de los mensajes con cada marca literal cambiada por un hueco. Los nombres de los campos y los papeles no se tocan."""
+        if self._re is None:
+            return v
+        if isinstance(v, str):
+            return self._re.sub(lambda m: f"\ue0f0{self.marcas.index(m.group())}\ue0f1", v)
+        if isinstance(v, dict):
+            return {k: x if k == "role" else self.proteger(x) for k, x in v.items()}
+        return [self.proteger(x) for x in v] if isinstance(v, list) else v
+
+    def hay(self, v) -> bool:
+        """¿Hay alguna marca escrita en los mensajes o en las herramientas?"""
+        if self._re is None:
+            return False
+        if isinstance(v, str):
+            return self._re.search(v) is not None
+        if isinstance(v, dict):
+            return any(k != "role" and self.hay(x) for k, x in v.items())
+        return isinstance(v, list) and any(self.hay(x) for x in v)
+
+    def ids(self, texto: str) -> List[int]:
+        res, partes = [], self._HUECO.split(texto)                       # texto, nº de marca, texto, nº de marca...
+        for i, p in enumerate(partes):
+            if i % 2:
+                res += self.tok(self.marcas[int(p)], split_special_tokens=True, add_special_tokens=False).input_ids
+            elif p:
+                res += self.tok(p, add_special_tokens=False).input_ids
+        return res
+
+
+class _Razonamientos:
+    """Los clientes no devuelven el razonamiento de los turnos anteriores, y Cascade-3 lo espera en el historial (sin él, a veces no contesta). Se recuerda
+    el de las últimas respuestas y se repone. La clave lleva el punto de la conversación: con solo la llamada, dos `run_tests` iguales compartían
+    razonamiento, el historial repetía la misma frase y el modelo entraba en bucle. Solo en memoria."""
+
+    def __init__(self, maximo: int = 256):
+        self.maximo, self._d = maximo, collections.OrderedDict()
+
+    @staticmethod
+    def _clave(antes, texto, llamadas) -> str:
+        """antes: los mensajes anteriores a la respuesta."""
+        def args(a):
+            try:
+                return json.loads(a) if isinstance(a, str) else a
+            except ValueError:
+                return a
+        fs = [c.get("function", c) for c in llamadas or []]
+        previo = [len(antes), antes[-1].get("role"), str(antes[-1].get("content"))] if antes else []
+        return json.dumps([previo, (texto or "").strip(), [[f.get("name"), args(f.get("arguments"))] for f in fs]], sort_keys=True, ensure_ascii=False)
+
+    def guardar(self, antes: List[Dict[str, Any]], texto: str, tools, razonamiento: str) -> None:
+        contenido, llamadas = parse_tool_calls(texto, tools) if tools else (texto, [])
+        self._d[self._clave(antes, contenido, llamadas)] = razonamiento
+        while len(self._d) > self.maximo:
+            self._d.popitem(last=False)
+
+    def reponer(self, mensajes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        res = []
+        for i, m in enumerate(mensajes):
+            if m.get("role") == "assistant" and not m.get("reasoning_content") and isinstance(m.get("content") or "", str):
+                r = self._d.get(self._clave(mensajes[:i], m.get("content"), m.get("tool_calls")))
+                m = {**m, "reasoning_content": r} if r else m
+            res.append(m)
+        return res
+
+
 class InferenceQueue:
     """
     Cola de inferencia serial por modelo.
@@ -156,6 +235,7 @@ class InferenceQueue:
         # Semáforo por modelo: limita a 1 inferencia concurrente
         self._locks: Dict[str, asyncio.Lock] = {}
         self.max_espera = max_espera
+        self._razones = _Razonamientos()
         self._cola: Dict[str, list] = {}   # turnos en espera por modelo, en orden de llegada
 
     def _get_lock(self, model_id: str) -> asyncio.Lock:
@@ -229,6 +309,7 @@ class InferenceQueue:
             "text": str,          # texto nuevo (ya detokenizado; los stop-strings no se emiten)
             "is_first": bool,     # primer fragmento (marca fin de prefill)
             "is_last": bool,      # último (fin de generación; trae estadísticas y finish_reason)
+            "reasoning": str,     # solo en modelos con motor propio y razonando: fragmento del razonamiento (con text vacío)
         }
         Con heartbeat_s, durante un prefill largo se emiten chunks {"heartbeat": True, "text": ""} cada heartbeat_s
         segundos (para mantener viva la conexión SSE). Los fallos de la inferencia (prompt más largo que el contexto,
@@ -249,9 +330,12 @@ class InferenceQueue:
         try:
             # Mientras esperaba, otra petición pudo cambiar de modelo o recargarlo: se usa el que haya ahora
             loaded = self.manager.get_loaded(model_id) or await self.manager.load_model(model_id)
-            if enable_thinking is None:
-                pensar = getattr(loaded, "pensar", None)       # la ficha del modelo manda sobre el servidor
-                enable_thinking = bool(self.manager.config.thinking if pensar is None else pensar)
+            aj = ajustes_de_respuesta(self.manager, model_id)
+            ctx["esfuerzo"] = aj.get("esfuerzo")
+            if enable_thinking is None:                        # la ficha del modelo manda sobre el servidor
+                # Cascade-3 está hecho para razonar: sin ello se inventa el resultado en vez de llamar a las herramientas (medido 2026-12-28)
+                enable_thinking = (aj["razonamiento"] == "si" if "razonamiento" in aj
+                                   else motor_propio(getattr(loaded, "info", None)) == "cascade3" or bool(self.manager.config.thinking))
             async for chunk in self._generate(loaded, messages, request_id,
                                               max_tokens, temperature, top_p, top_k,
                                               stop, enable_thinking, tools, heartbeat_s, ctx):
@@ -270,7 +354,7 @@ class InferenceQueue:
                 lock.release()
 
     @staticmethod
-    def _plantilla(tokenizer, messages, tools, enable_thinking) -> str:
+    def _plantilla(tokenizer, messages, tools, enable_thinking, esfuerzo=None) -> str:
         if hasattr(tokenizer, "apply_chat_template"):
             kw = dict(tokenize=False, add_generation_prompt=True)
             if tools:
@@ -279,7 +363,7 @@ class InferenceQueue:
                 # SOLO la plantilla de Muse ("Reasoning strength: N"); la de Qwen3.8 tambien tiene reasoning_effort
                 # pero con otros valores (xhigh/medium/low) y fallaria con "high"
                 # Muse-Glimmer: el razonamiento se gradua con reasoning_effort (low/medium/high/xhigh), no con enable_thinking
-                kw["reasoning_effort"] = (os.environ.get("XEIRON_REASONING_EFFORT", "high") if enable_thinking else "low")
+                kw["reasoning_effort"] = ((esfuerzo or os.environ.get("XEIRON_REASONING_EFFORT", "high")) if enable_thinking else "low")
             try:
                 return tokenizer.apply_chat_template(messages, enable_thinking=enable_thinking, **kw)
             except TypeError:
@@ -312,10 +396,24 @@ class InferenceQueue:
         model = loaded.model
 
         # ── Tokenización con chat template (con `tools` la plantilla de Qwen pide el formato <tool_call>) ──
-        input_text = self._plantilla(tokenizer, messages, tools, enable_thinking)
+        if motor_propio(loaded.info):
+            messages = self._razones.reponer(messages)
         device = next(model.parameters()).device
-        inputs = tokenizer(input_text, return_tensors="pt").to(device)
-        input_ids = inputs.input_ids
+        literal = None
+        if hasattr(tokenizer, "added_tokens_decoder"):
+            literal = getattr(loaded, "_literal", None) or _TextoLiteral(tokenizer)
+            loaded._literal = literal
+            # los demás modelos solo cambian de camino si el texto trae marcas; Muse no, porque su plantilla ya las desactiva
+            if not motor_propio(loaded.info) and (
+                    "Reasoning strength" in (getattr(tokenizer, "chat_template", None) or "") or not literal.hay([messages, tools])):
+                literal = None
+        if literal is not None:
+            input_text = self._plantilla(tokenizer, literal.proteger(messages), literal.proteger(tools), enable_thinking, ctx.get("esfuerzo"))
+            input_ids = torch.tensor([literal.ids(input_text)], device=device)
+        else:
+            input_text = self._plantilla(tokenizer, messages, tools, enable_thinking, ctx.get("esfuerzo"))
+            inputs = tokenizer(input_text, return_tensors="pt").to(device)
+            input_ids = inputs.input_ids
 
         # ── Imágenes: cada hueco de la plantilla se sustituye por los identificadores de su imagen (vision_runtime.py) ──
         vision = getattr(loaded, "vision", None)
@@ -440,6 +538,12 @@ class InferenceQueue:
         # ── Yield texto al caller ──
         detok = _Detokenizador(tokenizer)
         filtro = _FiltroCanales.para(tokenizer)
+        # Cascade-3: la plantilla abre <think>; hasta </think> es razonamiento y va aparte (en los demás modelos sigue dentro del texto)
+        fin_pensar = tokenizer.convert_tokens_to_ids("</think>") if enable_thinking and motor_propio(loaded.info) else None
+        # a veces llama a la herramienta sin cerrar </think>: con tools, <tool_call> también acaba el razonamiento
+        abre_llamada = tokenizer.convert_tokens_to_ids("<tool_call>") if fin_pensar is not None and tools else None
+        detok_r = _Detokenizador(tokenizer) if fin_pensar is not None else None
+        razonado = ""
         generated_tokens = 0
         generated_text = ""
         emitido = 0                      # caracteres de generated_text ya entregados
@@ -468,7 +572,19 @@ class InferenceQueue:
                 generated_tokens += 1
                 if filtro is not None and not filtro.dejar(token_id):
                     continue
-                generated_text += detok.add(token_id)
+                if detok_r is not None:
+                    acaba = token_id in (fin_pensar, abre_llamada)
+                    pieza = detok_r.flush() if acaba else detok_r.add(token_id)
+                    if pieza:
+                        razonado += pieza
+                        yield {"token_id": token_id, "text": "", "reasoning": pieza, "is_first": primero, "is_last": False}
+                        primero = False
+                    if acaba:
+                        detok_r = None
+                    if token_id != abre_llamada:
+                        continue
+                nuevo = detok.add(token_id)
+                generated_text += nuevo if generated_text or fin_pensar is None else nuevo.lstrip("\n")
 
                 corte = parar_en_cadenas(generated_text, stops) if stops else None
                 if corte is not None:
@@ -492,6 +608,8 @@ class InferenceQueue:
                 primero = False
                 emitido = len(generated_text)
             completada = True
+            if razonado.strip() and generated_text and motivo == "stop":
+                self._razones.guardar(messages, generated_text, tools, razonado)
         finally:
             # Cliente desconectado / stop-string / error: abortar el decode (sin await: puede que nos estén cancelando).
             # submit() sigue reteniendo el lock hasta que el hilo acabe.

@@ -33,6 +33,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from nucleo.transformer.server.model_manager import ajustes_de_respuesta, defecto_de, muestreo, muestreo_por_defecto
 from nucleo.transformer.server.tool_calls import ToolStreamSplitter, parse_tool_calls
 from nucleo.transformer.server.inference_queue import ColaLlena
 from nucleo.transformer.vision_runtime import MAX_IMAGENES, ErrorImagen, decodificar_base64
@@ -214,6 +215,7 @@ async def list_models():
     models_data = []
     for info in _manager.list_llm_models():
         cargado = _manager.get_loaded(info.model_id)
+        propios = ajustes_de_respuesta(_manager, info.model_id)
         models_data.append({
             "id": info.model_id,
             "object": "model",
@@ -234,6 +236,10 @@ async def list_models():
                 "has_mtp": info.has_mtp,
                 "has_vision": info.has_vision,
                 "vision": getattr(cargado, "vision_modo", "off") if cargado else None,
+                # Solo si el modelo pide una propia (Cascade-3) o el usuario la fijó en su ficha: las herramientas MCP la usan en lugar de la suya
+                "temperature": propios.get("temperatura", muestreo_por_defecto(info)[0] or None),
+                "max_tokens": propios.get("max_tokens"),
+                "thinking": propios.get("razonamiento", defecto_de(info, _manager.config)["razonamiento"]) == "si",      # si el cliente no dice nada
             },
         })
     return {"object": "list", "data": models_data}
@@ -266,15 +272,18 @@ async def chat_completions(req: ChatCompletionRequest):
     tools = req.tools if (req.tools and req.tool_choice != "none") else None
     kw = req.chat_template_kwargs or {}
     pensar = kw.get("enable_thinking")
+    dado = req.model_fields_set
+    temperatura, top_p, maximo = muestreo(_manager, req.model, (req.temperature or 0.0) if "temperature" in dado else None,
+                                          (req.top_p or 1.0) if "top_p" in dado else None, req.max_completion_tokens or req.max_tokens)
 
     p = dict(
         request_id=f"chatcmpl-{uuid.uuid4().hex[:12]}",
         created=int(time.time()),
         model=req.model,
         messages=messages,
-        max_tokens=req.max_completion_tokens or req.max_tokens or _queue.manager.config.default_max_tokens,
-        temperature=req.temperature or 0.0,
-        top_p=req.top_p or 1.0,
+        max_tokens=maximo,
+        temperature=temperatura,
+        top_p=top_p,
         top_k=req.top_k or 0,
         stop=_lista_stop(req.stop),
         tools=tools,
@@ -347,6 +356,9 @@ async def _stream_sse(request_id, created, model, messages, max_tokens, temperat
             if chunk["is_last"]:
                 stats = chunk
                 break
+            if chunk.get("reasoning"):
+                yield _sse(_chunk(request_id, created, model, {"reasoning_content": chunk["reasoning"]}))
+                continue
             visible = splitter.feed(chunk["text"])
             if visible:
                 yield _sse(_chunk(request_id, created, model, {"content": visible}))
@@ -379,7 +391,7 @@ async def _stream_sse(request_id, created, model, messages, max_tokens, temperat
 async def _generate_complete(request_id, created, model, messages, max_tokens, temperature, top_p, top_k, stop,
                              tools=None, pensar=None):
     """Modo no-streaming: acumula toda la respuesta y devuelve JSON."""
-    full_text = ""
+    full_text = razonado = ""
     stats: Dict[str, Any] = {}
     try:
         async for chunk in _queue.submit(model, messages, max_tokens, temperature, top_p, top_k, stop,
@@ -388,6 +400,7 @@ async def _generate_complete(request_id, created, model, messages, max_tokens, t
                 stats = chunk
             else:
                 full_text += chunk["text"]
+                razonado += chunk.get("reasoning", "")
     except ColaLlena as e:
         return _error_json(429, str(e))
     except ValueError as e:
@@ -403,6 +416,8 @@ async def _generate_complete(request_id, created, model, messages, max_tokens, t
             mensaje = {"role": "assistant", "content": contenido or None, "tool_calls": llamadas}
             if razon != "length":            # un corte por max_tokens se sigue anunciando como "length"
                 razon = "tool_calls"
+    if razonado:
+        mensaje["reasoning_content"] = razonado
     p, c = stats.get("prompt_tokens", 0), stats.get("generated_tokens", 0)
     return {
         "id": request_id,

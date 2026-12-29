@@ -51,6 +51,8 @@ The defaults in this table are the ones `launch_server.bat` uses. If you run `py
 
 Example: `set XEIRON_VARIANT=normal && scripts-transformer\server\launch_server.bat`.
 
+**Tuning to your GPU (1.1.0).** The first time a model runs on a card, the engine measures which work split (threads per block and blocks per multiprocessor) is fastest for the text kernels, using a chain of the model's own matrices, and saves it in `models-work/autotune/gemv_cuda.json` under the card's name. Later starts read it without measuring. The measurement adds 1 to 3 s to that first start; don't use the GPU for anything else meanwhile. `XEIRON_AUTOTUNE_DIR` changes the folder. Only tested on an RTX 5070 Ti.
+
 ## Decoding variants
 
 | Variant | What it is | When |
@@ -176,6 +178,8 @@ El primer arranque tarda unos 35 s en cargar el modelo por defecto, `Qwen3.8-27B
 Los valores por defecto de esta tabla son los de `launch_server.bat`. Si arrancas tú `python -m nucleo.transformer.server.main`, algunos cambian (por ejemplo, `XEIRON_VARIANT` es `normal`).
 
 Ejemplo: `set XEIRON_VARIANT=normal && scripts-transformer\server\launch_server.bat`.
+
+**Ajuste a tu tarjeta (1.1.0).** La primera vez que un modelo se ejecuta en una tarjeta, el motor mide qué reparto del trabajo (hilos por bloque y bloques por multiprocesador) es más rápido para los kernels de texto, con una cadena de matrices del propio modelo, y lo guarda en `models-work/autotune/gemv_cuda.json` con el nombre de la tarjeta. Los arranques siguientes lo leen sin medir. La medida añade de 1 a 3 s a ese primer arranque; no uses la GPU para otra cosa mientras tanto. `XEIRON_AUTOTUNE_DIR` cambia la carpeta. Solo probado en una RTX 5070 Ti.
 
 ## Variantes de decodificación
 

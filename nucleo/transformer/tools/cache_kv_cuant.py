@@ -18,6 +18,7 @@ Almacenamiento real por valor (head_dim=128):
   - int4:              0.5 B/valor + 2 B/(16 valores) = 5 bits/valor
                        (dos codigos por byte + escala y minimo fp16 por grupo
                        de 32 valores; ~68,8 % de ahorro real de VRAM)
+  - k8v4:              K en int8 y V en int4 -> 6,56 bits/valor (~59 % de ahorro)
 
 Nota critica (PyTorch 2.14.1+cu130): `index_copy_cuda` no esta implementado
 directamente sobre `float8_e4m3fn`; en modo `"fp8"` se escribe siempre mediante
@@ -31,6 +32,9 @@ from transformers.cache_utils import StaticLayer
 
 
 _TROZO_INT4 = 8192
+# modo -> formato de K y de V
+MODOS = {"int8": ("int8", "int8"), "fp8": ("fp8", "fp8"), "int4": ("int4", "int4"), "k8v4": ("int8", "int4")}
+_DTYPE = {"int8": torch.int8, "fp8": torch.float8_e4m3fn, "int4": torch.uint8}
 
 
 def _cuantizar(x: torch.Tensor, modo: str) -> tuple[torch.Tensor, torch.Tensor]:
@@ -103,14 +107,10 @@ class StaticLayerCuant(StaticLayer):
 
     def __init__(self, max_cache_len: int, modo: str = "fp8", **kwargs):
         super().__init__(max_cache_len=max_cache_len)
-        if modo not in ("int8", "fp8", "int4"):
+        if modo not in MODOS:
             raise ValueError(f"modo KV no soportado: {modo!r}")
         self.modo = modo
-        self.q_dtype = (
-            torch.int8 if modo == "int8"
-            else torch.uint8 if modo == "int4"
-            else torch.float8_e4m3fn
-        )
+        self.modo_k, self.modo_v = MODOS[modo]
         self.k_q = None
         self.v_q = None
         self.k_s = None
@@ -126,19 +126,15 @@ class StaticLayerCuant(StaticLayer):
         # Sin reservar buffers bf16 grandes: solo tensores vacios de 0 elementos
         self.keys = torch.empty(0, dtype=self.kv_dtype, device=self.device)
         self.values = torch.empty(0, dtype=self.kv_dtype, device=self.device)
-        if self.modo == "int4":
-            k_q_dim, v_q_dim = self.k_head_dim // 2, self.v_head_dim // 2
-            k_s_dim, v_s_dim = 2 * self.k_head_dim // 32, 2 * self.v_head_dim // 32
-        else:
-            k_q_dim, v_q_dim = self.k_head_dim, self.v_head_dim
-            k_s_dim, v_s_dim = 1, 1
+        k_q_dim, k_s_dim = (self.k_head_dim // 2, 2 * self.k_head_dim // 32) if self.modo_k == "int4" else (self.k_head_dim, 1)
+        v_q_dim, v_s_dim = (self.v_head_dim // 2, 2 * self.v_head_dim // 32) if self.modo_v == "int4" else (self.v_head_dim, 1)
         self.k_q = torch.zeros(
             (self.batch_size, self.num_heads, self.max_cache_len, k_q_dim),
-            dtype=self.q_dtype, device=self.device,
+            dtype=_DTYPE[self.modo_k], device=self.device,
         )
         self.v_q = torch.zeros(
             (self.batch_size, self.num_heads, self.max_cache_len, v_q_dim),
-            dtype=self.q_dtype, device=self.device,
+            dtype=_DTYPE[self.modo_v], device=self.device,
         )
         self.k_s = torch.ones(
             (self.batch_size, self.num_heads, self.max_cache_len, k_s_dim),
@@ -174,8 +170,8 @@ class StaticLayerCuant(StaticLayer):
         if not self.is_initialized:
             self.lazy_initialization(key_states, value_states)
         T = key_states.shape[-2]
-        kq, ks = _cuantizar(key_states, self.modo)
-        vq, vs = _cuantizar(value_states, self.modo)
+        kq, ks = _cuantizar(key_states, self.modo_k)
+        vq, vs = _cuantizar(value_states, self.modo_v)
         idx = torch.arange(T, device=self.device) + self.cumulative_length
         _index_copy_cuant(self.k_q, idx, kq)
         _index_copy_cuant(self.v_q, idx, vq)
@@ -194,6 +190,21 @@ class StaticLayerCuant(StaticLayer):
         )
 
 
+class CapaGlobalPosCuant(StaticLayerCuant):
+    """Capa global cuantizada para el borrador DFlash (como CapaGlobalPos): en modo `verificando` escribe en las posiciones pos_ext + arange(T) y
+    la atencion (atencion_multi) lee los codigos directamente, sin descuantizar la cache."""
+
+    pos_ext = None
+    verificando = False
+
+    def escribir(self, key_states: torch.Tensor, value_states: torch.Tensor) -> None:
+        idx = self.pos_ext + torch.arange(key_states.shape[-2], device=self.device)
+        for dst, esc, x, modo in ((self.k_q, self.k_s, key_states, self.modo_k), (self.v_q, self.v_s, value_states, self.modo_v)):
+            q, s = _cuantizar(x, modo)
+            _index_copy_cuant(dst, idx, q)
+            esc.index_copy_(2, idx, s)
+
+
 class CapaAnilloCuant(StaticLayerCuant):
     """Cache KV en anillo cuantizada (1 byte/elem + escala fp16) para capas de ventana deslizante."""
 
@@ -209,8 +220,8 @@ class CapaAnilloCuant(StaticLayerCuant):
         if not self.is_initialized:
             self.lazy_initialization(key_states, value_states)
         T, W = key_states.shape[-2], self.max_cache_len
-        kq, ks = _cuantizar(key_states, self.modo)
-        vq, vs = _cuantizar(value_states, self.modo)
+        kq, ks = _cuantizar(key_states, self.modo_k)
+        vq, vs = _cuantizar(value_states, self.modo_v)
         if T == 1:
             idx = (self.cumulative_length % W).reshape(1)
             _index_copy_cuant(self.k_q, idx, kq)

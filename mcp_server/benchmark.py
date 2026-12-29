@@ -42,7 +42,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 CARPETA = RAIZ / "logs" / "benchmark"
 TOKENS, MIN_TOKENS = 256, 64
 VARIACION_MAX = 10.0            # % entre la repetición más lenta y la más rápida; por encima no es de fiar
-VARIACION_MAX_BORRADOR = 25.0   # al escribir con borrador la velocidad cambia con cada texto (aciertos), no solo con la máquina
+VARIACION_MAX_ANCHA = 25.0      # al escribir con borrador (cambia con los aciertos de cada texto) y al leer la imagen (dura un segundo)
 K32, K64 = 32768, 65536
 
 # clave: (contexto, borrador, visión, repeticiones)
@@ -140,6 +140,16 @@ def imagen(semilla: int, ancho: int = 1024, alto: int = 768) -> bytes:
 # ── Servidor ───────────────────────────────────────────────────────────────
 
 def _pide(ruta: str, cuerpo: dict | None = None, segundos: float = 15.0) -> dict:
+    """Llama al servidor. Una consulta sin cuerpo se repite una vez: que se pierda una no debe tirar minutos de medida."""
+    try:
+        return _pide_una(ruta, cuerpo, segundos)
+    except _SinServidor:
+        if cuerpo is not None:                    # una orden puede haberse cumplido: no se repite
+            raise
+    return _pide_una(ruta, None, segundos)
+
+
+def _pide_una(ruta: str, cuerpo: dict | None, segundos: float) -> dict:
     cab = {"Content-Type": "application/json"}
     if os.environ.get("XEIRON_API_KEY"):
         cab["Authorization"] = f"Bearer {os.environ['XEIRON_API_KEY']}"
@@ -175,13 +185,21 @@ def resumir(valores: list) -> dict | None:
 
 def _inestable(p: dict) -> bool:
     """Alguna medida de la prueba varía entre repeticiones más de lo normal. La lectura no depende del borrador."""
-    return any(isinstance(v, dict) and v.get("variacion", 0) > (VARIACION_MAX_BORRADOR if p.get("borrador") and k != "lectura" else VARIACION_MAX)
+    return any(isinstance(v, dict) and v.get("variacion", 0) > (VARIACION_MAX_ANCHA if k == "imagen_ms" or p.get("borrador") and k != "lectura" else VARIACION_MAX)
                for k, v in p.items())
+
+
+def _hay_ajenas(m: "_Medidor", inicio: float) -> bool:
+    """¿Ha atendido el servidor a alguien más desde `inicio`? Las peticiones propias que fallaron no cuentan."""
+    otras = [s for s in _pide("/xeiron/telemetry/history").get("sessions") or []
+             if s.get("request_id") not in m.propias and (s.get("t") or 0) >= inicio]
+    con_error = sum(s.get("finish_reason") == "error" for s in otras)
+    return len(otras) - con_error > 0 or con_error > m.fallidas
 
 
 class _Medidor:
     def __init__(self, modelo: str):
-        self.modelo, self.propias, self.hechas = modelo, set(), 0
+        self.modelo, self.propias, self.fallidas, self.hechas = modelo, set(), 0, 0
         self.car_token = 3.0                      # caracteres por token; se corrige con la primera respuesta
 
     def paso(self) -> None:
@@ -194,8 +212,13 @@ class _Medidor:
         _seguir()
         contenido = texto if png is None else [
             {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}}, {"type": "text", "text": texto}]
-        r = _pide("/v1/chat/completions", {"model": self.modelo, "messages": [{"role": "user", "content": contenido}], "max_tokens": TOKENS,
-                                           "temperature": 0, "stream": False, "chat_template_kwargs": {"enable_thinking": False}}, 900.0)
+        try:
+            r = _pide("/v1/chat/completions", {"model": self.modelo, "messages": [{"role": "user", "content": contenido}], "max_tokens": TOKENS,
+                                               "temperature": 0, "stream": False, "chat_template_kwargs": {"enable_thinking": False}}, 900.0)
+        except ErrorBenchmark as e:
+            if "context_length_exceeded" not in str(e):
+                self.fallidas += 1                # el servidor también la archiva, pero no dice con qué identificador
+            raise
         for _ in range(30):                       # el servidor la archiva justo después de contestar
             s = next((s for s in _pide("/xeiron/telemetry/history").get("sessions") or [] if s.get("request_id") == r.get("id")), None)
             if s:
@@ -376,8 +399,7 @@ def _trabajo(info: dict, tipo: str, tel: dict) -> None:
         if not any(p["estado"] == "ok" for p in pruebas):
             raise ErrorBenchmark("no se ha podido medir nada: " + (" ".join(dict.fromkeys(detalles.values())) or "ninguna prueba cabe en la tarjeta"))
         avisos = []
-        if [s for s in _pide("/xeiron/telemetry/history").get("sessions") or []
-                if s.get("request_id") not in m.propias and (s.get("t") or 0) >= inicio]:
+        if _hay_ajenas(m, inicio):
             avisos.append("Otro programa ha usado el servidor durante la prueba: repítela.")
         if (gpu.get("gpu_utilization") or 0) >= 15:
             avisos.append("La tarjeta ya estaba trabajando antes de empezar: cierra lo que la use y repite.")

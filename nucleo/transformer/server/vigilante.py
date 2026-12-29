@@ -268,6 +268,11 @@ class Vigilante:
                 return rt.LM[idx].float() * c.ks[s, :, a:b, None]
             return leer, torch.arange(P + 1, device=c.kc.device), True
         capa = self.decoder.cache.layers[i]
+        if getattr(capa, "es_enr", False):
+            if not capa.is_initialized:
+                return None, None, False
+            K = capa.expandir(P + 1)[0][0]                       # solo mientras alguien mira la atención
+            return (lambda a, b: K[:, a:b].float()), torch.arange(P + 1, device=K.device), False
         cuant = getattr(capa, "k_q", None) is not None
         datos = capa.k_q if cuant else capa.keys
         if datos is None or not datos.numel():
@@ -374,6 +379,9 @@ class Vigilante:
                 capas.append({"capa": i, "tipo": "lineal", "formato": "estado", "mb": round(sum(map(_bytes, estados)) / MB, 2),
                               "usado_mb": round(sum(map(_bytes, estados)) / MB, 2), "tokens": n, "capacidad": None})
                 continue
+            if getattr(c, "es_enr", False):                      # caché con enrejado: códigos y escalas, sin K/V en bf16
+                capas.append(self._fila_kv(i, "global", f"enr{c.bits}", c.bytes_kv(), n, int(c.max_cache_len)))
+                continue
             q = getattr(c, "k_q", None)
             ts = [q, c.v_q, c.k_s, c.v_s] if q is not None else [getattr(c, "keys", None), getattr(c, "values", None)]
             formato = getattr(c, "modo", "") if q is not None else (str(ts[0].dtype).replace("torch.", "") if ts[0] is not None else "")
@@ -434,7 +442,7 @@ class Vigilante:
                 if not t.numel() or t.device.type == "meta" or clave in vistos:
                     continue
                 vistos.add(clave)
-                donde, b = ("vram" if t.is_cuda else "ram"), _bytes(t)
+                donde, b = ("vram" if t.is_cuda else "ram"), t.untyped_storage().nbytes()      # todo el bloque: Muse une varias proyecciones en uno
                 n, indice, parte = prefijo + nombre, None, "otros"
                 if prefijo:
                     parte = "mtp"

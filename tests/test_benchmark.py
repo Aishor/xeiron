@@ -51,7 +51,7 @@ def _servir(m):
 @pytest.fixture
 def xeiron(tmp_path, monkeypatch):
     op = {"cargado": [], "cargas": [], "bajas": [], "peticiones": [], "sesiones": [], "ritmo": lambda c, n: 100.0, "max_ctx": 65536, "borrador": True,
-          "falla_carga": False, "ajena": False, "uso": 0, "activo": False, "espera": 0.0, "gen": 256, "car_token": 3.2, "muere": False}
+          "falla_carga": False, "ajena": False, "uso": 0, "activo": False, "espera": 0.0, "gen": 256, "car_token": 3.2, "muere": False, "sin_memoria": None}
 
     class M(_Base):
         def do_GET(self):
@@ -90,6 +90,9 @@ def xeiron(tmp_path, monkeypatch):
             tokens = int(len(texto) / op["car_token"]) + (800 if img else 0)
             if tokens + 257 > ctx:
                 return self.da({"detail": "context_length_exceeded: demasiado"}, 400)
+            if op["sin_memoria"] == (ctx, op["cargado"][0]["variant"]):
+                op["sesiones"].append({"request_id": f"e{len(op['sesiones'])}", "t": time.time(), "finish_reason": "error"})
+                return self.da({"detail": "CUDA driver error: out of memory"}, 500)
             n = len(op["peticiones"])
             op["peticiones"].append({"tokens": tokens, "ctx": ctx, "texto": texto, "img": t[0]["image_url"]["url"] if img else None, "max": c["max_tokens"]})
             op["sesiones"].append({"request_id": f"r{n}", "t": time.time(), "prompt_tokens": tokens, "reused_tokens": 0, "generated_tokens": op["gen"],
@@ -308,7 +311,7 @@ const fs = require("fs"), hojas = {}, props = {};
 class Rango { constructor(h, f, c, n, m) { Object.assign(this, { h, f, c, n, m }); }
   setValues(v) { if (v.length !== this.n || v.some(x => x.length !== this.m)) throw Error("tamaño"); v.forEach((x, i) => { const y = this.h.d[this.f - 1 + i] = this.h.d[this.f - 1 + i] || []; x.forEach((z, j) => y[this.c - 1 + j] = z); }); return this; }
   setFontWeight() { return this; }
-  createTextFinder(t) { const d = this.h.d.slice(1).map(x => x[this.c - 1]); return { matchEntireCell() { return this; }, findNext: () => d.includes(t) ? {} : null }; } }
+  createTextFinder(t) { const d = this.h.d.slice(1).map(x => x[this.c - 1]); return { matchEntireCell() { return this; }, findNext: () => d.some(x => String(x).replace(/^'/, "") === t) ? {} : null }; } }
 class Hoja { constructor() { this.d = []; } getLastRow() { return this.d.length; } getRange(f, c, n, m) { return new Rango(this, f, c, n, m); } setFrozenRows() {} }
 global.SpreadsheetApp = { getActiveSpreadsheet: () => ({ getSheetByName: n => hojas[n], insertSheet: n => hojas[n] = new Hoja() }), flush() {} };
 global.LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) };
@@ -331,19 +334,29 @@ def test_el_script_de_google_valida_y_guarda(xeiron, tmp_path):
     casos = [{"reporte": r, "nombre": '=+HYPERLINK("http://x")'}, {"reporte": r}, "basura", "x" * 30000, cambia(esquema="otro/9"), cambia(id="1"),
              cambia(pruebas=[]), cambia(pruebas=[dict(r["pruebas"][0], texto={"mediana": "=1+1"})]), cambia(pruebas=[r["pruebas"][0]] * 2),
              cambia(equipo={"gpu": ""})]
-    casos += [cambia(id=f"{i:032x}") for i in range(61)]
+    base, vision = (next(p for p in r["pruebas"] if p["prueba"] == c) for c in ("base_32k", "vision_32k"))
+    m = base["texto"]
+    casos += [cambia(id=["f" * 32]), cambia(fecha=[r["fecha"]]), cambia(fecha="2026-99-99T99:99:99Z"), cambia(fecha="2026-02-31T10:00:00Z"),
+              cambia(equipo=dict(r["equipo"], vram_gb=0))]
+    casos += [cambia(pruebas=[p]) for p in (
+        dict(base, texto=dict(m, min=m["max"] + 1)), dict(base, texto=dict(m, n=1.7)), dict(base, texto=dict(m, mediana=99999, max=99999)),
+        dict(base, texto=None), dict(base, texto={"mediana": 5}), dict(base, estado="no_cabe"), dict(base, codigo=m), dict(vision, texto=m))]
+    malos = len(casos)
+    casos += [cambia(id=f"{i:032d}") for i in range(61)]                                         # solo cifras: Sheets los haría número
+    casos.insert(malos + 1, casos[malos])
     p = subprocess.run(["node", str(guion), str(GS)], input=json.dumps(casos).encode(), capture_output=True, timeout=30)
     assert p.returncode == 0, p.stderr.decode()
     d = json.loads(p.stdout)
     assert d["res"][0] == {"ok": True} and d["res"][1] == {"ok": True, "repetido": True}
-    assert all(x["ok"] is False and x["error"] != "error interno" for x in d["res"][2:10]), d["res"][2:10]
-    assert sum(x["ok"] for x in d["res"][10:]) == 59 and "demasiados" in d["res"][-1]["error"]
+    assert all(x["ok"] is False and x["error"] != "error interno" for x in d["res"][2:malos]), d["res"][2:malos]
+    assert d["res"][malos + 1] == {"ok": True, "repetido": True}
+    assert sum(x["ok"] for x in d["res"][malos:]) == 60 and "demasiados" in d["res"][-1]["error"]
     filas, pruebas = d["hojas"]["Reportes"], d["hojas"]["Pruebas"]
     assert len(filas) == 61 and len(pruebas) == 1 + 60 * 6 and len(set(map(len, pruebas))) == 1
     assert filas[1][-1].startswith("'+") and "=" not in filas[1][-1]                             # nunca como fórmula
     f = dict(zip(filas[0], filas[1]))
     assert len(filas[0]) == len(filas[1]) and f["cpu"] and f["ram_gb"] and f["hilos"] and f["so"]
-    assert filas[1][5] == "'12e45678"
+    assert filas[1][5] == "'12e45678" and filas[2][1] == pruebas[7][0] == "'" + "0" * 32
     fila = dict(zip(pruebas[0], pruebas[1]))
     assert fila["prueba"] == "base_32k" and fila["texto"] == 100 and fila["lectura_n"] == 3
 
@@ -355,3 +368,29 @@ def test_con_borrador_se_admite_mas_variacion_al_escribir_pero_no_al_leer():
     assert benchmark._inestable(p(True, lectura=10.1, texto=3.1))
     assert benchmark._inestable(p(True, codigo=25.1))
     assert benchmark._inestable(p(False, texto=10.1))
+    assert not benchmark._inestable(p(False, con_imagen=0.4, imagen_ms=19.2)) and benchmark._inestable(p(False, imagen_ms=25.1))
+
+
+@pytest.mark.parametrize("ajena,avisa", [(False, False), (True, True)])
+def test_una_peticion_propia_que_falla_no_es_de_otro_programa(xeiron, ajena, avisa):
+    """Visto el 2026-12-26: con borrador a 64K faltó memoria y el reporte culpó a otro programa."""
+    xeiron.update(sin_memoria=(65536, "dflash"), ajena=ajena)
+    d = benchmark.leer(_hacer("completa")["resultado"])
+    assert {p["prueba"]: p["estado"] for p in d["reporte"]["pruebas"]}["borrador_64k"] == "error" and "out of memory" in d["detalles"]["borrador_64k"]
+    assert any("Otro programa" in a for a in d["reporte"]["avisos"]) is avisa
+
+
+def test_una_consulta_perdida_se_repite_pero_una_orden_no(monkeypatch):
+    llamadas = []
+
+    def una(ruta, cuerpo, segundos):
+        llamadas.append(ruta)
+        if len(llamadas) == 1:
+            raise benchmark._SinServidor("tiempo agotado")
+        return {"ok": True}
+    monkeypatch.setattr(benchmark, "_pide_una", una)
+    assert benchmark._pide("/x") == {"ok": True} and len(llamadas) == 2
+    llamadas.clear()
+    with pytest.raises(benchmark._SinServidor):
+        benchmark._pide("/x", {"a": 1})
+    assert len(llamadas) == 1

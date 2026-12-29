@@ -2,21 +2,40 @@
 <html lang="es" data-theme="dark">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>XEIRON · Panel</title>
+<title>XEIRON</title>
+<link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" href="/icono.png" type="image/png" sizes="256x256">
 <script src="/idioma.js"></script>
 <style>
-:root{--bg:#101010;--surface:#191919;--surface2:#242424;--line:#303030;--ink:#efefef;--muted:#9c9c9c;--s1:#338ced;--s2:#e76624;--s3:#1baf7a;--s4:#c98500;--s5:#9085e9;--s6:#d55181;--good:#0aac23;--warn:#fbb315;--bad:#eb6263;--mono:ui-monospace,Consolas,monospace}
-[data-theme=light]{--bg:#f5f5f5;--surface:#fff;--surface2:#f0f0f0;--line:#e2e2e2;--ink:#191919;--muted:#666;--s1:#257de0;--s2:#f47230;--s3:#0f8f62;--s4:#b97700;--s5:#4a3aa7;--s6:#d6457f;--good:#008a17;--warn:#b97700;--bad:#d12f30}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
+:root{--bg:#101010;--surface:#191919;--surface2:#242424;--line:#303030;--ink:#efefef;--muted:#9c9c9c;--s1:#338ced;--s2:#e76624;--s3:#1baf7a;--s4:#c98500;--s5:#9085e9;--s6:#d55181;--good:#0aac23;--warn:#fbb315;--bad:#eb6263;--pri:#2471cf;--mono:ui-monospace,Consolas,monospace}
+[data-theme=light]{--bg:#f5f5f5;--surface:#fff;--surface2:#f0f0f0;--line:#e2e2e2;--ink:#191919;--muted:#666;--s1:#257de0;--s2:#f47230;--s3:#0f8f62;--s4:#b97700;--s5:#4a3aa7;--s6:#d6457f;--good:#008a17;--warn:#b97700;--bad:#d12f30;--pri:#1f6bc7}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line) transparent}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
 button{font:inherit;cursor:pointer;color:inherit;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:5px 12px}
 button:hover{border-color:var(--s1)}button:disabled{opacity:.4;cursor:default}
-header{padding:10px 24px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);background:var(--surface)}
-.brand{font-size:20px;font-weight:700}.opciones{display:flex;gap:16px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted)}
-.opciones label{display:flex;gap:6px;align-items:center;cursor:pointer}
-.marco{display:grid;grid-template-columns:196px minmax(0,1fr);align-items:start}
-nav{position:sticky;top:0;height:100vh;overflow-y:auto;padding:12px 10px 30px;background:var(--surface);border-right:1px solid var(--line)}
-nav h3{font-size:11px;font-weight:500;color:var(--muted);text-transform:uppercase;letter-spacing:.7px;margin:14px 10px 4px}
-nav button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:6px 10px;color:var(--muted)}
+button,a,input,select,textarea,summary{outline-offset:2px}:focus-visible{outline:2px solid var(--s1)}
+.pri,#ch-enviar,#ag-lanzar,#ta-hacer,#im-ir,#aj-guardar,#ficha-cargar{background:var(--pri);border-color:transparent;color:#fff;font-weight:600}
+.pri:hover:not(:disabled),#ch-enviar:hover:not(:disabled),#ag-lanzar:hover:not(:disabled),#ta-hacer:hover:not(:disabled),#im-ir:hover:not(:disabled),#aj-guardar:hover:not(:disabled),#ficha-cargar:hover:not(:disabled){filter:brightness(1.12)}
+header{position:sticky;top:0;z-index:5;height:56px;padding:0 20px;display:flex;gap:14px;align-items:center;border-bottom:1px solid var(--line);background:var(--surface)}
+.logo{width:30px;height:30px;flex:none;background:var(--ink);-webkit-mask:url(/logo.svg) center/contain no-repeat;mask:url(/logo.svg) center/contain no-repeat}
+.brand{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:700;letter-spacing:.06em}.opciones{display:flex;gap:8px;align-items:center;margin-left:auto}
+.cab-estado{display:flex;align-items:center;min-width:0;border-radius:999px;padding:4px 14px;font-size:13px;margin-left:8px}.cab-estado .dot{flex:none}#cab-modelo{color:var(--muted);margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ico{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.opciones button{display:grid;place-items:center;width:34px;height:34px;padding:0}
+.portada{position:relative;overflow:hidden;padding:34px 34px 30px;margin-bottom:14px}.portada>*{position:relative}
+.portada .portada-marca{position:absolute;right:-30px;top:-46px;width:340px;height:340px;opacity:.07;background:var(--ink);-webkit-mask:url(/logo.svg) center/contain no-repeat;mask:url(/logo.svg) center/contain no-repeat}
+.portada-estado{font-size:13px;color:var(--muted)}.portada h1{font-size:30px;line-height:1.2;margin:8px 0 6px;font-weight:650;overflow-wrap:anywhere}.portada p{margin:0 0 18px;color:var(--muted);font-size:15px;max-width:62ch}
+#in-pregunta{display:flex;gap:8px;margin-top:16px;max-width:820px}#in-pregunta[hidden]{display:none}#in-pregunta textarea{flex:1;padding:11px 14px;font-size:15px;resize:none;field-sizing:content;max-height:160px}#in-pregunta button{padding:0 20px}
+.progreso{height:6px;max-width:420px;border-radius:3px;background:var(--surface2);overflow:hidden}.progreso i{display:block;height:100%;width:35%;border-radius:3px;background:var(--s1);animation:ir 1.6s ease-in-out infinite}@keyframes ir{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
+@media(prefers-reduced-motion:reduce){.progreso i{animation:none;width:100%;opacity:.5}}
+#in-medidas{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.accesos{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}.accesos button{display:flex;gap:14px;align-items:center;text-align:left;padding:14px 16px;border-radius:12px;background:var(--surface)}
+.accesos .ico{width:24px;height:24px;color:var(--s1)}.accesos b{display:block;font-weight:600}
+.lista{padding:6px}.lista button{display:flex;gap:12px;align-items:center;justify-content:space-between;width:100%;text-align:left;border-color:transparent;background:none;padding:8px 10px}.lista button:hover{background:var(--surface2)}.recorta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.lista .tag,.lista .small{flex:none}
+.dato{display:grid;grid-template-columns:90px minmax(0,1fr) auto;gap:12px;align-items:center;padding:8px 0 0}.dato code{font-family:var(--mono);font-size:13px;background:var(--surface2);border-radius:8px;padding:7px 11px;overflow-wrap:anywhere}
+dialog{color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:14px;max-width:440px;padding:20px 22px}dialog::backdrop{background:#0009}#apagar h2{font-size:17px}#apagar .col button{text-align:left;padding:11px 14px}#apagar .col span{display:block}
+.adios{min-height:100vh;display:grid;place-content:center;justify-items:center;text-align:center;padding:20px}.adios .logo{width:90px;height:90px}
+.marco{display:grid;grid-template-columns:212px minmax(0,1fr);align-items:start}
+nav{position:sticky;top:56px;height:calc(100vh - 56px);overflow-y:auto;padding:12px 10px 30px;background:var(--surface);border-right:1px solid var(--line)}
+nav h3{font-size:11px;font-weight:500;color:var(--muted);text-transform:uppercase;letter-spacing:.7px;margin:11px 10px 3px}
+nav button{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:5px 10px;font-size:13.5px;color:var(--muted)}
 nav button:hover{color:var(--ink)}nav button[aria-selected=true]{color:var(--ink);background:var(--surface2);font-weight:600}
 main{max-width:1600px;width:100%;margin:0 auto;padding:18px 24px;min-width:0}
 .seccion{font-size:16px;margin:22px 0 10px}.nota{padding:0 16px 10px}
@@ -30,6 +49,7 @@ main{max-width:1600px;width:100%;margin:0 auto;padding:18px 24px;min-width:0}
 .vista[hidden]{display:none}
 .cuerpo-ficha{padding:14px 16px;display:grid;gap:10px}.cuerpo-ficha [hidden]{display:none}#ficha-campos{display:grid;gap:10px}
 .campo-ficha{display:grid;grid-template-columns:200px minmax(0,300px) minmax(0,1fr);gap:12px;align-items:center}.campo-ficha b{font-weight:500}
+.tapado{display:none!important}#modelos th:last-child,#modelos td:last-child{position:sticky;right:0;background:var(--surface)}.grupo-ficha{margin:8px 0 0;font-size:13px;font-weight:600;border-top:1px solid var(--line);padding-top:12px}.campo-ficha input[type=number]{width:100%}
 .fila{display:flex;gap:8px;flex-wrap:wrap}@media(max-width:700px){.campo-ficha{grid-template-columns:1fr;gap:4px}}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px;margin-bottom:14px}
 .card,.panel{border:1px solid var(--line);border-radius:12px;background:var(--surface)}.card{padding:12px 16px;min-width:0}
@@ -39,7 +59,8 @@ main{max-width:1600px;width:100%;margin:0 auto;padding:18px 24px;min-width:0}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted);margin-right:8px}
 .ok .dot{background:var(--good)}.busy .dot{background:var(--warn)}.bad .dot{background:var(--bad)}
 .bar{height:6px;border-radius:3px;background:var(--surface2);margin-top:6px;overflow:hidden}.bar>i{display:block;height:100%;background:var(--s1);width:0}
-.notice{margin-bottom:14px;padding:9px 14px;border:1px solid var(--bad);border-radius:9px}
+.notice{margin-bottom:14px;padding:9px 14px;border:1px solid var(--line);background:var(--surface);border-radius:9px;display:flex;gap:12px;align-items:center;justify-content:space-between}.notice[hidden]{display:none}
+#aviso{position:sticky;top:66px;z-index:4;border-color:var(--warn);box-shadow:0 6px 24px #0005}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:12px;margin-bottom:12px}
 .panel-bar{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
 h2{font-size:14px;margin:0;font-weight:600}
@@ -56,28 +77,28 @@ td.mono{font-family:var(--mono);font-size:12px}td.largo{white-space:normal;min-w
 .empty{padding:28px;text-align:center;color:var(--muted)}
 pre{margin:0;padding:14px 16px;font:12px/1.45 var(--mono);white-space:pre-wrap;overflow:auto;max-height:560px}
 footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
-@media(max-width:900px){.marco{grid-template-columns:minmax(0,1fr)}nav{position:static;height:auto;display:flex;overflow-x:auto;padding:4px 10px;border-right:0;border-bottom:1px solid var(--line)}nav h3{display:none}nav button{width:auto;white-space:nowrap}}
-@media(max-width:560px){.grid2{grid-template-columns:1fr}main{padding:12px}}
+@media(max-width:900px){.marco{grid-template-columns:minmax(0,1fr)}nav{position:static;height:auto;min-width:0;display:flex;overflow-x:auto;padding:4px 10px;border-right:0;border-bottom:1px solid var(--line)}nav h3{display:none}nav button{width:auto;white-space:nowrap}}
+@media(max-width:560px){.grid2{grid-template-columns:minmax(0,1fr)}main{padding:12px}header{padding:0 12px;gap:8px}.brand span,#cab-modelo{display:none}.cab-estado{margin-left:0}.portada{padding:22px 18px}.portada h1{font-size:23px}.dato{grid-template-columns:minmax(0,1fr) auto}.dato span{grid-column:1/-1}}
 </style>
 </head>
 <body>
 <header>
- <div class="brand">XEIRON <span class="small">panel</span></div>
+ <div class="brand"><div class="logo" aria-hidden="true"></div><span data-notr>XEIRON</span></div>
+ <button class="cab-estado" id="cab" title="Ir a Inicio"><span class="dot"></span><span id="cab-estado">Conectando…</span><span id="cab-modelo" data-notr></span></button>
  <div class="opciones">
-  <label><input type="checkbox" id="cfg-activar"> Levantar el panel con el servidor</label>
-  <label><input type="checkbox" id="cfg-navegador"> Abrir el navegador</label>
-  <span id="cfg-nota"></span>
-  <button id="tema">Claro / oscuro</button>
+  <button id="tema" title="Claro / oscuro" aria-label="Claro / oscuro"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/></svg></button>
   <select id="idioma" aria-label="Idioma / Language" data-notr><option value="es">Español</option><option value="en">English</option></select>
+  <button id="apagar-abrir" title="Apagar" aria-label="Apagar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M6.6 6.6a8 8 0 1 0 10.8 0"/></svg></button>
  </div>
 </header>
 <div class="marco">
 <nav id="pestanas">
- <button data-v="resumen">Resumen</button><button data-v="peticiones">Rendimiento por petición</button>
+ <button data-v="resumen">Resumen</button><button data-v="peticiones">Peticiones</button>
  <button data-v="agentes">Agentes</button><button data-v="modelos">Modelos</button><button data-v="registros">Registros</button>
 </nav>
 <main>
-<div id="aviso" class="notice" hidden></div>
+<div id="aviso" class="notice" role="alert" hidden><span id="aviso-texto"></span><button id="aviso-cerrar">Cerrar</button></div>
+<div id="caido" class="notice" hidden><span id="caido-texto"></span><button id="caido-encender">Encender</button></div>
 
 <div class="vista" id="v-resumen">
  <div class="cards">
@@ -90,7 +111,7 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-co
   <div class="card"><div class="label">Primer token</div><div id="ttft" class="value">—</div><div class="small">media de las 10 últimas</div></div>
   <div class="card"><div class="label">Tokens desde el arranque</div><div id="tokens" class="value">—</div><div id="tokens-sub" class="small">—</div></div>
   <div class="card"><div class="label">Caché de prefijo</div><div id="cache" class="value">—</div><div id="cache-sub" class="small">—</div></div>
-  <div class="card"><div class="label">Especulación MTP</div><div id="mtp" class="value">—</div><div id="mtp-sub" class="small">—</div></div>
+  <div class="card"><div class="label">Borrador</div><div id="mtp" class="value">—</div><div id="mtp-sub" class="small">—</div></div>
   <div class="card"><div class="label">En espera</div><div id="cola" class="value">—</div><div id="cola-sub" class="small">—</div></div>
  </div>
  <div class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Petición en curso</h2><span id="activa" class="small">Sin inferencia activa</span></div>
@@ -122,11 +143,11 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-co
 </div>
 
 <div class="vista" id="v-modelos">
- <section class="panel"><div class="panel-bar"><h2>Modelos .xeiron</h2><span style="margin-left:auto;display:flex;gap:8px;align-items:center;font-size:12px"><button id="recargar">Actualizar</button></span></div><div class="tabla" id="modelos"></div></section>
- <section class="panel" id="ficha" style="margin-top:12px" hidden><div class="panel-bar"><h2 id="ficha-titulo">Ajustes</h2><button id="ficha-cerrar">Cerrar</button></div>
+ <section class="panel"><div class="panel-bar"><h2>Modelos .xeiron</h2><span style="margin-left:auto;display:flex;gap:8px;align-items:center;font-size:12px"><input type="text" id="mo-buscar" placeholder="Buscar modelo" aria-label="Buscar modelo"><button id="recargar">Actualizar</button></span></div><div class="tabla" id="modelos"><div class="empty">Leyendo los modelos…</div></div></section>
+ <section class="panel" id="ficha" style="margin-top:12px" hidden><div class="panel-bar"><h2 id="ficha-titulo">Ajustes</h2><button id="ficha-cerrar">Volver a los modelos</button></div>
   <div class="cuerpo-ficha"><label class="campo-ficha"><b>Perfil</b><select id="ficha-perfil"></select><span class="small">Al cambiarlo se quitan los ajustes a mano</span></label><div id="ficha-campos"></div>
   <div id="ficha-plan"></div><div class="small" id="ficha-cargado"></div>
-  <div class="fila"><button id="ficha-guardar">Guardar</button><button id="ficha-cargar">Guardar y cargar</button><input id="ficha-nombre" maxlength="40" placeholder="Nombre del perfil" aria-label="Nombre del perfil nuevo"><button id="ficha-nuevo">Guardar como perfil</button><button id="ficha-borrar" hidden>Borrar este perfil</button></div></div></section>
+  <div class="fila"><button id="ficha-guardar">Guardar</button><button id="ficha-cargar">Guardar y cargar</button><input id="ficha-nombre" maxlength="40" placeholder="Nombre del perfil" aria-label="Nombre del perfil nuevo"><button id="ficha-nuevo">Guardar como perfil</button><button id="ficha-borrar" hidden>Borrar este perfil</button><span class="small" id="ficha-hecho" role="status"></span></div></div></section>
  <section class="panel" id="roles" style="margin-top:12px" hidden><div class="panel-bar"><h2>Modelo ligero y modelo pesado</h2></div>
   <div class="cuerpo-ficha"><div class="small">Pide el modelo «xeiron-light» o «xeiron-heavy» desde cualquier programa y el servidor cambia solo al que toque.</div>
   <label class="campo-ficha"><b>Ligero</b><select id="rol-ligero"></select><span class="small">Borradores y mucho contexto</span></label><label class="campo-ficha"><b>Pesado</b><select id="rol-pesado"></select><span class="small">Revisar y afinar</span></label></div></section>
@@ -158,7 +179,10 @@ async function api(ruta, cuerpo) {
   const r = await fetch(ruta, cuerpo ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) } : { cache: "no-store" });
   const v = await r.json(); if (v.error && !v.historial) throw new Error(v.error); return v;   // /api/estado trae "error" con el servidor apagado y aun así hay datos
 }
-function aviso(m) { $("aviso").hidden = !m; $("aviso").textContent = m || ""; }
+function aviso(m) { $("aviso").hidden = !m; $("aviso-texto").textContent = m || ""; }      // se queda hasta que se cierra o se hace otra cosa
+$("aviso-cerrar").onclick = () => aviso("");
+let cerrado = false;                                          // ya se ha pedido cerrar XEIRON: no hay a quién preguntar
+function caido(m, encender) { $("caido").hidden = !m || vista === "inicio" && encender; if ($("caido-texto").dataset.t !== m) { $("caido-texto").dataset.t = m; $("caido-texto").textContent = m; } $("caido-encender").hidden = !encender; }
 const tabla = (cabeceras, filas, vacio) => filas.length ? `<table><tr>${cabeceras.map(c => `<th>${c}</th>`).join("")}</tr>${filas.join("")}</table>` : `<div class="empty">${vacio}</div>`;
 
 // ── Gráficas SVG: un solo eje, rejilla discreta y detalle al pasar el ratón ──
@@ -235,11 +259,11 @@ async function refrescar() {
   try {
     const e = await api("/api/estado"); ultimoEstado = e;
     const t = e.telemetria || {}, gpu = t.gpu || {}, inf = t.inference || {}, cargados = t.loaded_models || [], mod = (t.models || [])[0] || {};
-    const caido = !!e.error, activo = !!inf.active;
+    const apagado = !!e.error, activo = !!inf.active;
     $("url").textContent = e.xeiron_url;
-    $("estado").textContent = caido ? "Apagado" : activo ? (inf.active_phase === "prefill" ? "Leyendo prompt" : "Generando") : cargados.length ? "Listo" : "Sin modelo";
-    $("c-estado").className = "value " + (caido ? "bad" : activo ? "busy" : cargados.length ? "ok" : "");
-    aviso(caido ? "El servidor no responde: solo se muestran los datos de la GPU. " + e.error : "");
+    $("estado").textContent = apagado ? "Apagado" : activo ? (inf.active_phase === "prefill" ? "Leyendo prompt" : "Generando") : cargados.length ? "Listo" : "Sin modelo";
+    $("c-estado").className = "value " + (apagado ? "bad" : activo ? "busy" : cargados.length ? "ok" : "");
+    caido(apagado ? "El modelo está apagado: solo se muestran los datos de la tarjeta." : "", true); $("caido").title = e.error || "";
     $("modelo").textContent = cargados[0] || "—"; $("modelo").title = cargados[0] || "";
     $("modelo-sub").textContent = mod.variant ? `${mod.variant} · contexto ${corto(mod.ctx)}` : cargados.length ? "cargado" : "ninguno cargado";
     $("vram").innerHTML = `${fmt(gpu.vram_used_mb / 1024, 2)} <small>de ${fmt(gpu.vram_total_mb / 1024, 1)} GiB</small>`;
@@ -254,12 +278,12 @@ async function refrescar() {
     $("tokens-sub").textContent = `generados · ${corto(inf.total_prompt_tokens)} de prompt · ${fmt(inf.total_sessions)} peticiones`;
     const reus = inf.total_prompt_tokens ? 100 * inf.total_reused_tokens / inf.total_prompt_tokens : null;
     $("cache").innerHTML = `${fmt(reus)} <small>% reutilizado</small>`;
-    $("cache-sub").textContent = mod.prefix ? `${mod.prefix.reused_requests} de ${mod.prefix.requests} peticiones` : "solo con kv4";
+    $("cache-sub").textContent = mod.prefix ? [`${mod.prefix.reused_requests} de ${mod.prefix.requests} peticiones`, mod.chats && mod.chats.count && `${mod.chats.count} chats en RAM (${fmt(mod.chats.ram_mb / 1024, 1)} GB)`].filter(Boolean).join(" · ") : "sin datos";
     $("mtp").innerHTML = mod.mtp ? `${fmt(mod.mtp.tokens_per_cycle, 2)} <small>tok/ciclo</small>` : "—";
-    $("mtp-sub").textContent = mod.mtp ? `${corto(mod.mtp.accepted)} borradores aceptados` : "sin datos";
+    $("mtp-sub").textContent = [mod.mtp && `${corto(mod.mtp.accepted)} borradores aceptados`, mod.copy && `${corto(mod.copy.tokens)} tokens copiados`].filter(Boolean).join(" · ") || "sin datos";
     const enCola = t.queued ? Object.values(t.queued).reduce((a, b) => a + b, 0) : null;
     $("cola").textContent = fmt(enCola);
-    $("cola-sub").textContent = enCola === null ? (caido ? "sin datos" : "reinicia el servidor para verlo") : enCola ? "peticiones esperando turno" : "nadie esperando";
+    $("cola-sub").textContent = enCola === null ? (apagado ? "sin datos" : "reinicia el servidor para verlo") : enCola ? "peticiones esperando turno" : "nadie esperando";
     if (activo) {
       $("activa").textContent = `${inf.active_phase === "prefill" ? "prefill" : "generando"} · ${fmt(inf.active_elapsed_s, 1)} s`;
       const usado = (inf.active_prompt_tokens || 0) + (inf.active_tokens || 0);
@@ -273,7 +297,7 @@ async function refrescar() {
     lineas("g-temp", h, [{ k: "temp", color: "--s1", nombre: "Temperatura", u: "°C" }], 100);
     $("eventos").innerHTML = tabla(["Hora", "Acción", "Modelo", "Estado"], e.eventos.map(v => `<tr><td>${hora(v.t)}</td><td class="mono">${esc(v.accion)}</td><td>${esc(v.modelo)}</td><td><span class="tag ${v.ok ? "on" : "err"}">${v.ok ? "ok" : "error"}</span> ${esc(v.detalle)}</td></tr>`), "Sin eventos todavía.");
     $("act").textContent = "En vivo · " + new Date().toLocaleTimeString();
-  } catch (err) { aviso(err.message); $("act").textContent = "Desconectado · reintentando"; }
+  } catch { caido("El panel no responde. Si lo has cerrado, vuelve a abrir XEIRON.", false); $("act").textContent = "Desconectado · reintentando"; }
 }
 
 // ── Peticiones ──
@@ -297,7 +321,7 @@ async function agentes() {
   try {
     const lista = (await api("/api/agentes")).agentes;
     const clase = e => e === "terminado" ? "on" : e === "error" || e === "bloqueado" ? "err" : "av";
-    $("agentes").innerHTML = tabla(["Inicio", "Estado", "Paso", "Modo", "Tokens", "Tarea"],
+    $("agentes").innerHTML = tabla(["Empezó", "Estado", "Paso", "Modo", "Tokens", "Tarea"],
       lista.map(a => `<tr data-id="${esc(a.id)}" style="cursor:pointer"><td>${esc(a.inicio)}</td><td><span class="tag ${clase(a.estado)}">${esc(a.estado)}</span></td><td>${a.paso}/${a.max_pasos}</td><td>${esc(a.modo)}</td><td>${corto(a.tokens_entrada)} → ${corto(a.tokens_salida)}</td><td class="largo">${esc((a.tarea || "").slice(0, 160))}</td></tr>`), "El agente todavía no ha hecho ningún trabajo.");
     document.querySelectorAll("[data-id]").forEach(f => f.onclick = () => verAgente(f.dataset.id));
     if (agenteVisto && lista.some(a => a.id === agenteVisto && a.estado === "en_curso")) verAgente(agenteVisto);
@@ -336,9 +360,12 @@ let cargando = false, fichaDe = "";
 const accionModelo = (m, a, texto, nota = "") => `<button data-m="${esc(m)}" data-a="${a}" title="${esc(nota)}">${texto}</button>`;
 async function modelos() {
   try {
-    const lista = (await api("/api/modelos")).models || [];
+    const r = await api("/api/modelos"), lista = r.models || [];
+    if (r.fallo) throw new Error(r.fallo);
+    const busca = $("mo-buscar").value.trim().toLowerCase(), TIPOS = { llm: "texto", diffusion: "imagen", text_encoder: "codificador" };
+    const vistos = lista.filter(m => m.model_id.toLowerCase().includes(busca)).sort((a, b) => !!b.loaded - !!a.loaded);
     $("modelos").innerHTML = tabla(["Modelo", "Tipo", "Bits", "SQNR", "Tamaño", "Estado", ""],
-      lista.map(m => `<tr><td class="mono">${esc(m.model_id)}</td><td>${esc(m.type)}</td><td>${fmt(m.bits_per_weight, 1)}</td><td>${fmt(m.sqnr_db_avg, 1)} dB ${m.quality_certified ? "📋" : ""}</td><td>${fmt(m.file_size_gb, 2)} GB</td><td><span class="tag ${m.loaded ? "on" : ""}">${m.loaded ? "cargado" : "disponible"}</span></td><td>${m.type === "llm" ? accionModelo(m.model_id, "ficha", "Ajustes") + " " : ""}${m.loaded ? accionModelo(m.model_id, "descargar", "Quitar de la tarjeta") : m.type === "llm" ? accionModelo(m.model_id, "cargar", "Cargar", "Con los ajustes de su ficha") : ""}</td></tr>`), "No hay modelos .xeiron disponibles.");
+      vistos.map(m => `<tr><td><span class="mono">${esc(m.model_id)}</span>${m.ajustado ? ' <span class="tag">ajustado</span>' : ""}</td><td>${esc(TIPOS[m.type] || m.type)}</td><td>${fmt(m.bits_per_weight, 1)}</td><td>${fmt(m.sqnr_db_avg, 1)} dB ${m.quality_certified ? "📋" : ""}</td><td>${fmt(m.file_size_gb, 2)} GB</td><td><span class="tag ${m.loaded ? "on" : ""}">${m.loaded ? "cargado" : "disponible"}</span></td><td>${m.type === "llm" ? accionModelo(m.model_id, "ficha", "Ajustes") + " " : ""}${m.loaded ? accionModelo(m.model_id, "descargar", "Quitar de la tarjeta") : m.type === "llm" && !r.local ? accionModelo(m.model_id, "cargar", "Cargar", "Con los ajustes de su ficha") : ""}</td></tr>`), lista.length ? "Ningún modelo coincide." : "No hay modelos .xeiron disponibles.");
     document.querySelectorAll("#modelos [data-m]").forEach(b => b.onclick = () => b.dataset.a === "ficha" ? abrirFicha(b.dataset.m) : ordenModelo(b, b.dataset.a, { model_id: b.dataset.m }));
     await roles(lista.filter(m => m.type === "llm").map(m => m.model_id));
   } catch (err) { $("modelos").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
@@ -346,6 +373,11 @@ async function modelos() {
 async function ordenModelo(b, accion, cuerpo) {
   if (cargando) return; cargando = true; const antes = b.textContent; b.disabled = true; b.textContent = accion === "cargar" ? "Cargando…" : "…"; aviso("");
   try { const r = await api("/api/" + accion, cuerpo); if (r.avisos && r.avisos.length) aviso(r.avisos.join(" ")); } catch (x) {
+    if (accion === "cargar" && x.message.includes("otra versión de transformers") && confirm(`Para usar ${cuerpo.model_id} hay que reiniciar el servidor. Tarda alrededor de un minuto. ¿Seguir?`)) {
+      cargando = false; b.disabled = false; b.textContent = antes;
+      try { await api("/api/ia/servidor/parar", {}); await api("/api/ia/servidor/arrancar", { modelo: cuerpo.model_id }); aviso(`Reiniciando el servidor con ${cuerpo.model_id}.`); } catch (y) { aviso(y.message); }
+      return modelos();
+    }
     aviso(x.message);
     if (accion === "cargar" && !cuerpo.force && x.message.includes("No cabe") && confirm(x.message + "\n\n¿Cargarlo igualmente? Puede fallar o ir muy lento.")) { cargando = false; b.disabled = false; b.textContent = antes; return ordenModelo(b, accion, { ...cuerpo, force: true }); }
   }
@@ -355,11 +387,12 @@ async function ordenModelo(b, accion, cuerpo) {
 
 // Modelos ligero y pesado: cualquier cliente puede pedir "xeiron-light" o "xeiron-heavy" y el servidor cambia solo
 async function roles(ids) {
-  let r; try { r = await api("/api/ia/roles"); } catch { $("roles").hidden = true; return; }
+  let r; try { r = await api("/api/ia/roles"); } catch { r = {}; }
+  if (!r.elegidos) { $("roles").hidden = true; return; }
   $("roles").hidden = false;
   for (const rol of ["ligero", "pesado"]) {
     const sel = $("rol-" + rol), el = r.elegidos[rol] || "";
-    sel.innerHTML = `<option value="">Automático (${esc(r.en_uso[rol] || "ninguno cabe")})</option>` + ids.map(i => `<option${i === el ? " selected" : ""}>${esc(i)}</option>`).join("");
+    sel.innerHTML = `<option value="">Automático${rol in r.en_uso ? ` (${esc(r.en_uso[rol] || "ninguno cabe")})` : ""}</option>` + ids.map(i => `<option${i === el ? " selected" : ""}>${esc(i)}</option>`).join("");
     sel.onchange = async () => { try { await api("/api/ia/roles/guardar", { [rol]: sel.value }); aviso(""); } catch (x) { aviso(x.message); } await roles(ids); };
   }
 }
@@ -370,43 +403,64 @@ const CAMPOS_FICHA = [
   ["vision", "Visión", "Para enviar imágenes", [["off", "Apagada"], ["demanda", "Solo al usarla"], ["residente", "Siempre en la tarjeta"]]],
   ["borrador", "Borrador", "Acelera la respuesta a cambio de memoria", [["si", "Encendido"], ["no", "Apagado"]]],
   ["kv4", "Caché de contexto a 4 bits", "Cuatro veces más contexto en la misma memoria", [["si", "Encendida"], ["no", "Apagada"]]],
-  ["razonamiento", "Razonamiento", "Piensa antes de responder: más lento", [["si", "Encendido"], ["no", "Apagado"]]]];
+  ["cache_kv", "Tamaño de la caché de contexto", "Más pequeña = más contexto en la misma memoria", [["bf16", "Normal, 16 bits"], ["int8", "8 bits"], ["k8v4", "8 y 4 bits"], ["enr5", "5 bits, comprimida"], ["int4", "4 bits"], ["enr4", "4 bits, comprimida"]]],
+  ["borrador_k", "Palabras que adelanta el borrador", "Más no siempre es más rápido: 2 es lo medido", [[1, "1"], [2, "2"], [3, "3"]]]];
+// Se aplican al guardar, sin recargar, y solo si el programa que pregunta no indica los suyos
+const CAMPOS_RESPUESTA = [
+  ["razonamiento", "Razonamiento", "Piensa antes de responder: más lento", [["si", "Encendido"], ["no", "Apagado"]]],
+  ["esfuerzo", "Nivel de razonamiento", "Cuánto piensa cuando el razonamiento está encendido", [["medium", "Nivel medio"], ["high", "Nivel alto"], ["xhigh", "Nivel máximo"]]],
+  ["temperatura", "Temperatura", "0 = siempre la respuesta más probable; más alta, más variada", { min: 0, max: 2, step: 0.05 }],
+  ["top_p", "Top-p", "Descarta las palabras menos probables; 1 = ninguna", { min: 0.01, max: 1, step: 0.01 }],
+  ["max_tokens", "Longitud máxima de la respuesta", "En tokens", { min: 16, max: 262144, step: 1 }]];
 const NOMBRES_PERFIL = { auto: "Automático", rapido: "Rápido", contexto: "Contexto largo", imagenes: "Imágenes", calidad: "Calidad" };
 function pintarPlan(p) {
   const gb = x => fmt(x / 1024, 1), pct = p.presupuesto_mb ? Math.min(100, 100 * p.estimado_mb / p.presupuesto_mb) : 0;
-  $("ficha-plan").innerHTML = `<div><span class="tag ${p.cabe ? "on" : "err"}">${p.cabe ? "Cabe" : "No cabe"}</span> Se cargaría con ${fmt(p.ctx / 1024, 0)}K de contexto, visión ${p.vision === "off" ? "apagada" : p.vision === "demanda" ? "solo al usarla" : "residente"} y borrador ${p.borrador ? "encendido" : "apagado"}.</div>
+  $("ficha-plan").innerHTML = `<div><span class="tag ${p.cabe ? "on" : "err"}">${p.cabe ? "Cabe" : "No cabe"}</span> ${p.cabe ? "Se cargaría" : "Ni siquiera"} con ${fmt(p.ctx / 1024, 0)}K de contexto, visión ${p.vision === "off" ? "apagada" : p.vision === "demanda" ? "solo al usarla" : "residente"} y borrador ${p.borrador ? "encendido" : "apagado"}.${p.cache_kv ? ` Caché de contexto: ${esc(p.cache_kv)}.` : ""}</div>
     <div class="bar" style="height:10px;max-width:520px"><i style="width:${pct}%;background:var(${p.cabe ? "--s1" : "--bad"})"></i></div>
     <div class="small">Unos ${gb(p.estimado_mb)} GB${p.presupuesto_mb == null ? "" : ` de ${gb(p.presupuesto_mb)} GB utilizables ahora mismo`} (estimación).</div>${p.avisos.map(a => `<div class="small">${esc(a)}</div>`).join("")}`;
 }
 async function abrirFicha(id) {
   let f; try { f = await api("/api/ia/ficha?model_id=" + encodeURIComponent(id)); } catch (x) { aviso(x.message); return; }
-  const nueva = fichaDe !== id; fichaDe = id; $("ficha").hidden = false; $("ficha-titulo").textContent = "Ajustes de " + id;
+  const nueva = fichaDe !== id; fichaDe = id; soloFicha(true); $("ficha-titulo").textContent = "Ajustes de " + id;
   const base = f.perfiles[f.perfil] || {};
-  const visibles = CAMPOS_FICHA.filter(([k]) => (k !== "vision" || f.admite.vision) && (k !== "borrador" || f.admite.borrador) && (k !== "kv4" || f.admite.kv4));
-  $("ficha-perfil").innerHTML = Object.keys(f.perfiles).map(p => `<option value="${esc(p)}"${p === f.perfil ? " selected" : ""}>${esc(NOMBRES_PERFIL[p] || p)}</option>`).join("");
-  $("ficha-campos").innerHTML = visibles.map(([k, nombre, nota, ops]) => {
-    const v = f.ajustes[k], hereda = base[k] ?? f.servidor[k], op = ops.filter(([x]) => k !== "ctx" || x <= f.admite.ctx_max);
+  const admitidos = campos => campos.filter(([k]) => !["vision", "borrador", "kv4", "borrador_k", "esfuerzo", "cache_kv"].includes(k) || (Array.isArray(f.admite[k]) ? f.admite[k].length : f.admite[k]));
+  $("ficha-perfil").innerHTML = Object.keys(f.perfiles).filter(p => p !== "imagenes" || f.admite.vision || p === f.perfil).map(p => `<option value="${esc(p)}"${p === f.perfil ? " selected" : ""}>${esc(NOMBRES_PERFIL[p] || p)}</option>`).join("");
+  const fila = ([k, nombre, nota, ops]) => {
+    const v = f.ajustes[k], hereda = base[k] ?? f.servidor[k], propio = (f.defecto || {})[k]; nota = (f.consejos || {})[k] || nota;
+    if (!Array.isArray(ops)) return `<label class="campo-ficha"><b>${nombre}</b><input type="number" data-k="${k}" min="${ops.min}" max="${ops.max}" step="${ops.step}" value="${esc(v ?? "")}" placeholder="Automático (${esc(hereda ?? propio ?? "")})"><span class="small">${nota}</span></label>`;
+    const op = ops.filter(([x]) => k === "ctx" ? x <= f.admite.ctx_max : k === "cache_kv" ? f.admite.cache_kv.includes(x) : true);
     if (v != null && v !== "auto" && !op.some(([x]) => String(x) === String(v))) op.push([v, v]);
-    const defecto = hereda == null ? "Automático" : `Según ${base[k] != null ? "el perfil" : "el servidor"} (${(ops.find(([x]) => String(x) === String(hereda)) || [0, hereda])[1]})`;
+    const texto = x => (ops.find(([y]) => String(y) === String(x)) || [0, x])[1];
+    const defecto = hereda == null ? "Automático" + (propio == null ? "" : ` (${texto(propio)})`) : `Según ${base[k] != null ? "el perfil" : "los ajustes generales"} (${texto(hereda)})`;
     return `<label class="campo-ficha"><b>${nombre}</b><select data-k="${k}"><option value="">${esc(defecto)}</option>${hereda == null ? "" : `<option value="auto"${v === "auto" ? " selected" : ""}>Automático</option>`}${op.map(([x, t]) => `<option value="${esc(x)}"${String(x) === String(v) ? " selected" : ""}>${esc(t)}</option>`).join("")}</select><span class="small">${nota}</span></label>`;
-  }).join("");
+  };
+  $("ficha-campos").innerHTML = `<h3 class="grupo-ficha">Al cargar</h3>${admitidos(CAMPOS_FICHA).map(fila).join("")}<h3 class="grupo-ficha">Al responder</h3><div class="small">Se aplican al guardar, sin recargar el modelo. Si el programa que pregunta indica los suyos, valen los del programa.</div>${admitidos(CAMPOS_RESPUESTA).map(fila).join("")}`;
   const c = f.cargado;
   $("ficha-cargado").textContent = c ? `Cargado ahora: ${fmt(c.ctx / 1024, 0)}K, visión ${c.vision}, ${c.variant}, ${fmt(c.vram_mb / 1024, 1)} GB en uso.${c.al_dia ? "" : " Hay cambios sin aplicar."}` : "";
-  $("ficha-cargar").textContent = c ? "Guardar y recargar" : "Guardar y cargar";
+  $("ficha-cargar").textContent = c ? "Guardar y recargar" : "Guardar y cargar"; $("ficha-cargar").hidden = !!f.apagado;
+  if (f.apagado) $("ficha-cargado").textContent = "El servidor está apagado: lo que guardes se aplicará cuando cargues este modelo.";
   $("ficha-borrar").hidden = !(f.perfil in f.mis_perfiles);
   pintarPlan(f.plan);
-  const ajustes = () => Object.fromEntries([...document.querySelectorAll("#ficha-campos select")].filter(s => s.value).map(s => [s.dataset.k, s.dataset.k === "ctx" && s.value !== "auto" ? +s.value : s.value]));
+  const mandos = () => [...document.querySelectorAll("#ficha-campos [data-k]")];
+  const ajustes = () => {
+    const mal = mandos().find(s => !s.checkValidity()); if (mal) { mal.reportValidity(); throw new Error("Hay un valor que no vale."); }
+    return Object.fromEntries(mandos().filter(s => s.value).map(s => [s.dataset.k, s.value !== "auto" && (s.type === "number" || ["ctx", "borrador_k"].includes(s.dataset.k)) ? +s.value : s.value]));
+  };
   const guardar = extra => api("/api/ia/ficha/guardar", { model_id: id, perfil: $("ficha-perfil").value, ajustes: ajustes(), ...extra });
   const orden = fn => async ev => { try { aviso(""); await fn(ev); } catch (x) { aviso(x.message); } };
-  document.querySelectorAll("#ficha-campos select").forEach(s => s.onchange = orden(async () => pintarPlan(await api("/api/ia/ficha/plan", { model_id: id, perfil: "auto", ajustes: { ...base, ...ajustes() } }))));
+  mandos().filter(s => CAMPOS_FICHA.some(([k]) => k === s.dataset.k)).forEach(s => s.onchange = orden(async () => pintarPlan(await api("/api/ia/ficha/plan", { model_id: id, perfil: "auto", ajustes: { ...base, ...ajustes() } }))));
   $("ficha-perfil").onchange = orden(async () => { await guardar({ ajustes: {} }); await abrirFicha(id); });
-  $("ficha-guardar").onclick = orden(async () => { await guardar(); await abrirFicha(id); });
+  $("ficha-guardar").onclick = orden(async () => { await guardar(); await abrirFicha(id); $("ficha-hecho").textContent = "Guardado."; });
   $("ficha-cargar").onclick = orden(async ev => { await guardar(); await ordenModelo(ev.target, "cargar", { model_id: id }); });
   $("ficha-nuevo").onclick = orden(async () => { const n = $("ficha-nombre").value.trim(); if (!n) throw new Error("Escribe un nombre para el perfil."); await guardar({ guardar_como: n, perfil: undefined }); $("ficha-nombre").value = ""; await abrirFicha(id); });
   $("ficha-borrar").onclick = orden(async () => { await api("/api/ia/ficha/guardar", { model_id: id, borrar_perfil: f.perfil }); await abrirFicha(id); });
-  if (nueva) $("ficha").scrollIntoView({ block: "nearest" });
+  $("ficha-hecho").textContent = "";
+  if (nueva) scrollTo(0, 0);
 }
-$("ficha-cerrar").onclick = () => { fichaDe = ""; $("ficha").hidden = true; };
+// Con un modelo abierto se esconde lo demás: así sus opciones no quedan debajo de una lista larga
+function soloFicha(si) { document.querySelectorAll("#v-modelos > section").forEach(s => s.classList.toggle("tapado", si ? s.id !== "ficha" : false)); $("ficha").hidden = !si; }
+$("ficha-cerrar").onclick = () => { fichaDe = ""; soloFicha(false); modelos(); };
+$("mo-buscar").oninput = modelos;
 $("recargar").onclick = modelos;
 
 // ── Registros ──
@@ -418,20 +472,11 @@ async function registros() {
   } catch (err) { $("logs").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
 }
 
-// ── Configuración del arranque automático ──
-async function configuracion(cambios) {
-  try {
-    const c = await api("/api/config", cambios);
-    for (const k of ["activar", "navegador"]) { const el = $("cfg-" + k); el.checked = c[k]; el.disabled = c.fijadas_por_entorno.includes(k); }
-    $("cfg-nota").textContent = c.fijadas_por_entorno.length ? "fijado en el .bat" : cambios ? "guardado" : "";
-  } catch (err) { $("cfg-nota").textContent = err.message; }
-}
-for (const k of ["activar", "navegador"]) $("cfg-" + k).onchange = ev => configuracion({ [k]: ev.target.checked });
-
 // ── Pestañas y refresco: solo se pide lo de la vista abierta ──
 const CARGADORES = { resumen: refrescar, peticiones, agentes, modelos: () => cargando || modelos(), registros };
 let vista = location.hash.slice(1) in CARGADORES ? location.hash.slice(1) : "resumen";
 function abrir(v) {
+  if (v !== vista) scrollTo(0, 0);
   vista = v; location.hash = v;
   document.querySelectorAll(".vista").forEach(d => d.hidden = d.id !== "v-" + v);
   document.querySelectorAll("#pestanas button").forEach(b => b.setAttribute("aria-selected", b.dataset.v === v));
@@ -442,6 +487,7 @@ addEventListener("hashchange", () => { const v = location.hash.slice(1); if (v !
 let vuelta = 0;
 const RITMO = { modelos: 6, registros: 6 };      // cada cuántas vueltas de 2 s se refresca cada vista
 async function bucle() {
+  if (cerrado) return;
   vuelta++;
   await refrescar();
   if (vista !== "resumen" && vuelta % (RITMO[vista] || 2) === 0) await CARGADORES[vista]();
@@ -450,10 +496,11 @@ async function bucle() {
 const pedidaAlAbrir = location.hash.slice(1);   // las pestañas de panel_ia.js aún no existen
 $("idioma").value = IDIOMA.actual;
 $("idioma").onchange = ev => { IDIOMA.poner(ev.target.value); CARGADORES[vista](); };   // los números se repintan en su formato
-configuracion(); abrir(vista); bucle();
+abrir(vista); bucle();
 </script>
 <script src="/panel_ia.js"></script>
 <script src="/panel_modelos.js"></script>
+<script src="/panel_inicio.js"></script>
 <script src="/panel_monitor.js"></script>
 </body>
 </html>

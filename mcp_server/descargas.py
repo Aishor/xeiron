@@ -40,6 +40,8 @@ _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
 _FICHERO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.xeiron")
 _SHA = re.compile(r"[0-9a-f]{64}")
 _TROZO, _INTENTOS, _ESPERA_S, _CADUCA_S = 2 ** 20, 6, 3.0, 600.0
+_CABECERA = 65536
+_CAPACIDADES = re.compile(rb'"required_features"\s*:\s*\[([^\]]*)\]')
 _CERROJO = threading.RLock()
 _lista: dict = {"t": 0.0, "repos": []}
 _actual: dict = {}
@@ -47,6 +49,10 @@ _parar = threading.Event()
 
 
 class ErrorDescarga(ValueError):
+    pass
+
+
+class _MotorAntiguo(ErrorDescarga):
     pass
 
 
@@ -98,11 +104,10 @@ def publicados(refrescar: bool = False) -> list:
 
 # ── ¿Cabe en la tarjeta? ───────────────────────────────────────────────────
 
-def _perfiles():
-    """El mismo cálculo que usa el servidor. Se carga suelto porque su paquete trae torch, que el panel no necesita."""
-    nombre = "_xeiron_perfiles_panel"
+def _suelto(nombre: str, *ruta: str):
+    """Un módulo del motor sin su paquete, que trae torch y el panel no lo necesita."""
     if nombre not in sys.modules:
-        spec = importlib.util.spec_from_file_location(nombre, RAIZ / "nucleo" / "transformer" / "server" / "perfiles.py")
+        spec = importlib.util.spec_from_file_location(nombre, RAIZ.joinpath("nucleo", *ruta))
         modulo = importlib.util.module_from_spec(spec)
         sys.modules[nombre] = modulo
         try:
@@ -111,6 +116,18 @@ def _perfiles():
             del sys.modules[nombre]
             raise
     return sys.modules[nombre]
+
+
+def _perfiles():
+    """El mismo cálculo que usa el servidor."""
+    return _suelto("_xeiron_perfiles_panel", "transformer", "server", "perfiles.py")
+
+
+def _le_falta(cabecera: bytes) -> list:
+    """Capacidades que pide el .xeiron y este motor no tiene. Van al principio del fichero: basta con el primer trozo."""
+    m = _CAPACIDADES.search(cabecera[:_CABECERA])
+    pide = {c.decode() for c in re.findall(rb'"([a-z0-9_]{1,40})"', m[1])} if m else set()
+    return sorted(pide - _suelto("_xeiron_formato_panel", "common", "xeiron_formato.py").CARACTERISTICAS_SOPORTADAS) if pide else []
 
 
 def cabida(tipo: str, nombre: str, nbytes: int, vram_mb: float | None) -> dict:
@@ -261,8 +278,17 @@ def _poner(**campos) -> None:
 def _trabajo(url: str, destino: Path, f: dict, al_terminar) -> None:
     parcial = _parcial(destino, f["sha256"])
     marcas = [(time.time(), _tam(parcial))]
+    revisado = False
 
     def avisa(n):
+        nonlocal revisado
+        if not revisado and n >= min(_CABECERA, f["bytes"]):
+            revisado = True
+            with open(parcial, "rb") as p:
+                falta = _le_falta(p.read(_CABECERA))
+            if falta:                            # mejor ahora que después de bajar 14 GB
+                raise _MotorAntiguo(f"este modelo necesita una versión más nueva de XEIRON (le falta: {', '.join(falta)}): "
+                                    "actualiza XEIRON y vuelve a descargarlo")
         ahora = time.time()
         if ahora - marcas[-1][0] >= 1.0:
             marcas.append((ahora, n))
@@ -295,6 +321,8 @@ def _trabajo(url: str, destino: Path, f: dict, al_terminar) -> None:
     except _Cancelada:
         _poner(fase="pausada", en_curso=False, hecho=_tam(parcial), bytes_s=0.0)
     except Exception as e:
+        if isinstance(e, _MotorAntiguo):
+            parcial.unlink(missing_ok=True)
         _poner(fase="error", en_curso=False, error=str(e), hecho=_tam(parcial), bytes_s=0.0)
 
 

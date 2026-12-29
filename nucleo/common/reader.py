@@ -18,7 +18,9 @@ destino (antes: read -> bytes -> bytearray -> tensor -> GPU, dos copias de mas).
 """
 
 from __future__ import annotations
+import base64
 import os
+import re
 import json
 import mmap
 import hashlib
@@ -28,6 +30,20 @@ import torch
 
 from nucleo.common.xeiron_formato import (leer_cabecera, required_features, CARACTERISTICAS_SOPORTADAS,
                                          CLAVE_PUBLICA_OFICIAL)
+
+
+_CEROS_CENTRO: Dict[str, torch.Tensor] = {}
+
+
+def ceros_centro(n: int, device) -> torch.Tensor:
+    """Centros de las matrices "_sc" (sin centro): el fichero no los guarda y todas comparten el mismo bloque de ceros (4 MB), asi que los
+    kernels que suman el centro siguen valiendo sin cambios ni VRAM extra."""
+    d = torch.device(device)
+    clave = str(torch.device("cuda", torch.cuda.current_device()) if d.type == "cuda" and d.index is None else d)
+    t = _CEROS_CENTRO.get(clave)
+    if t is None or t.numel() < n:
+        t = _CEROS_CENTRO[clave] = torch.zeros(max(n, 1 << 21), dtype=torch.float16, device=d)
+    return t[:n]
 
 
 class TensorEntryDescriptor:
@@ -249,9 +265,16 @@ class XeironReader:
                     if (entry.len_radii > 0 and not es_anillos) else None)
         sub_scales = self._tensor(p, entry.len_radii, torch.uint8, device) if es_anillos else None
         p += entry.len_radii
-        centers = self._tensor(p, entry.len_centers, torch.float16, device)
+        centers = (ceros_centro(entry.len_gravity // 2, device) if "_sc_" in entry.quant_fmt
+                   else self._tensor(p, entry.len_centers, torch.float16, device))
         p += entry.len_centers
         gravity = self._tensor(p, entry.len_gravity, torch.float16, device)
+
+        tabla_enr = None
+        if "_enr" in entry.quant_fmt:
+            # Polar con enrejado: la escala de la tabla int8 pasa a gravity y la tabla queda normalizada (127 = 1), como en el resto del motor.
+            tabla_enr, escala = self._tabla_enrejado(entry, device)
+            gravity.mul_(127.0 * escala)       # en el sitio: las copias temporales dejaban 76 MiB de huecos en el asignador (Muse 30B)
 
         act_scale = None
         if entry.act_scale_offset is not None and entry.act_scale_len > 0:
@@ -264,7 +287,21 @@ class XeironReader:
             "centers": centers,
             "gravity": gravity,
             "act_scale": act_scale,
+            "tabla_enr": tabla_enr,
         }
+
+    def _tabla_enrejado(self, entry: "TensorEntryDescriptor", device: str):
+        """(puntos int8 [2^L, 2], escala) del bloque "enrejado" del TOC para los bits y la L de `entry`. Una copia por dispositivo."""
+        L = int(re.search(r"_enr(\d+)", entry.quant_fmt).group(1))
+        clave = (entry.bits, L, str(device))
+        cache = self.__dict__.setdefault("_tablas_enr", {})
+        if clave not in cache:
+            t = self._toc["enrejado"][str(entry.bits)]
+            puntos = torch.frombuffer(bytearray(base64.b64decode(t["puntos_int8_base64"])), dtype=torch.int8)
+            if t["L"] != L or puntos.numel() != 2 << L:
+                raise ValueError(f"tabla del enrejado de {entry.bits}b: se esperaba L={L}")
+            cache[clave] = (puntos.view(-1, 2).to(device), float(t["escala"]))
+        return cache[clave]
 
     def close(self):
         mm = getattr(self, "_mm", None)

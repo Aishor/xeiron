@@ -22,9 +22,15 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-AJUSTES = ("ctx", "vision", "borrador", "kv4", "razonamiento")
+DE_CARGA = ("ctx", "vision", "borrador", "borrador_k", "kv4", "cache_kv")              # cambiarlos obliga a recargar el modelo
+# Se aplican al momento, y solo si quien pregunta no indica los suyos
+DE_RESPUESTA = ("razonamiento", "esfuerzo", "temperatura", "top_p", "max_tokens")
+AJUSTES = DE_CARGA + DE_RESPUESTA
 _VALIDOS = {"vision": ("off", "demanda", "residente"), "borrador": ("si", "no"), "kv4": ("si", "no"),
-            "razonamiento": ("si", "no")}
+            "cache_kv": ("bf16", "int8", "fp8", "k8v4", "int4", "enr5", "enr4"),
+            "razonamiento": ("si", "no"), "esfuerzo": ("low", "medium", "high", "xhigh")}
+_NUMEROS = {"ctx": (int, 512, 4194304), "borrador_k": (int, 1, 3), "temperatura": (float, 0.0, 2.0), "top_p": (float, 0.01, 1.0),
+            "max_tokens": (int, 16, 262144)}
 
 PERFILES_BASE: Dict[str, Dict[str, Any]] = {
     "auto": {},
@@ -58,19 +64,25 @@ def limpiar(ajustes: Optional[dict], con_auto: bool = False) -> Dict[str, Any]:
             if v == "auto" and con_auto:
                 res[k] = v
             continue
-        if k == "ctx":
+        if k in _NUMEROS:
+            tipo, minimo, maximo = _NUMEROS[k]
             try:
-                v = int(v)
-            except (TypeError, ValueError):
-                raise ValueError(f"ctx '{v}' no es un número") from None
-            if v < 512:
-                raise ValueError("ctx mínimo: 512")
+                v = tipo(v)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError(f"{k} '{v}' no es un número") from None
+            if not minimo <= v <= maximo:                        # así también se rechaza NaN
+                raise ValueError(f"{k}: entre {minimo} y {maximo}")
         else:
             v = {True: "si", False: "no"}.get(v, v) if isinstance(v, bool) else v
             if v not in _VALIDOS[k]:
                 raise ValueError(f"{k} '{v}' no válido ({' | '.join(_VALIDOS[k])} | auto)")
         res[k] = v
     return res
+
+
+def de_carga(ajustes: dict) -> Dict[str, Any]:
+    """Solo lo que obliga a recargar si cambia."""
+    return {k: v for k, v in ajustes.items() if k in DE_CARGA}
 
 
 def de_peticion(variante: Optional[str] = None, vision: Optional[str] = None, ctx: Optional[int] = None) -> Dict[str, Any]:
@@ -88,10 +100,12 @@ def de_peticion(variante: Optional[str] = None, vision: Optional[str] = None, ct
     return limpiar(res)
 
 
-def del_servidor(config) -> Dict[str, Any]:
+def del_servidor(config, entorno=None) -> Dict[str, Any]:
     """Lo configurado en el servidor (variable de entorno, argumento o valor distinto del de fábrica); "auto" = nada."""
+    entorno = os.environ if entorno is None else entorno
+
     def fijada(var):
-        return os.environ.get(var, "").lower() not in ("", "auto")
+        return entorno.get(var, "").lower() not in ("", "auto")
     res: Dict[str, Any] = {}
     if config.variante != "normal" or fijada("XEIRON_VARIANT"):
         res.update(de_peticion(variante=config.variante))
@@ -99,6 +113,9 @@ def del_servidor(config) -> Dict[str, Any]:
         res["vision"] = config.vision
     if config.ctx or config.max_seq_len != 4096:
         res["ctx"] = config.ctx or config.max_seq_len
+    kv = entorno.get("XEIRON_KV_DTYPE", "").lower()
+    if kv in _VALIDOS["cache_kv"]:
+        res["cache_kv"] = kv
     return res
 
 
@@ -133,6 +150,10 @@ class Fichas:
     def ficha(self, model_id: str) -> dict:
         f = self._leer().get("modelos", {}).get(model_id, {})
         return {"perfil": f.get("perfil", "auto"), "ajustes": f.get("ajustes", {}), "mis_perfiles": f.get("mis_perfiles", {})}
+
+    def ajustados(self) -> set:
+        """Modelos con algo cambiado por el usuario."""
+        return {i for i, f in self._leer().get("modelos", {}).items() if f.get("ajustes") or f.get("perfil", "auto") != "auto"}
 
     def perfiles(self, model_id: str) -> Dict[str, dict]:
         return {**PERFILES_BASE, **self.ficha(model_id)["mis_perfiles"]}
@@ -198,6 +219,8 @@ class Fichas:
 
 # ─────────────────────────── memoria ───────────────────────────
 
+MARGEN_BORRADOR_MB = 128.0               # además de la reserva, con borrador y más de 32K
+MARGEN_BORRADOR_AUTO_MB = 512.0          # si el contexto lo elige el servidor: A3-L a 100K con borrador y enr5 está sin medir
 BASE_MB = 1400.0                         # contexto CUDA, grafos, tampones y prefill
 
 
@@ -213,9 +236,17 @@ class Capacidades:
     borrador_mb: float = 1150.0
     por_turnos: bool = False             # la visión a demanda codifica en la memoria del borrador (prestamo_vram.py)
     kv4: bool = False                    # el decodificador admite KV a 4 bits
+    kv_tipos: tuple = ()                 # formatos que admite la caché de contexto (Muse); vacío = no se elige
+    kv_global_token: float = 0.0         # parte de kv_bytes_token que cambia con el formato (las capas globales)
+    kv_auto: str = "bf16"                # el que usa el motor con borrador si no se fija otro
+    kv_con_borrador: bool = True         # False = motor antiguo: el borrador solo lee bf16
     ctx_max: int = ESCALONES_CTX[-1]
+    ctx_auto: int = ESCALONES_CTX[-1]    # lo más que se elige solo; a mano se puede pedir más
     calibrado: bool = False              # medido en una tarjeta real: se puede negar una carga; si no, solo avisar
     base_mb: float = BASE_MB
+    borrador_k: bool = False             # se puede elegir cuántos tokens adelanta el borrador (capa MTP)
+    razona: bool = False                 # hecho para razonar siempre (Cascade-3)
+    esfuerzo: bool = False               # el razonamiento tiene niveles (Muse)
     arquitectura: str = ""               # model_type del config.json: para saber si este entorno sabe abrirlo
 
 
@@ -229,16 +260,26 @@ class Plan:
     presupuesto_mb: float
     cabe: bool
     avisos: List[str] = field(default_factory=list)
+    cache_kv: str = ""                   # formato de la caché de contexto, si se puede elegir
     reducido: bool = False               # se soltó algo que pedía el servidor porque no cabía
 
     def a_dict(self) -> dict:
-        return {"ctx": self.ctx, "vision": self.vision, "borrador": self.borrador, "kv4": self.kv4,
+        return {"ctx": self.ctx, "vision": self.vision, "borrador": self.borrador, "kv4": self.kv4, "cache_kv": self.cache_kv,
                 "estimado_mb": round(self.estimado_mb), "presupuesto_mb": round(self.presupuesto_mb) if self.presupuesto_mb != float("inf") else None,
                 "cabe": self.cabe, "avisos": self.avisos}
 
 
-def estimar_mb(cap: Capacidades, ctx: int, vision: str, borrador: bool, kv4: bool) -> float:
-    mb = cap.pesos_mb + cap.base_mb + ctx * cap.kv_bytes_token / (4 if kv4 else 1) / 2**20
+# Memoria de cada formato frente a bf16 (medido; ver decode_dflash_muse.py)
+FACTOR_KV = {"bf16": 1.0, "int8": 0.52, "fp8": 0.52, "k8v4": 0.41, "int4": 0.27, "enr5": 0.328, "enr4": 0.266}
+
+
+def formato_kv(cap: Capacidades, borrador: bool, pedido: Optional[str] = None) -> str:
+    return "" if not cap.kv_tipos else pedido or (cap.kv_auto if borrador else "bf16")
+
+
+def estimar_mb(cap: Capacidades, ctx: int, vision: str, borrador: bool, kv4: bool, cache_kv: Optional[str] = None) -> float:
+    por_token = cap.kv_bytes_token - cap.kv_global_token * (1.0 - FACTOR_KV[formato_kv(cap, borrador, cache_kv) or "bf16"])
+    mb = cap.pesos_mb + cap.base_mb + ctx * por_token / (4 if kv4 else 1) / 2**20
     if vision == "demanda":
         prestado = cap.borrador_mb if borrador and cap.por_turnos else 0.0
         mb += max(0.0, 0.92 * cap.vision_mb - prestado)
@@ -254,7 +295,8 @@ def planificar(cap: Capacidades, pedido: Dict[str, Any], libre_mb: Optional[floa
     blandos = getattr(pedido, "blandos", frozenset())
     # pedir "por defecto" algo que este modelo no lleva no merece aviso
     actual = {k: v for k, v in pedido.items() if k not in blandos or not (
-        (k == "vision" and not cap.vision) or (k == "borrador" and not cap.borrador) or (k == "kv4" and not cap.kv4))}
+        (k == "vision" and not cap.vision) or (k == "borrador" and not cap.borrador) or (k == "kv4" and not cap.kv4) or
+        (k == "cache_kv" and pedido[k] not in cap.kv_tipos))}
     recortado = actual.get("ctx", 0) > cap.ctx_max
     if recortado:
         actual["ctx"] = cap.ctx_max
@@ -294,27 +336,49 @@ def _planificar(cap: Capacidades, pedido: Dict[str, Any], libre_mb: Optional[flo
     if not cap.kv4 and True in kv4s:
         avisos.append("La cache KV a 4 bits solo está validada en Qwen3.8-27B: se usa la normal.")
         kv4s = [False]
+    ckv = pedido.get("cache_kv")
+    if ckv and ckv not in cap.kv_tipos:
+        avisos.append(f"Este modelo no admite aquí la caché «{ckv}»: se usa la automática." if cap.kv_tipos else "Este modelo no permite elegir el formato de la caché.")
+        ckv = None
+    if ckv and ckv != "bf16" and not cap.kv_con_borrador and True in borradores:
+        if pedido.get("borrador") == "si":
+            avisos.append("Con esta versión del motor, el borrador solo funciona con la caché normal: se carga sin borrador.")
+        borradores = [False]
+
+    def coste(c, v, b, k):
+        return estimar_mb(cap, c, v, b, k, ckv)
+
+    def plan(c, v, b, k, cabe):
+        return Plan(c, v, b, k, coste(c, v, b, k), presupuesto, cabe, avisos, formato_kv(cap, b, ckv))
 
     fijo = "ctx" in pedido
-    ctxs = [pedido["ctx"]] if fijo else [c for c in ESCALONES_CTX if c <= cap.ctx_max] or [cap.ctx_max]
+    ctxs = [pedido["ctx"]] if fijo else [c for c in ESCALONES_CTX if c <= min(cap.ctx_max, cap.ctx_auto)] or [min(cap.ctx_max, cap.ctx_auto)]
     combos = [(v, b, k) for v in visiones for b in borradores for k in kv4s]
 
+    def aprieta(b, c):
+        # Muse A3-L con borrador y 64K llenos se quedó sin memoria con 247 MiB de margen (2026-12-26); a 32K cabe
+        return b and c > 32768
+
+    margen = MARGEN_BORRADOR_MB if fijo else MARGEN_BORRADOR_AUTO_MB
+
     def mayor(v, b, k):
-        return next((c for c in reversed(ctxs) if estimar_mb(cap, c, v, b, k) <= presupuesto), 0)
+        return next((c for c in reversed(ctxs) if coste(c, v, b, k) + (margen if aprieta(b, c) else 0.0) <= presupuesto), 0)
 
     for minimo in ([0] if fijo else [32768, 16384, 8192, 0]):
         for v, b, k in combos:
             c = mayor(v, b, k)
             if c and c >= minimo:
-                return Plan(c, v, b, k, estimar_mb(cap, c, v, b, k), presupuesto, True, avisos)
+                return plan(c, v, b, k, True)
 
-    v, b, k = min(combos, key=lambda x: estimar_mb(cap, ctxs[0], *x))
-    est = estimar_mb(cap, ctxs[0], v, b, k)
-    if libre_mb is not None and est <= libre_mb - 100:                      # entra, pero comiéndose el margen: se respeta lo pedido y se avisa
+    v, b, k = min(combos, key=lambda x: coste(ctxs[0], *x))
+    est = coste(ctxs[0], v, b, k)
+    if libre_mb is not None and est <= libre_mb - 100 and not aprieta(b, ctxs[0]):                      # entra, pero comiéndose el margen: se respeta lo pedido y se avisa
         avisos.append("Va muy justo de memoria: si otro programa usa la tarjeta, puede ir muy lento.")
-        return Plan(ctxs[0], v, b, k, est, presupuesto, True, avisos)
-    avisos.append(f"No cabe: hacen falta ~{est / 1024:.1f} GB y hay {max(0.0, presupuesto) / 1024:.1f} GB utilizables.")
-    return Plan(ctxs[0], v, b, k, est, presupuesto, False, avisos)
+        return plan(ctxs[0], v, b, k, True)
+    if aprieta(b, ctxs[0]) and est <= presupuesto + MARGEN_BORRADOR_MB:
+        avisos.append("Con borrador y más de 32K hace falta más margen: al leer un texto largo se queda sin memoria.")
+    avisos.append(f"No cabe: hacen falta ~{(est + (MARGEN_BORRADOR_MB if aprieta(b, ctxs[0]) else 0.0)) / 1024:.1f} GB y hay {max(0.0, presupuesto) / 1024:.1f} GB utilizables.")
+    return plan(ctxs[0], v, b, k, False)
 
 
 def alternativa(cap: Capacidades, libre_mb: Optional[float], reserva_mb: float = 256.0) -> str:
@@ -323,6 +387,21 @@ def alternativa(cap: Capacidades, libre_mb: Optional[float], reserva_mb: float =
     if not p.cabe:
         return "Ni en automático cabe: cierra programas que usen la tarjeta o elige un modelo de menos bits."
     return (f"En automático cabe con contexto {p.ctx}, visión {p.vision}, borrador {'sí' if p.borrador else 'no'}.")
+
+
+# Cascade-3, medido el 2026-12-28: con 0,6 entró en bucle en 2 de 18 encargos (con 1,0, en 0 de 24) y gasta ~3.400 tokens de media razonando
+CONSEJOS_RAZONA = {"razonamiento": "Déjalo encendido: sin razonar, este modelo se inventa resultados en vez de usar las herramientas",
+                   "temperatura": "Recomendada: 1. Con valores bajos puede entrar en bucle",
+                   "max_tokens": "En tokens, contando lo que razona. Con menos de 12000 la respuesta puede quedar cortada o vacía"}
+
+
+def describir(fichas: Fichas, model_id: str, cap: Capacidades, servidor: dict, ajustes: dict, plan: Plan, defecto: dict) -> dict:
+    """Todo lo que necesita la página de un modelo. Lo usan el servidor y el panel cuando el servidor está apagado."""
+    return {"model_id": model_id, **fichas.ficha(model_id), "perfiles": fichas.perfiles(model_id), "efectivos": ajustes,
+            "servidor": servidor, "defecto": defecto, "consejos": CONSEJOS_RAZONA if cap.razona else {},
+            "admite": {"vision": cap.vision, "borrador": cap.borrador, "kv4": cap.kv4, "borrador_k": cap.borrador and cap.borrador_k,
+                       "esfuerzo": cap.esfuerzo, "cache_kv": [t for t in cap.kv_tipos if t != "fp8"], "ctx_max": cap.ctx_max},
+            "calibrado": cap.calibrado, "plan": plan.a_dict(), "cargado": None}
 
 
 def variante_de(borrador: bool, kv4: bool, muse: bool) -> str:
@@ -342,10 +421,26 @@ def borrador_aparte(xeiron_path) -> Optional[str]:
     return ruta if ruta and Path(ruta).is_file() else None
 
 
+def motor_con_enrejado() -> bool:
+    """¿Trae este código la caché enr4/enr5 (motor 1.1)? Con ella el borrador de Muse admite todos los formatos."""
+    return (Path(__file__).resolve().parent.parent / "Code_Cpp" / "kv_enr.py").is_file()
+
+
+def tarjeta_rtx30() -> bool:
+    """RTX 30 o posterior: lo que pide la caché enr4/enr5. Con NVML, para no necesitar torch."""
+    try:
+        import pynvml
+        pynvml.nvmlInit()
+        return pynvml.nvmlDeviceGetCudaComputeCapability(pynvml.nvmlDeviceGetHandleByIndex(0))[0] >= 8
+    except Exception:                                                # sin pynvml o sin tarjeta NVIDIA
+        return False
+
+
 def capacidades(info, tensores: dict, config_json: Optional[dict] = None) -> Capacidades:
     """info: ModelInfo; tensores: tabla del TOC del .xeiron; config_json: config.json embebido."""
     nombre = info.model_id.lower()
     muse, es_27b = "muse" in nombre, "qwen3.8-27b" in nombre
+    cascade = (getattr(info, "arch_metadata", None) or {}).get("motor") == "cascade3"
     grupos = {"texto": 0.0, "embed": 0.0, "visual": 0.0, "dflash": 0.0, "mtp": 0.0}
     for clave, e in tensores.items():
         g = clave.split(".")[0]
@@ -364,9 +459,11 @@ def capacidades(info, tensores: dict, config_json: Optional[dict] = None) -> Cap
     kv = completas * cabezas * dim * 4.0                                # K y V en bf16
     if muse:
         kv = 15800.0                                                    # medido (2026-12-21)
-    # Muse puede guardar la caché cuantizada (launch_server_muse.bat); el borrador DFlash-2 solo lee bf16
-    kv_dtype = os.environ.get("XEIRON_KV_DTYPE", "bf16").lower() if muse else "bf16"
-    kv *= {"int8": 0.52, "fp8": 0.52, "int4": 0.27}.get(kv_dtype, 1.0)
+    if cascade:
+        kv = 12288.0                                                    # 6 capas de atención x 2 x 2 cabezas x 128 en fp32; Mamba no crece con el contexto
+    nuevo = motor_con_enrejado()
+    # las mismas condiciones que kv_por_defecto() de decode_dflash_muse.py
+    enr = muse and nuevo and dim == 128 and int(cfg.get("num_attention_heads") or 0) == 16 * cabezas and tarjeta_rtx30()
     aparte = None if info.has_dflash or not muse else borrador_aparte(info.xeiron_path)
     if aparte:
         grupos["dflash"] = os.path.getsize(aparte) / 2**20
@@ -374,9 +471,12 @@ def capacidades(info, tensores: dict, config_json: Optional[dict] = None) -> Cap
     return Capacidades(
         model_id=info.model_id, pesos_mb=pesos, kv_bytes_token=kv or 40960.0,
         vision=info.has_vision, vision_mb=grupos["visual"] or 1000.0,
-        borrador=(info.has_dflash or bool(aparte) or es_27b) and kv_dtype == "bf16",          # 27B: la capa MTP también puede ir en un fichero aparte
+        kv_tipos=() if not muse else ("bf16", "int8", "fp8") + (("k8v4",) if nuevo else ()) + ("int4",) + (("enr5", "enr4") if enr else ()),
+        kv_global_token=13312.0 if muse else 0.0, kv_auto="enr5" if enr else "bf16", kv_con_borrador=nuevo,      # 416 MiB a 32K en bf16
+        borrador=info.has_dflash or bool(aparte) or es_27b,          # 27B: la capa MTP también puede ir en un fichero aparte
         borrador_mb=grupos["dflash"] or grupos["mtp"] or 1200.0,
         # medido (2026-12-23, A4-S): sin los grafos del prefill corto el pico baja ~300 MiB
         base_mb=BASE_MB - (300.0 if muse and os.environ.get("XEIRON_PREFILL_GRAFO", "1") == "0" else 0.0),
-        por_turnos=muse, kv4=es_27b, ctx_max=maximo, calibrado=muse or es_27b,
+        por_turnos=muse, kv4=es_27b, borrador_k=es_27b, esfuerzo=muse, razona=cascade, ctx_max=maximo, calibrado=muse or es_27b or cascade,
+        ctx_auto=65536 if cascade else ESCALONES_CTX[-1],              # con más, en 16 GB hay que leer en trozos pequeños y va más lento
         arquitectura=str((config_json or {}).get("model_type") or "") if not (config_json or {}).get("auto_map") else "")

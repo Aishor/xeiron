@@ -31,6 +31,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from nucleo.transformer.server.model_manager import muestreo
 from nucleo.transformer.server.api_openai import ChatMessage, _normalizar_mensajes, vision_activa
 from nucleo.transformer.vision_runtime import ErrorImagen
 from nucleo.transformer.server.tool_calls import ToolStreamSplitter, parse_tool_calls
@@ -76,12 +77,10 @@ class OllamaChatRequest(BaseModel):
     think: Optional[bool] = None
 
 
-def _max_tokens(opts: dict) -> int:
-    """num_predict de Ollama: ausente, -1 (sin limite) o -2 (llenar contexto) -> el valor por defecto del servidor."""
+def _max_tokens(opts: dict) -> Optional[int]:
+    """num_predict de Ollama: ausente, -1 (sin limite) o -2 (llenar contexto) -> None: el valor de la ficha o el del servidor."""
     n = opts.get("num_predict")
-    if not isinstance(n, int) or n <= 0:
-        return _queue.manager.config.default_max_tokens
-    return n
+    return n if isinstance(n, int) and n > 0 else None
 
 
 def _ollama_tool_calls(llamadas: list) -> list:
@@ -177,9 +176,7 @@ async def generate(req: OllamaGenerateRequest):
     messages.append({"role": "user", "content": req.prompt})
 
     opts = req.options or {}
-    max_tokens = _max_tokens(opts)
-    temperature = opts.get("temperature", 0.0)
-    top_p = opts.get("top_p", 1.0)
+    temperature, top_p, max_tokens = muestreo(_manager, req.model, opts.get("temperature"), opts.get("top_p"), _max_tokens(opts))
     top_k = opts.get("top_k", 0)
 
     if req.stream:
@@ -212,9 +209,7 @@ async def chat(req: OllamaChatRequest):
     if not any(m["role"] == "user" for m in messages):
         raise HTTPException(status_code=400, detail="La conversación necesita al menos un mensaje de usuario.")
     opts = req.options or {}
-    max_tokens = _max_tokens(opts)
-    temperature = opts.get("temperature", 0.0)
-    top_p = opts.get("top_p", 1.0)
+    temperature, top_p, max_tokens = muestreo(_manager, req.model, opts.get("temperature"), opts.get("top_p"), _max_tokens(opts))
     top_k = opts.get("top_k", 0)
     stop = opts.get("stop")
     stop = [stop] if isinstance(stop, str) else stop

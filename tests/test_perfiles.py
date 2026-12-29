@@ -8,6 +8,7 @@
 """Ficha de carga por modelo, plan de memoria, cambio de modelo sin cortar respuestas y rutas del servidor. Sin GPU."""
 import asyncio
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,7 +20,7 @@ from nucleo.transformer.server import api_xeiron, perfiles as P
 from nucleo.transformer.server.config import ServerConfig
 from nucleo.transformer.server.inference_queue import InferenceQueue
 from nucleo.transformer.server import perfiles
-from nucleo.transformer.server.model_manager import ModelInfo, ModelManager
+from nucleo.transformer.server.model_manager import ModelInfo, ModelManager, muestreo
 
 TARJETA = 15907.0      # libre con la tarjeta de 16 GB vacía: el controlador se queda 396 MiB
 
@@ -318,12 +319,86 @@ def _info_muse(**kw):
     return N(model_id="Muse-x", has_dflash=True, has_vision=False, xeiron_path="x.xeiron", file_size_bytes=2**30, **kw)
 
 
-def test_cache_kv_a_8_bits_de_muse(monkeypatch):
-    normal = perfiles.capacidades(_info_muse(), {})
+CFG_MUSE = {"num_attention_heads": 32, "num_key_value_heads": 2, "head_dim": 128, "num_hidden_layers": 4}
+
+
+def _motor(monkeypatch, nuevo, rtx30=True):
+    monkeypatch.setattr(perfiles, "motor_con_enrejado", lambda: nuevo)
+    monkeypatch.setattr(perfiles, "tarjeta_rtx30", lambda: rtx30)
+    return perfiles.capacidades(_info_muse(), {"model.a": {"length": 11921 * 2**20}}, CFG_MUSE)
+
+
+def test_cache_kv_de_muse_con_el_motor_anterior(monkeypatch):
+    c = _motor(monkeypatch, False)
+    assert c.borrador and c.kv_auto == "bf16" and "enr5" not in c.kv_tipos
+    assert P.planificar(c, {}, TARJETA).cache_kv == "bf16"
+    p = P.planificar(c, {"cache_kv": "int8", "borrador": "si"}, TARJETA)
+    assert not p.borrador and p.cache_kv == "int8" and "sin borrador" in p.avisos[0]      # allí el borrador solo lee la normal
+    assert "no admite" in P.planificar(c, {"cache_kv": "enr5"}, TARJETA).avisos[0]
+
+
+def test_cache_kv_de_muse_con_el_motor_1_1(monkeypatch):
+    c = _motor(monkeypatch, True)
+    pide = lambda **k: P.planificar(c, {"ctx": 32768, "vision": "off", **k}, TARJETA)
+    assert pide(borrador="si").cache_kv == "enr5" and pide(borrador="no").cache_kv == "bf16"     # lo que hace el motor si nadie elige
+    ahorro = pide(borrador="si", cache_kv="bf16").estimado_mb - pide(borrador="si").estimado_mb
+    assert abs(ahorro - 280) < 5                                                            # medido en la tarjeta: 280 MiB a 32K
+    for t in ("bf16", "int8", "k8v4", "int4", "enr5", "enr4"):
+        p = pide(borrador="si", cache_kv=t)
+        assert p.borrador and p.cache_kv == t and not p.avisos
+    assert P.planificar(c, {"ctx": 65536, "vision": "off", "borrador": "si"}, TARJETA).cabe     # en bf16 no cabía
+    assert P.planificar(replace(c, vision=True, vision_mb=976, borrador_mb=1152), {}, TARJETA).ctx == 65536          # en automático no apura hasta 100K
+    assert _motor(monkeypatch, True, rtx30=False).kv_auto == "bf16"
+
+
+def test_la_cache_del_servidor_es_preferencia_y_la_de_la_ficha_manda(tmp_path, monkeypatch):
+    c = _motor(monkeypatch, True)
+    monkeypatch.setenv("XEIRON_KV_DTYPE", "enr4")
+    servidor = P.del_servidor(ServerConfig(models_dir=tmp_path, log_dir=tmp_path))
+    assert servidor == {"cache_kv": "enr4"}
+    f = P.Fichas(tmp_path / "f.json")
+    assert P.planificar(c, f.efectivos("m", servidor, {}), TARJETA).cache_kv == "enr4"
+    f.guardar("m", ajustes={"cache_kv": "int8"})
+    assert P.planificar(c, f.efectivos("m", servidor, {}), TARJETA).cache_kv == "int8"
+    q = P.planificar(A3L, P.Ajustes(), TARJETA)                                             # un modelo sin elección no la enseña
+    otro = f.efectivos("otro", servidor, {})
+    assert q.cache_kv == "" and P.planificar(A3L, otro, TARJETA).avisos == q.avisos
+
+
+def test_el_decodificador_recibe_solo_la_cache_elegida(monkeypatch):
+    import os
+    from nucleo.transformer.server.model_manager import _cache_kv
     monkeypatch.setenv("XEIRON_KV_DTYPE", "int8")
-    c = perfiles.capacidades(_info_muse(), {})
-    assert c.kv_bytes_token < 0.6 * normal.kv_bytes_token
-    assert normal.borrador and not c.borrador          # el borrador solo sabe leer la caché normal
+    with _cache_kv("enr5"):
+        assert os.environ["XEIRON_KV_DTYPE"] == "enr5"
+    with pytest.raises(RuntimeError), _cache_kv(None):
+        assert "XEIRON_KV_DTYPE" not in os.environ                                          # en automático elige el motor
+        raise RuntimeError
+    assert os.environ["XEIRON_KV_DTYPE"] == "int8"
+
+
+def test_cargar_con_ajustes_solo_para_esta_vez(tmp_path, monkeypatch):
+    m = _gestor(tmp_path, monkeypatch)
+    m.registry["muse-l"].capacidades = replace(A2L, kv_tipos=("bf16", "enr5"), kv_global_token=13312.0, kv_auto="enr5")
+    vistas = []
+    monkeypatch.setattr(m, "_crear_decodificador", lambda i, mo, b, cfg: (vistas.append(cfg.cache_kv), object())[1:] + (cfg.variante, cfg.ctx))
+
+    async def f():
+        await m.load_model("muse-l")
+        assert m.necesita_recarga("muse-l", extra={"cache_kv": "bf16"})
+        c = await m.load_model("muse-l", extra={"cache_kv": "bf16"})
+        assert c.plan.cache_kv == "bf16" and m.fichas.ficha("muse-l")["ajustes"] == {}
+    asyncio.run(f())
+    assert vistas == [None, "bf16"]
+
+
+def test_telemetria_de_chats_y_copia():
+    from types import SimpleNamespace as N
+    archivo = N(lista=[1, 2], bytes=lambda: 5 * 2**20, limite=3 * 2**30, recuperadas=1)
+    dec = N(copiar=True, copias=4, copiados=60, _prefijo=N(stats={"peticiones": 3}, archivo=archivo))
+    d = api_xeiron._detalle_cargado("m", N(decoder=dec))
+    assert d["copy"] == {"rounds": 4, "tokens": 60} and d["chats"] == {"count": 2, "ram_mb": 5.0, "limit_mb": 3072, "restored": 1}
+    assert not {"copy", "chats"} & set(api_xeiron._detalle_cargado("m", N(decoder=N(_prefijo=N(stats={})))))      # motor anterior
 
 
 def test_modelo_que_este_entorno_no_sabe_abrir():
@@ -389,3 +464,87 @@ def test_vision_y_borrador_por_turnos_caben_juntos():
     assert (p.vision, p.borrador, p.ctx) == ("demanda", True, 32768)
     assert not P.planificar(juntos, {}, 15907.0).borrador                        # sin turnos había que elegir
     assert P.estimar_mb(turnos, 4096, "demanda", False, False) == P.estimar_mb(juntos, 4096, "demanda", False, False)
+
+
+# ── Ajustes de respuesta por modelo ──
+
+def test_los_ajustes_de_respuesta_no_recargan_y_se_aplican_al_momento(tmp_path, monkeypatch):
+    m = _gestor(tmp_path, monkeypatch)
+
+    async def f():
+        c = await m.load_model("muse-l")
+        m.fichas.guardar("muse-l", ajustes={"temperatura": 0.3, "max_tokens": 900, "razonamiento": "si", "esfuerzo": "xhigh"})
+        assert not m.necesita_recarga("muse-l") and await m.load_model("muse-l", aplicar_ficha=True) is c
+        assert m.de_respuesta("muse-l") == {"temperatura": 0.3, "max_tokens": 900, "razonamiento": "si", "esfuerzo": "xhigh"}
+        m.fichas.guardar("muse-l", ajustes={"temperatura": 0.3, "ctx": 8192})
+        assert m.necesita_recarga("muse-l")
+    asyncio.run(f())
+
+
+def test_muestreo_lo_del_cliente_manda_sobre_la_ficha(tmp_path, monkeypatch):
+    m = _gestor(tmp_path, monkeypatch)
+    fabrica = m.config.default_max_tokens
+    assert muestreo(m, "muse-l") == (0.0, 1.0, fabrica)
+    m.fichas.guardar("muse-l", ajustes={"temperatura": 0.4, "top_p": 0.8, "max_tokens": 900})
+    assert muestreo(m, "muse-l") == (0.4, 0.8, 900)
+    assert muestreo(m, "muse-l", 0.0, 1.0, 50) == (0.0, 1.0, 50)            # 0 también es una petición
+    m.registry["muse-l"].arch_metadata = {"motor": "cascade3"}
+    m.fichas.guardar("muse-l", ajustes={})
+    assert muestreo(m, "muse-l") == (1.0, 0.95, fabrica) and muestreo(m, "muse-l", 0.6)[1] == 1.0
+    m.fichas.guardar("muse-l", ajustes={"temperatura": 0.0})
+    assert muestreo(m, "muse-l")[0] == 0.0
+
+
+def test_la_ficha_del_perfil_con_que_se_cargo(tmp_path, monkeypatch):
+    m = _gestor(tmp_path, monkeypatch)
+    asyncio.run(m.load_model("muse-l", perfil="rapido"))
+    assert m.de_respuesta("muse-l") == {"razonamiento": "no"}
+    asyncio.run(m.load_model("muse-l", aplicar_ficha=True))                 # vuelve a la ficha
+    assert m.de_respuesta("muse-l") == {}
+
+
+@pytest.mark.parametrize("malo", [{"temperatura": 3}, {"temperatura": "nan"}, {"top_p": 0}, {"max_tokens": 1}, {"borrador_k": 9}, {"esfuerzo": "mucho"}])
+def test_ajustes_de_respuesta_no_validos(malo):
+    with pytest.raises(ValueError):
+        P.limpiar(malo)
+
+
+def test_el_nivel_de_razonamiento_llega_a_la_plantilla():
+    class Tok:
+        chat_template = "Reasoning strength"
+        def apply_chat_template(self, messages, **kw):
+            return kw["reasoning_effort"]
+    p = InferenceQueue._plantilla
+    assert (p(Tok(), [], None, True, "xhigh"), p(Tok(), [], None, True), p(Tok(), [], None, False, "xhigh")) == ("xhigh", "high", "low")
+
+
+def test_borrador_a_64k_no_se_da_por_bueno_si_va_justo():
+    """Benchmark del 2026-12-26: A3-L con borrador fue bien a 32K, y a 64K llenos se quedó sin memoria aunque el plan decía que cabía."""
+    pide = lambda ctx, b: P.planificar(replace(A3L, por_turnos=True), {"ctx": ctx, "vision": "off", "borrador": b}, TARJETA)
+    assert pide(32768, "si").cabe and pide(65536, "no").cabe
+    p = pide(65536, "si")
+    assert not p.cabe and "más margen" in p.avisos[0] and "No cabe" in p.avisos[-1]
+    assert P.planificar(replace(A3S, por_turnos=True), {"ctx": 65536, "vision": "off", "borrador": "si"}, TARJETA).cabe
+
+
+def test_qwen_27b_no_se_carga_a_medias_con_otra_version_de_transformers(monkeypatch):
+    from types import SimpleNamespace as N
+    from nucleo.transformer.server import model_manager as mm
+    q = N(model_id="q", capacidades=N(arquitectura="qwen3_5_text"))
+    monkeypatch.setattr(mm, "_gdn_compatible", lambda: False)
+    assert mm.OTRA_VERSION in ModelManager.no_soportado(q)
+    monkeypatch.setattr(mm, "_gdn_compatible", lambda: True)
+    assert ModelManager.no_soportado(q) == ""
+
+
+def test_los_pesos_unidos_en_un_bloque_se_cuentan_enteros():
+    """Muse guarda juntas las proyecciones de un grupo: contaba solo la primera y la página Motor enseñaba 8,7 GiB de 11,6."""
+    from nucleo.transformer.server.vigilante import Vigilante
+    m = torch.nn.Module()
+    bloque = torch.zeros(4 * 2**20, dtype=torch.uint8)
+    m.register_buffer("lm_head_a", bloque[:2**20])
+    m.register_buffer("lm_head_b", bloque[2**20:])
+    m.config = SimpleNamespace(get_text_config=lambda: SimpleNamespace(layer_types=[]), layer_types=[])
+    v = Vigilante.__new__(Vigilante)
+    v.modelo, v.decoder, v.ruta_capas, v.capas = m, None, "", []
+    assert v._medir_pesos()["ram_mb"] == 4.0

@@ -29,7 +29,7 @@ from urllib import request as urlrequest
 
 _RAIZ = Path(__file__).resolve().parent.parent
 FICHERO = _RAIZ / "configs" / "panel.json"
-_DEFECTO = {"activar": True, "navegador": True}
+_DEFECTO = {"activar": True, "navegador": True, "encender": True}     # encender: el servidor, al abrir XEIRON desde su acceso directo
 _ENTORNO = {"activar": "XEIRON_PANEL", "navegador": "XEIRON_PANEL_NAVEGADOR"}
 
 

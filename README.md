@@ -50,7 +50,7 @@ XEIRON stores the transformer weights of large image models in far fewer bits an
 - at 4 and 6 bits it is **1.5–2× faster than GGUF** at similar bits, and also faster than the unquantized model run the same way;
 - in quality against GGUF at similar bits it is ahead in 2 of 8 comparisons, behind in 1 and tied in the rest.
 
-> **Version 1.0.0: the first release.** XEIRON is built by **a single developer**: there is no company, team or lab behind it. It is a first version: expect bugs, it has been tried on few machines, and formats and instructions may change.
+> **Version 1.1.0.** XEIRON is built by **a single developer**: there is no company, team or lab behind it. It is still an early version: expect bugs, it has been tried on few machines, and formats and instructions may change.
 
 - **XEIRON** is the architecture: the quantization scheme, the bit allocation and the inference engine (Triton kernels and int8 GEMM on tensor cores).
 - **`.xeiron`** is the file format that holds the quantized weights.
@@ -77,7 +77,7 @@ All of this was tried on one RTX 5070 Ti (16 GB) under Windows; the pages say ex
 ### How it works
 
 - **Polar quantization on the flat Clifford torus.** Every four neighbouring weights are treated as two 2D points. Each point is stored as an angle and a radius on a low-resolution grid, with a base value and an amplitude shared by a block of weights.
-- **No learned codebook.** The weights are computed from the stored angles and radii.
+- **No learned codebook in the base format.** The weights are computed from the stored angles and radii. Since 1.1.0, files with trellis points at 3 and 4 bits add a small table of 4096 points per bit level (8 KB), fitted when the file is forged: each point is chosen with its own bits and those of the previous points, so the same bits reach more values.
 - **Adaptive bit allocation.** Bits are not spread evenly: tensors that affect the output more get more of them, based on measured sensitivity.
 - **Decoding on the GPU.** Blocks are rebuilt when the computation needs them.
 
@@ -321,7 +321,7 @@ scripts-transformer\z-image-turbo\convert\forge.bat
 
 ### ComfyUI
 
-This repository also works as a ComfyUI custom node: clone it into `ComfyUI/custom_nodes/` and install the requirements with ComfyUI's Python. The Z-Image-Turbo workflow also needs its [text encoder](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron). Steps and example workflows are in [`Plugin_ComfyUI/README.md`](Plugin_ComfyUI/README.md) (in Spanish). Tested so far: a Z-Image-Turbo image generated with the plugin; Krea-2-Turbo and the vision text encoder in ComfyUI are not verified yet.
+This repository also works as a ComfyUI custom node: clone it into `ComfyUI/custom_nodes/` and install the requirements with ComfyUI's Python. The Z-Image-Turbo workflow also needs its [text encoder](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron). The loader outputs a regular ComfyUI `MODEL`, so it works with `KSampler`, img2img, inpainting, the standard LoRA loaders and the Z-Image Fun ControlNet, and `low_vram` keeps the blocks in RAM. Steps and example workflows are in [`Plugin_ComfyUI/README.md`](Plugin_ComfyUI/README.md) (in Spanish). Tested on an RTX 5070 Ti: Z-Image-Turbo and Krea-2-Turbo images, their `.xeiron` text encoders and `low_vram`. LoRA was checked with a synthetic one and the ControlNet only on tiny models on CPU, not yet with downloaded files.
 
 ### Local LLM server, MCP and text encoders
 
@@ -330,9 +330,9 @@ Short version; the full pages explain every option.
 - **Local LLM server.** `scripts-transformer\server\launch_server.bat` serves `.xeiron` language models (default `Qwen3.8-27B-A3-G16`, which must be in `models-export/`) through an OpenAI-compatible API (`/v1`), an Ollama-style one (`/api`), a native one (`/xeiron`) and a WebSocket (`/ws/chat`). It listens only on `127.0.0.1`; to open it to the network set `XEIRON_HOST=0.0.0.0` **and** `XEIRON_API_KEY`. Measured on one RTX 5070 Ti (16 GB), Windows: about 72 tokens/s streaming and 0.93 s to the first token with the 27B model. [Full page](docs/local-llm-server.md).
 - **Qwen3.8-27B: text, MTP and vision in one file.** The four 27B files (`A3-S`, `A3-L`, `A3-G16`, `A4-S`, from 11.8 to 14.8 GB) carry the text model, an MTP layer (the model's own extra layer, used to generate several tokens per step) and a vision tower at 4 bits. MTP and vision are not separate files: you choose them when loading (`XEIRON_VARIANT`, `XEIRON_VISION=off|demanda|residente`, or `variant`/`vision`/`ctx` in `xeiron_load_model`), and what you leave off takes no VRAM. Images are sent in base64 through the OpenAI or Ollama API or the `imagenes` argument of `xeiron_chat`. The vision tower has only been tried on sample images, with no standard benchmark; video is not supported. [Full page](docs/qwen3.8-27b.md).
 - **MCP server, local agent and panel.** `scripts-transformer\server\launch_mcp.bat` exposes 14 tools to agents such as Claude Code, including delegating a task on files to your local model and launching a local coding agent that keeps a persistent memory. `launch_panel.bat` opens a monitoring page at `http://127.0.0.1:8765`. [Full page](docs/mcp-agent-panel.md).
-- **Text encoders.** [Qwen3-4B for Z-Image-Turbo](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron) and [Qwen3-VL-4B for Krea-2-Turbo](https://huggingface.co/Xeiron/qwen3-4b-vl-krea-2-turbo-textencoder-xeiron) are published as `.xeiron` and can be run as language models with `chat_qwen3_4b.bat` and `chat_qwen3_vl_4b.bat` (Qwen3-4B about 235 tokens/s; Qwen3-VL-4B only 1 to 4 tokens/s and not yet supported by the server or ComfyUI). [Full page](docs/text-encoders.md).
+- **Text encoders.** [Qwen3-4B for Z-Image-Turbo](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron) and [Qwen3-VL-4B for Krea-2-Turbo](https://huggingface.co/Xeiron/qwen3-4b-vl-krea-2-turbo-textencoder-xeiron) are published as `.xeiron` and can be run as language models with `chat_qwen3_4b.bat` and `chat_qwen3_vl_4b.bat` (Qwen3-4B about 235 tokens/s; Qwen3-VL-4B only 1 to 4 tokens/s and not yet supported by the server; in ComfyUI it only encodes text prompts for Krea-2-Turbo). [Full page](docs/text-encoders.md).
 
-Not tested yet: Cline against the 27B model, installing the `.mcpb` bundle in a desktop client, and Krea-2-Turbo or the vision encoder in ComfyUI.
+Not tested yet: Cline against the 27B model and installing the `.mcpb` bundle in a desktop client.
 
 ### Repository layout
 
@@ -416,7 +416,7 @@ XEIRON guarda los pesos del transformer de modelos de imagen grandes en muchos m
 - a 4 y 6 bits es **entre 1,5 y 2 veces más rápido que GGUF** con bits parecidos, y también más rápido que el modelo sin cuantizar ejecutado de la misma forma;
 - en calidad frente a GGUF con bits parecidos gana en 2 de 8 comparaciones, pierde en 1 y empata en el resto.
 
-> **Versión 1.0.0: el primer lanzamiento.** XEIRON lo desarrolla **una sola persona**: no hay empresa, equipo ni laboratorio detrás. Es una primera versión: puede haber errores, solo se ha probado en pocas máquinas y los formatos o instrucciones pueden cambiar.
+> **Versión 1.1.0.** XEIRON lo desarrolla **una sola persona**: no hay empresa, equipo ni laboratorio detrás. Sigue siendo una versión temprana: puede haber errores, solo se ha probado en pocas máquinas y los formatos o instrucciones pueden cambiar.
 
 - **XEIRON** es la arquitectura: el esquema de cuantización, el reparto de bits y el motor de inferencia (kernels Triton y GEMM int8 en tensor cores).
 - **`.xeiron`** es el formato de fichero que contiene los pesos cuantizados.
@@ -443,7 +443,7 @@ Todo esto se probó en una RTX 5070 Ti (16 GB) con Windows; las páginas dicen e
 ### Cómo funciona
 
 - **Cuantización polar sobre el toro plano de Clifford.** Cada cuatro pesos vecinos se tratan como dos puntos en 2D. De cada punto se guardan un ángulo y un radio en una rejilla de baja resolución, con un valor base y una amplitud compartidos por un bloque de pesos.
-- **Sin codebook aprendido.** Los pesos se calculan a partir de los ángulos y radios guardados.
+- **Sin codebook aprendido en el formato base.** Los pesos se calculan a partir de los ángulos y radios guardados. Desde la 1.1.0, los ficheros con puntos de enrejado a 3 y 4 bits añaden una tabla pequeña de 4096 puntos por nivel de bits (8 KB), ajustada al forjar: cada punto se elige con sus bits y los de los puntos anteriores, así que con los mismos bits hay más valores posibles.
 - **Reparto de bits adaptativo.** Los bits no se reparten por igual: los tensores que más afectan a la salida reciben más, según su sensibilidad medida.
 - **Descodificación en la GPU.** Los bloques se reconstruyen cuando el cálculo los necesita.
 
@@ -687,7 +687,7 @@ scripts-transformer\z-image-turbo\convert\forge.bat
 
 ### ComfyUI
 
-Este repositorio funciona también como nodo personalizado de ComfyUI: clónalo en `ComfyUI/custom_nodes/` e instala las dependencias con el Python de ComfyUI. El workflow de Z-Image-Turbo necesita además su [codificador de texto](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron). Los pasos y los workflows de ejemplo están en [`Plugin_ComfyUI/README.md`](Plugin_ComfyUI/README.md). Probado hasta ahora: una imagen de Z-Image-Turbo generada con el plugin; Krea-2-Turbo y el codificador con visión en ComfyUI no están verificados todavía.
+Este repositorio funciona también como nodo personalizado de ComfyUI: clónalo en `ComfyUI/custom_nodes/` e instala las dependencias con el Python de ComfyUI. El workflow de Z-Image-Turbo necesita además su [codificador de texto](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron). El cargador devuelve un `MODEL` normal de ComfyUI: funciona con `KSampler`, img2img, inpaint, los cargadores de LoRA habituales y el Fun ControlNet de Z-Image, y `low_vram` deja los bloques en RAM. Los pasos y los workflows de ejemplo están en [`Plugin_ComfyUI/README.md`](Plugin_ComfyUI/README.md). Probado en una RTX 5070 Ti: imágenes de Z-Image-Turbo y Krea-2-Turbo, sus codificadores de texto `.xeiron` y `low_vram`. Las LoRA se han comprobado con una sintética y el ControlNet solo con modelos diminutos en CPU, todavía no con ficheros descargados.
 
 ### Servidor local de LLM, MCP y codificadores de texto
 
@@ -696,9 +696,9 @@ Versión corta; las páginas completas explican cada opción.
 - **Servidor local de LLM.** `scripts-transformer\server\launch_server.bat` sirve modelos de lenguaje `.xeiron` (por defecto `Qwen3.8-27B-A3-G16`, que debe estar en `models-export/`) con una API compatible con OpenAI (`/v1`), otra estilo Ollama (`/api`), una nativa (`/xeiron`) y un WebSocket (`/ws/chat`). Solo escucha en `127.0.0.1`; para abrirlo a la red define `XEIRON_HOST=0.0.0.0` **y** `XEIRON_API_KEY`. Medido en una RTX 5070 Ti (16 GB), Windows: unos 72 tokens/s en streaming y 0,93 s hasta el primer token con el modelo de 27B. [Página completa](docs/local-llm-server.md#espanol).
 - **Qwen3.8-27B: texto, MTP y visión en un fichero.** Los cuatro ficheros del 27B (`A3-S`, `A3-L`, `A3-G16`, `A4-S`, de 11,8 a 14,8 GB) llevan el modelo de texto, una capa MTP (la capa extra del propio modelo, para generar varios tokens por paso) y una torre de visión a 4 bits. MTP y visión no son ficheros aparte: se eligen al cargar (`XEIRON_VARIANT`, `XEIRON_VISION=off|demanda|residente`, o `variant`/`vision`/`ctx` en `xeiron_load_model`), y lo que se deja apagado no ocupa VRAM. Las imágenes se mandan en base64 por la API de OpenAI o de Ollama, o con el argumento `imagenes` de `xeiron_chat`. La torre de visión solo se ha probado con imágenes de muestra, sin prueba estándar; el vídeo no está soportado. [Página completa](docs/qwen3.8-27b.md#espanol).
 - **Servidor MCP, agente local y panel.** `scripts-transformer\server\launch_mcp.bat` expone 14 herramientas a agentes como Claude Code, entre ellas delegar una tarea sobre archivos en tu modelo local y lanzar un agente local de programación con memoria permanente. `launch_panel.bat` abre una página de monitorización en `http://127.0.0.1:8765`. [Página completa](docs/mcp-agent-panel.md#espanol).
-- **Codificadores de texto.** [Qwen3-4B para Z-Image-Turbo](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron) y [Qwen3-VL-4B para Krea-2-Turbo](https://huggingface.co/Xeiron/qwen3-4b-vl-krea-2-turbo-textencoder-xeiron) se publican como `.xeiron` y se pueden ejecutar como modelos de lenguaje con `chat_qwen3_4b.bat` y `chat_qwen3_vl_4b.bat` (Qwen3-4B unos 235 tokens/s; Qwen3-VL-4B solo de 1 a 4 tokens/s y todavía sin soporte en el servidor ni en ComfyUI). [Página completa](docs/text-encoders.md#espanol).
+- **Codificadores de texto.** [Qwen3-4B para Z-Image-Turbo](https://huggingface.co/Xeiron/qwen3-4b-z-image-turbo-textencoder-xeiron) y [Qwen3-VL-4B para Krea-2-Turbo](https://huggingface.co/Xeiron/qwen3-4b-vl-krea-2-turbo-textencoder-xeiron) se publican como `.xeiron` y se pueden ejecutar como modelos de lenguaje con `chat_qwen3_4b.bat` y `chat_qwen3_vl_4b.bat` (Qwen3-4B unos 235 tokens/s; Qwen3-VL-4B solo de 1 a 4 tokens/s y todavía sin soporte en el servidor; en ComfyUI solo codifica prompts de texto para Krea-2-Turbo). [Página completa](docs/text-encoders.md#espanol).
 
-Sin probar todavía: Cline contra el modelo de 27B, instalar el paquete `.mcpb` en un cliente de escritorio, y Krea-2-Turbo o el codificador con visión en ComfyUI.
+Sin probar todavía: Cline contra el modelo de 27B e instalar el paquete `.mcpb` en un cliente de escritorio.
 
 ### Estructura del repositorio
 

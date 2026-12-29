@@ -10,4 +10,4 @@
 XEIRON Server — Ecosistema de inferencia local.
 Servidor unificado con APIs compatibles OpenAI, Ollama y XEIRON nativa.
 """
-__version__ = "1.0.0"
+__version__ = "1.1.0"

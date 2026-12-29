@@ -41,6 +41,7 @@ from typing import Any
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from nucleo.red import host_admitido, origen_admitido
+from nucleo.transformer.server.model_manager import muestreo
 
 router = APIRouter(tags=["websocket"])
 
@@ -117,9 +118,6 @@ async def _handle_chat(ws: WebSocket, msg: dict):
     """Procesa una petición de chat con streaming token a token."""
     model_id = msg.get("model_id", "")
     messages = msg.get("messages", [])
-    max_tokens = msg.get("max_tokens", 512)
-    temperature = msg.get("temperature", 0.0)
-    top_p = msg.get("top_p", 1.0)
     top_k = msg.get("top_k", 0)
 
     if not model_id:
@@ -139,6 +137,8 @@ async def _handle_chat(ws: WebSocket, msg: dict):
             await ws.send_json({"type": "error", "detail": f"Error cargando: {e}"})
             return
         await ws.send_json({"type": "status", "detail": f"Modelo {model_id} cargado."})
+
+    temperature, top_p, max_tokens = muestreo(_manager, model_id, msg.get("temperature"), msg.get("top_p"), msg.get("max_tokens"))
 
     # Streaming de tokens
     async for chunk in _queue.submit(model_id, messages, max_tokens, temperature, top_p, top_k):

@@ -241,7 +241,7 @@ def _conv_multi_kernel(
     X, ST, W, OUT, C, s_xt, s_sc, s_wc, s_ot,
     T: tl.constexpr, S: tl.constexpr, KW: tl.constexpr, BLOCK: tl.constexpr,
 ):
-    """Conv causal 1D + silu + actualizacion de estado para T tokens consecutivos (T <= 4)."""
+    """Conv causal 1D + silu + actualizacion de estado para T tokens consecutivos (T <= MAX_T_GDN)."""
     c = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
     m = c < C
     for t in tl.static_range(T):
@@ -279,7 +279,7 @@ def _gdn_rec_multi_kernel(
     BK: tl.constexpr, BV: tl.constexpr,
     GUARDAR_INTERMEDIOS: tl.constexpr,
 ):
-    """Regla delta recurrente fusionada para T tokens (2 <= T <= 4), leyendo Q/K/V directo de Y [T, C]."""
+    """Regla delta recurrente fusionada para T tokens (1 <= T <= MAX_T_GDN), leyendo Q/K/V directo de Y [T, C]."""
     pid = tl.program_id(0).to(tl.int64)
     NV = tl.cdiv(VD, BV)
     i_v = pid % NV
@@ -377,6 +377,25 @@ def _gdn_paso(self, hidden_states, cache_params):
     return self.out_proj(out)
 
 
+# Tokens por paso con estado previo que atiende el GDN fusionado. decode_mtp lo sube a 8 mientras captura la ronda de copia (prompt lookup).
+MAX_T_GDN = 4
+
+
+def rehacer_gdn(mod, capa, n: int) -> None:
+    """Rechazo de una verificacion de mas de 4 tokens: deja la capa como tras procesar solo los n primeros. Guardar un estado por token costaria
+    ~150 MB cada uno en el 27B; aqui se parte del estado inicial (mod._rec_ini) y se repite solo la recurrencia con las q/k/v ya calculadas."""
+    y, g, beta, mixed, st0 = mod._rehacer
+    hs, st = capa.recurrent_states[0], capa.conv_states[0]
+    hs.copy_(mod._rec_ini)
+    HV, H, Kd, Vd = mod.num_v_heads, mod.num_k_heads, mod.head_k_dim, mod.head_v_dim
+    BV = min(8, triton.next_power_of_2(Vd))
+    _gdn_rec_multi_kernel[(triton.cdiv(Vd, BV) * HV,)](
+        y, g, beta, torch.empty((n, HV * Vd), dtype=torch.bfloat16, device=y.device), hs, hs, Kd ** -0.5, y.stride(0),
+        T=n, H=H, HV=HV, KD=Kd, VD=Vd, KEY_DIM=mod.key_dim, BK=triton.next_power_of_2(Kd), BV=BV, GUARDAR_INTERMEDIOS=False, num_warps=1, num_stages=3)
+    S = st.shape[-1]
+    st[0].copy_(torch.cat([st0, mixed.t()], -1)[:, n:n + S])
+
+
 def _gdn_paso_multi(self, hidden_states, cache_params):
     """GDN fusionado para 2 <= T <= 4 tokens con estado previo (verificacion MTP):
     evita el fallback a HF (conv_depthwise2d, repeat_interleave, copias y bucle Python)."""
@@ -404,12 +423,13 @@ def _gdn_paso_multi(self, hidden_states, cache_params):
         x2d = hidden_states.reshape(T, self.hidden_size)
         if not x2d.is_contiguous():
             x2d = x2d.contiguous()
-        _proy_ba_beta_g_kernel[(2 * HV,)](
-            x2d, self.in_proj_b.weight, self.in_proj_a.weight,
-            self.A_log, self.dt_bias, beta, g,
-            D=self.hidden_size, HV=HV, T=T, BLOCK_K=min(1024, triton.next_power_of_2(self.hidden_size)),
-            num_warps=4,
-        )
+        for i in range(0, T, 4):                    # el kernel lleva escritos hasta 4 tokens
+            _proy_ba_beta_g_kernel[(2 * HV,)](
+                x2d[i:], self.in_proj_b.weight, self.in_proj_a.weight,
+                self.A_log, self.dt_bias, beta[i * HV:], g[i * HV:],
+                D=self.hidden_size, HV=HV, T=min(4, T - i), BLOCK_K=min(1024, triton.next_power_of_2(self.hidden_size)),
+                num_warps=4,
+            )
     else:
         b = self.in_proj_b(hidden_states).reshape(n_bg).contiguous()
         a = self.in_proj_a(hidden_states).reshape(n_bg).contiguous()
@@ -420,6 +440,10 @@ def _gdn_paso_multi(self, hidden_states, cache_params):
 
     st2 = st[0]
     w2 = w.reshape(C, -1)
+    largo = T > 4
+    if largo:
+        st0 = st2.clone()
+        self._rec_ini.copy_(hs)
     y = torch.empty((T, C), dtype=torch.bfloat16, device=dev)
     _conv_multi_kernel[(triton.cdiv(C, 512),)](
         mixed, st2, w2, y, C, mixed.stride(0), st2.stride(0), w2.stride(0), y.stride(0),
@@ -428,7 +452,9 @@ def _gdn_paso_multi(self, hidden_states, cache_params):
 
     o = torch.empty((T, HV * Vd), dtype=torch.bfloat16, device=dev)
 
-    guardar_inter = bool(getattr(self, "_parcheado_mtp", False))
+    if largo:
+        self._rehacer = (y, g, beta, mixed, st0)
+    guardar_inter = bool(getattr(self, "_parcheado_mtp", False)) and not largo
     if guardar_inter:
         bufs = self.__dict__.setdefault("_estados_tras_buf", {})
         buf = bufs.get(T)
@@ -475,9 +501,13 @@ def _parchear() -> None:
             return o_mlp(self, x)
         return self.down_proj(silu_mul(self.gate_proj(x), self.up_proj(x)))
 
+    # transformers 5.25 llama "cache" a lo que antes era past_key_values (capa y atencion) y cache_params (GDN)
+    kw_capa = "cache" if "cache" in inspect.signature(o_capa).parameters else "past_key_values"
+    kw_gdn = "cache" if "cache" in inspect.signature(o_gdn).parameters else "cache_params"
+
     def f_gdn(self, hidden_states, cache_params=None, attention_mask=None, cache=None, **kwargs):
         cache_params = cache if cache is not None else cache_params
-        if (_GDN and _ok(hidden_states) and hidden_states.shape[0] == 1 and 1 <= hidden_states.shape[1] <= 4
+        if (_GDN and _ok(hidden_states) and hidden_states.shape[0] == 1 and 1 <= hidden_states.shape[1] <= MAX_T_GDN
                 and cache_params is not None and cache_params.has_previous_state(self.layer_idx)):
             r = _gdn_paso(self, hidden_states, cache_params) if hidden_states.shape[1] == 1 else _gdn_paso_multi(self, hidden_states, cache_params)
             if r is not None:

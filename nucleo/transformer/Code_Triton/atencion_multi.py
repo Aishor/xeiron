@@ -23,11 +23,12 @@ import torch
 import triton
 import triton.language as tl
 
-from nucleo.transformer.Code_Triton.atencion_decode import BN, CH
+from nucleo.transformer.Code_Triton.atencion_decode import BN, CH, _leer_kv, modo_kv
 
 
 @triton.jit
-def _parcial_m(Q, K, V, P0_ptr, Acc, Mx, Ls, escala, skh, skn, svh, svn,
+def _parcial_m(Q, K, V, Ks, Vs, P0_ptr, Acc, Mx, Ls, escala, skh, skn, svh, svn,
+               MODO_K: tl.constexpr, MODO_V: tl.constexpr,
                T: tl.constexpr, G: tl.constexpr, HQ: tl.constexpr, D: tl.constexpr, NSPL: tl.constexpr, NRB: tl.constexpr,
                CHK: tl.constexpr, BNK: tl.constexpr, RING: tl.constexpr, W: tl.constexpr, R: tl.constexpr,
                ULT_OFF: tl.constexpr, LONG: tl.constexpr):
@@ -56,7 +57,7 @@ def _parcial_m(Q, K, V, P0_ptr, Acc, Mx, Ls, escala, skh, skn, svh, svn,
         for s in range(ini, fin, BNK):
             r = s + tl.arange(0, BNK)
             mk = r < fin
-            k = tl.load(K + h * skh + r[:, None] * skn + d[None, :], mask=mk[:, None], other=0.0)
+            k = _leer_kv(K, Ks, h, r, mk, skh, skn, LONG, MODO_K, D, BNK)
             sc = tl.dot(q, tl.trans(k)) * escala
             if RING:
                 pr = r + R * ((ult - r) // R)  # posicion que guarda el hueco r (la mas reciente <= ult)
@@ -69,7 +70,7 @@ def _parcial_m(Q, K, V, P0_ptr, Acc, Mx, Ls, escala, skh, skn, svh, svn,
             a = tl.exp(m_i - m_s)
             p = tl.exp(sc - m_s[:, None])
             l_i = l_i * a + tl.sum(p, 1)
-            v = tl.load(V + h * svh + r[:, None] * svn + d[None, :], mask=mk[:, None], other=0.0)
+            v = _leer_kv(V, Vs, h, r, mk, svh, svn, LONG, MODO_V, D, BNK)
             acc = acc * a[:, None] + tl.dot(p.to(v.dtype), v)
             m_i = m_new
         base = (h * NSPL + sp) * (NRB * 16)
@@ -113,9 +114,10 @@ def _fusion_m(Acc, Mx, Ls, P0_ptr, Out, T: tl.constexpr, G: tl.constexpr, HQ: tl
 
 
 def atencion_multi(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, p0: torch.Tensor, escala: float, *,
-                   ring: bool = False, ventana: int = 0, ult_off: int | None = None) -> torch.Tensor:
+                   ring: bool = False, ventana: int = 0, ult_off: int | None = None, k_s: torch.Tensor = None, v_s: torch.Tensor = None) -> torch.Tensor:
     """q [T,Hq,D] (T consultas en las posiciones p0..p0+T-1; p0 = tensor escalar entero); k,v [1,Hkv,L,D] = cache completa (lineal o anillo de L huecos).
-    Devuelve [T,Hq,D]. ult_off: la ultima posicion escrita es p0 + ult_off (por defecto T-1: las T consultas ya estan escritas)."""
+    Devuelve [T,Hq,D]. ult_off: la ultima posicion escrita es p0 + ult_off (por defecto T-1: las T consultas ya estan escritas).
+    k_s, v_s: escalas si K o V van en int8 o int4, igual que en atencion_decode."""
     T, Hq, D = q.shape
     Hkv, L = k.shape[1], k.shape[2]
     G = Hq // Hkv
@@ -130,8 +132,9 @@ def atencion_multi(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, p0: torch.
     ls = torch.empty_like(mx)
     out = torch.empty(T, Hq, D, dtype=q.dtype, device=dev)
     q = q.contiguous()
-    _parcial_m[(Hkv, nspl, nrb)](q, k, v, p0, acc, mx, ls, float(escala), k.stride(1), k.stride(2), v.stride(1), v.stride(2),
-                                 T=T, G=G, HQ=Hq, D=D, NSPL=nspl, NRB=nrb, CHK=CH, BNK=(16 if D >= 512 else BN),
+    mk, mv = modo_kv(k, k_s), modo_kv(v, v_s)
+    _parcial_m[(Hkv, nspl, nrb)](q, k, v, k_s if mk else q, v_s if mv else q, p0, acc, mx, ls, float(escala), k.stride(1), k.stride(2), v.stride(1), v.stride(2),
+                                 MODO_K=mk, MODO_V=mv, T=T, G=G, HQ=Hq, D=D, NSPL=nspl, NRB=nrb, CHK=CH, BNK=(16 if D >= 512 else BN),
                                  RING=ring, W=int(ventana) if ring else 1 << 30, R=L, ULT_OFF=ult_off, LONG=L,
                                  num_warps=4, num_stages=(1 if D >= 512 else 2))
     _fusion_m[(T * Hq,)](acc, mx, ls, p0, out, T=T, G=G, HQ=Hq, D=D, NSPL=nspl, NRB=nrb, CHK=CH, RING=ring, R=L,

@@ -81,6 +81,8 @@ class ServerConfig:
     # Borradores MTP por ciclo (0..3 o auto) y formato de la capa MTP (bf16|8|6|5|4)
     mtp_k: str = field(default_factory=lambda: os.environ.get("XEIRON_MTP_K", "2"))
     mtp_bits: Optional[str] = field(default_factory=lambda: os.environ.get("XEIRON_MTP_BITS") or None)
+    # Formato de la caché de contexto de Muse para esta carga (lo pone ModelManager); None = el que elija el motor
+    cache_kv: Optional[str] = None
     # Vision: solo si el .xeiron lleva la torre integrada (visual.*). off = no se carga | demanda = pesos en RAM, suben a la GPU solo
     # para codificar cada imagen | residente = siempre en la GPU. max_px = area maxima de la imagen (1024*1024 = 1024 tokens).
     vision: str = field(default_factory=lambda: _sin_auto("XEIRON_VISION", "off"))

@@ -254,6 +254,15 @@ def aplicable(capa, x2d: torch.Tensor) -> bool:
             and 2 <= capa._bits_val() <= min(8, _MAX_BITS) and str(capa.quant_fmt).startswith("clifford_polar"))
 
 
+def _predecodificar(capa, sub, tabla, wq: torch.Tensor, bits: int, conjunta: bool) -> None:
+    """Peso int8 por planos de `capa` en `wq` (OUT * IN bytes)."""
+    if capa.enr:
+        from nucleo.transformer.Code_Cpp.gemv_int8_dispatch import expandir_enrejado
+        return expandir_enrejado(capa, wq, denso=False)
+    _predecodificar_kernel[(capa.out_features * (capa.in_features // BLOQUE),)](capa.packed_bytes, sub, tabla, wq, BITS=bits, NSUB=capa.sub_blocks,
+                                                                               ASYM=capa.asym, CONJUNTA=conjunta, num_warps=2)
+
+
 def _cuantizar_x(x2d: torch.Tensor, origen: torch.Tensor = None, gx: int = None):
     """Cuantiza x2d en el buffer de su forma. `origen`: el tensor que recibio forward(); si es EXACTAMENTE el mismo objeto (vivo)
     que el de la ultima cuantizacion en este buffer, se reutiliza (q/k/v y w1/w3 reciben el mismo hidden_states). Identidad por
@@ -298,13 +307,13 @@ def gemm_xeiron(capa, x2d: torch.Tensor, x_cuantizada=None, predecodificar: bool
     xq, xs, xsum = x_cuantizada if x_cuantizada is not None else _cuantizar_x(x2d, origen, gx)
     if predecodificar is None:
         predecodificar = os.environ.get("XEIRON_GEMM_PRE", "1") == "1"
+    predecodificar = predecodificar or bool(capa.enr)          # el modo fusionado no lee el enrejado
     sub = capa.sub_scales if capa.sub_blocks else capa.centers
     wq = xq  # puntero de relleno en modo fusionado
     if predecodificar:
         # Mismo bufer que gemm_xeiron_cat: un solo scratch int8 en vez de uno por GEMM (antes down_proj y gate+up convivian en VRAM).
         wq = _scratch_wq(N * K, x2d.device)[:N * K].view(N, K)
-        _predecodificar_kernel[(N * (K // BLOQUE),)](capa.packed_bytes, sub, tabla, wq, BITS=bits, NSUB=capa.sub_blocks,
-                                                     ASYM=capa.asym, CONJUNTA=conjunta, num_warps=2)
+        _predecodificar(capa, sub, tabla, wq, bits, conjunta)
     out = torch.empty(T, N, dtype=torch.bfloat16, device=x2d.device)
     bias = capa.bias if capa.bias is not None else out
 
@@ -367,7 +376,7 @@ def gemm_xeiron_cat(capas, x2d: torch.Tensor, origen=None):
     c0 = capas[0]
     T, K = x2d.shape
     if not all(aplicable(c, x2d) and c.in_features == K and c._bits_val() == c0._bits_val() and c.asym == c0.asym
-               and c.sub_blocks == c0.sub_blocks and c.bias is None for c in capas):
+               and c.sub_blocks == c0.sub_blocks and c.enr == c0.enr and c.bias is None for c in capas):
         return None
     gx = _GX
     bits = c0._bits_val()
@@ -406,8 +415,7 @@ def gemm_xeiron_cat(capas, x2d: torch.Tensor, origen=None):
         off = 0
         for c, n in tramo:
             sub = c.sub_scales if c.sub_blocks else c.centers
-            _predecodificar_kernel[(n * (K // BLOQUE),)](c.packed_bytes, sub, tabla, wq[off * K:(off + n) * K], BITS=bits,
-                                                         NSUB=c.sub_blocks, ASYM=c.asym, CONJUNTA=conjunta, num_warps=2)
+            _predecodificar(c, sub, tabla, wq[off * K:(off + n) * K], bits, conjunta)
             off += n
         wq2 = wq[:Nt * K].view(Nt, K)
         cent_t = cent.view(-1)[col * NB:(col + Nt) * NB]      # el kernel indexa plano: bloque = fila * NB + b
@@ -480,10 +488,15 @@ def unificar_escalas(capas) -> bool:
         return False
     g0, c0 = capas[0].gravity, capas[0].centers
     if not all(c.gravity.device == g0.device and c.gravity.dtype == g0.dtype and c.gravity.shape[1:] == g0.shape[1:]
-               and c.centers.dtype == c0.dtype and c.centers.shape[1:] == c0.shape[1:] for c in capas):
+               and c.centers.dtype == c0.dtype and c.centers.shape[1:] == c0.shape[1:]
+               and getattr(c, "sin_centro", False) == getattr(capas[0], "sin_centro", False) for c in capas):
         return False
     grav = torch.cat([c.gravity for c in capas])
-    cent = torch.cat([c.centers for c in capas])
+    if getattr(capas[0], "sin_centro", False):
+        from nucleo.common.reader import ceros_centro
+        cent = ceros_centro(sum(c.centers.shape[0] for c in capas), c0.device)
+    else:
+        cent = torch.cat([c.centers for c in capas])
     og = oc = 0
     for c in capas:
         ng, nc = c.gravity.shape[0], c.centers.shape[0]

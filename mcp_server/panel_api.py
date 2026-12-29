@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -28,7 +29,7 @@ from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 
-from mcp_server import ajustes, analisis, benchmark, descargas, equipo, estadisticas, imagenes, orquestadores
+from mcp_server import ajustes, analisis, app, benchmark, descargas, equipo, estadisticas, fichas, imagenes, orquestadores
 
 RAIZ = Path(__file__).resolve().parent.parent
 DATOS = RAIZ / "logs" / "panel"
@@ -109,15 +110,28 @@ def cuerpo_chat(datos: dict) -> dict:
         raise ErrorPanel("faltan los mensajes")
     cuerpo = {"model": str(datos.get("model") or ""), "messages": mensajes, "stream": True,
               "stream_options": {"include_usage": True},
-              "max_tokens": min(max(int(datos.get("max_tokens") or 2048), 1), 32768),
-              "temperature": min(max(float(datos.get("temperature", 0.7)), 0.0), 2.0)}
+              "max_tokens": datos.get("max_tokens"), "temperature": datos.get("temperature")}
     if not cuerpo["model"]:
         raise ErrorPanel("no hay ningún modelo cargado")
-    if isinstance(datos.get("razonar"), bool):
-        cuerpo["chat_template_kwargs"] = {"enable_thinking": datos["razonar"]}
-        if datos["razonar"]:
+    razonar = datos.get("razonar")
+    propios = {} if None not in (cuerpo["max_tokens"], cuerpo["temperature"], razonar) else _propios(cuerpo["model"])
+    for k, fabrica, tipo, minimo, maximo in (("max_tokens", 2048, int, 1, 262144), ("temperature", 0.7, float, 0.0, 2.0)):
+        v = next(x for x in (cuerpo[k], propios.get(k), fabrica) if x is not None)
+        cuerpo[k] = min(max(tipo(v), minimo), maximo)
+    if isinstance(razonar, bool):
+        cuerpo["chat_template_kwargs"] = {"enable_thinking": razonar}
+    if razonar is True or (razonar is None and propios.get("thinking")):
+        if razonar is True or datos.get("max_tokens") is None:       # razonar gasta: con el límite normal no llegaría a responder
             cuerpo["max_tokens"] = max(cuerpo["max_tokens"], 16384)
     return cuerpo
+
+
+def _propios(modelo: str) -> dict:
+    """Temperatura y longitud que tiene ese modelo en su ficha (o que recomienda quien lo hizo)."""
+    try:
+        return next((m.get("meta") or {} for m in _al_servidor("/v1/models")["data"] if m["id"] == modelo), {})
+    except (ErrorPanel, KeyError, TypeError):
+        return {}
 
 
 def chat_stream(datos: dict):
@@ -183,15 +197,20 @@ def chat_borrar(datos: dict) -> dict:
 _arranque = {"en_curso": False, "error": ""}
 
 
-def servidor_arrancar(_datos: dict | None = None) -> dict:
+def servidor_arrancar(datos: dict | None = None) -> dict:
+    modelo = str((datos or {}).get("modelo") or "")
+    if modelo and not re.fullmatch(r"[\w.\-]{1,120}", modelo):      # acaba en el entorno de un .bat
+        raise ErrorPanel("nombre de modelo no válido")
     with _CERROJO:
         if _arranque["en_curso"]:
+            if modelo:
+                raise ErrorPanel("el servidor ya se está encendiendo: espera a que termine y cambia de modelo")
             return {"ok": True, "en_curso": True}
         _arranque.update(en_curso=True, error="")
 
     def tarea():
         try:
-            _arranque["error"] = _mcp()._asegurar_servidor() or ""
+            _arranque["error"] = _mcp()._asegurar_servidor(oculto=True, **({"modelo": modelo} if modelo else {})) or ""
         except Exception as e:  # se enseña en el panel
             _arranque["error"] = str(e)
         finally:
@@ -206,14 +225,14 @@ def _pid_del_servidor() -> int | None:
     u = urlsplit(_url_servidor())
     if u.hostname not in _LOCALES or os.name != "nt":
         raise ErrorPanel("solo se puede parar un servidor local en Windows")
-    s = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=15,
+    s = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, errors="replace", timeout=15,
                        creationflags=_NO_VENTANA)
     pids = {int(p[4]) for p in (l.split() for l in s.stdout.splitlines())
             if len(p) == 5 and p[1].endswith(f":{u.port or 80}") and p[2].endswith(":0")}
     for pid in pids:
         c = subprocess.run(["powershell", "-NoProfile", "-Command",
                             f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine"],
-                           capture_output=True, text=True, timeout=30, creationflags=_NO_VENTANA)
+                           capture_output=True, text=True, errors="replace", timeout=30, creationflags=_NO_VENTANA)
         if re.search(r"\s-m\s+nucleo\.transformer\.server(\.main)?(\s|$)", c.stdout):
             return pid
     if pids:
@@ -225,7 +244,7 @@ def servidor_parar(_datos: dict | None = None) -> dict:
     pid = _pid_del_servidor()
     if pid is None:
         return {"ok": True, "detalle": "el servidor ya estaba apagado"}
-    r = subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, text=True, timeout=30,
+    r = subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, text=True, errors="replace", timeout=30,
                        creationflags=_NO_VENTANA)
     if r.returncode != 0:
         raise ErrorPanel(r.stderr.strip() or "taskkill falló", 500)
@@ -244,10 +263,12 @@ ESPEC = {
     "XEIRON_AUTO_LOAD": ("texto", None), "XEIRON_VARIANT": ("enum", ["auto", "normal", "mtp", "kv4", "mtp-kv4", "dflash"]),
     "XEIRON_CTX": ("int", (1024, 262144)), "XEIRON_MTP_K": ("int", (0, 3)),
     "XEIRON_VISION": ("enum", ["auto", "off", "demanda", "residente"]), "XEIRON_VISION_MAX_PX": ("int", (65536, 16777216)),
-    "XEIRON_MAX_VRAM_GB": ("float", (1, 256)), "XEIRON_MAX_SEQ_LEN": ("int", (512, 262144)),
+    "XEIRON_MAX_SEQ_LEN": ("int", (512, 262144)),
     "XEIRON_DEFAULT_MAX_TOKENS": ("int", (16, 65536)), "XEIRON_PREFIX_CACHE": ("bool", None),
     "XEIRON_THINKING": ("bool", None), "XEIRON_GEMM_INT8": ("bool", None), "XEIRON_FUSION_Q35": ("bool", None),
     "XEIRON_MONITOR_ATENCION": ("bool", None),
+    "XEIRON_KV_DTYPE": ("enum", ["bf16", "int8", "k8v4", "int4", "enr5", "enr4"]), "XEIRON_PREFIJO_RAM_GB": ("float", (0, 256)),
+    "XEIRON_REPETICION": ("bool", None), "XEIRON_TENSOR": ("bool", None), "XEIRON_KV_TRANSF": ("bool", None),
     "PANEL_COMFYUI_URL": ("url", None),
     "PANEL_BENCHMARK_URL": ("fijo", None),       # adonde van los reportes: solo editando el fichero a mano
     "XEIRON_SERVER_URL": ("url", None), "XEIRON_AUTOARRANQUE": ("bool", None),
@@ -260,21 +281,28 @@ ESPEC = {
 }
 
 
+_SIN_USO = {"XEIRON_MAX_VRAM_GB"}                 # siguen en ficheros antiguos, pero ningún programa los mira
+# Del motor 1.1. Se ofrecen aunque el config.json sea de una versión anterior, con lo que hace el motor si no están
+_MOTOR_11 = {"XEIRON_KV_DTYPE": "", "XEIRON_PREFIJO_RAM_GB": 3, "XEIRON_REPETICION": True, "XEIRON_TENSOR": True, "XEIRON_KV_TRANSF": True}
+
+
 def ajustes_leer() -> dict:
     datos = _leer_json(ajustes.FICHERO, None)
     if not isinstance(datos, dict):
         raise ErrorPanel(f"no se pudo leer {ajustes.FICHERO}", 500)
-    secciones = []
+    secciones, nuevo = [], fichas.perfiles.motor_con_enrejado()
+    if isinstance(datos.get("servidor"), dict) and nuevo:
+        datos["servidor"] = {**_MOTOR_11, **datos["servidor"]}
     for seccion, contenido in datos.items():
         if seccion.startswith("_") or not isinstance(contenido, dict):
             continue
         campos = []
         for k, v in contenido.items():
-            if k.startswith("_"):
+            if k.startswith("_") or k in _SIN_USO or (k in _MOTOR_11 and not nuevo):
                 continue
             tipo, extra = ESPEC.get(k, ("texto", None))
             fijado = k in os.environ and k not in ajustes.APLICADAS
-            campos.append({"clave": k, "valor": v, "tipo": tipo, "opciones": extra if tipo == "enum" else None,
+            campos.append({"clave": k, "valor": v, "tipo": tipo, "opciones": extra if tipo == "enum" else None, "rango": extra if tipo in ("int", "float") else None,
                            "entorno": os.environ[k] if fijado else None})
         secciones.append({"nombre": seccion, "nota": contenido.get("_nota", ""), "campos": campos})
     return {"fichero": str(ajustes.FICHERO), "secciones": secciones}
@@ -325,20 +353,26 @@ def ajustes_guardar(datos: dict) -> dict:
         DATOS.mkdir(parents=True, exist_ok=True)
         copia = DATOS / f"config.json.{time.time_ns()}.bak"
         copia.write_bytes(ajustes.FICHERO.read_bytes())
-        faltan = [k for k in limpios if not any(isinstance(c, dict) and k in c for c in actual.values())]
+        ausentes = [k for k in limpios if not any(isinstance(c, dict) and k in c for c in actual.values())]
+        anadir = [k for k in ausentes if k in _MOTOR_11 and actual.get("servidor")]
+        faltan = [k for k in ausentes if k not in anadir]
         if faltan:
             raise ErrorPanel(f"no están en config.json: {', '.join(faltan)}")
         # Se cambia solo el valor en el texto, para conservar el formato y los finales de línea del fichero
         texto = ajustes.FICHERO.read_bytes().decode("utf-8")
+        for k in anadir:                             # config.json de una versión anterior: se añade al principio de su sección
+            texto, n = re.subn(r'("servidor"\s*:\s*\{)', lambda m, k=k: m.group(1) + f'\n    "{k}": {json.dumps(_MOTOR_11[k])},', texto, count=1)
         for k, v in limpios.items():
             patron = r'("%s"\s*:\s*)("(?:[^"\\]|\\.)*"|[^,}\s]+)' % re.escape(k)
             texto, n = re.subn(patron, lambda m, v=v: m.group(1) + json.dumps(v, ensure_ascii=False), texto)
             if n != 1:
                 raise ErrorPanel(f"{k}: no se puede editar con seguridad; cámbialo a mano", 500)
+        json.loads(texto)
         tmp = ajustes.FICHERO.with_name(ajustes.FICHERO.name + ".tmp")
         tmp.write_bytes(texto.encode("utf-8"))
         os.replace(tmp, ajustes.FICHERO)
-    return {"ok": True, "copia": str(copia), "nota": "Reinicia el servidor, el MCP y el panel para aplicarlo."}
+    del_servidor = {k for k in limpios if k in (actual.get("servidor") or {}) or k in _MOTOR_11}
+    return {"ok": True, "copia": str(copia), "servidor": bool(del_servidor), "programas": bool(set(limpios) - del_servidor)}
 
 
 # ── Habilidades (lo que el agente aprende) ─────────────────────────────────
@@ -564,6 +598,34 @@ def plantilla_guardar(datos: dict) -> dict:
 
 # ── Interior del motor ─────────────────────────────────────────────────────
 
+class SinServidor(ErrorPanel):
+    """No hay nadie escuchando: se puede seguir con lo que hay en el disco."""
+
+
+def apagado(url: str) -> bool:
+    """¿No escucha nadie en este ordenador? Windows tarda 2 s en rechazar una conexión; un servidor local la acepta al instante."""
+    u = urlsplit(url)
+    if u.hostname not in _LOCALES:
+        return False
+    try:
+        socket.create_connection((u.hostname, u.port or 80), timeout=0.4).close()
+        return False
+    except OSError:
+        return True
+
+
+def _servidor_o_disco(ruta: str, cuerpo: dict | None, en_disco) -> dict:
+    try:
+        if apagado(_url_servidor()):
+            raise SinServidor("el servidor está apagado", 502)
+        return _al_servidor(ruta, cuerpo)
+    except SinServidor:
+        try:
+            return en_disco()
+        except (fichas.ErrorFichas, ValueError) as e:
+            raise ErrorPanel(str(e)) from None
+
+
 def _al_servidor(ruta: str, cuerpo: dict | None = None) -> dict:
     cab = {"Content-Type": "application/json"}
     if os.environ.get("XEIRON_API_KEY"):
@@ -580,8 +642,10 @@ def _al_servidor(ruta: str, cuerpo: dict | None = None) -> dict:
         if e.code == 404 and detalle in (None, "Not Found"):       # la ruta no existe: servidor anterior a esta función
             raise ErrorPanel("este servidor no trae esta función: reinícialo con la versión nueva", 502) from None
         raise ErrorPanel(str(detalle or f"HTTP {e.code}"), 502) from None
-    except (URLError, OSError, ValueError):
-        raise ErrorPanel("el servidor está apagado", 502) from None
+    except (URLError, OSError, ValueError) as e:
+        if isinstance(getattr(e, "reason", e), ConnectionRefusedError):
+            raise SinServidor("el servidor está apagado", 502) from None
+        raise ErrorPanel("el servidor no contesta", 502) from None
 
 
 def motor(q: dict) -> dict:
@@ -750,9 +814,21 @@ def _campos(d: dict, *nombres: str) -> dict:
     return {k: d[k] for k in nombres if k in d}
 
 
+def _ficha_guardar(d: dict, c: dict) -> dict:
+    return _servidor_o_disco(_ruta_modelo("ficha", d), c, lambda: fichas.guardar(str(d.get("model_id") or ""), **c))
+
+
+def _ficha_plan(d: dict, c: dict) -> dict:
+    return _servidor_o_disco(_ruta_modelo("plan", d), c, lambda: fichas.plan(str(d.get("model_id") or ""), **c))
+
+
+def _roles_guardar(c: dict) -> dict:
+    return _servidor_o_disco("/xeiron/roles", c, lambda: fichas.guardar_roles(c))
+
+
 GET = {
-    "ficha": lambda q: _al_servidor(_ruta_modelo("ficha", q)),
-    "roles": lambda q: _al_servidor("/xeiron/roles"),
+    "ficha": lambda q: _servidor_o_disco(_ruta_modelo("ficha", q), None, lambda: fichas.ficha(str(q.get("model_id") or ""))),
+    "roles": lambda q: _servidor_o_disco("/xeiron/roles", None, fichas.roles),
     "estadisticas": lambda q: analisis.detalle(int(q.get("dias") or 30), str(q.get("modelo") or "")),
     "estadisticas/agentes": lambda q: analisis.agentes(int(q.get("dias") or 30)),
     "estadisticas.csv": lambda q: {"csv": analisis.csv_texto(q.get("tabla", "usos"))},
@@ -777,12 +853,12 @@ GET = {
     "programadas": lambda q: {"programadas": programadas_lista()},
 }
 POST = {
-    "ficha/guardar": lambda d: _al_servidor(_ruta_modelo("ficha", d), _campos(d, "perfil", "ajustes", "guardar_como", "borrar_perfil")),
-    "ficha/plan": lambda d: _al_servidor(_ruta_modelo("plan", d), _campos(d, "perfil", "ajustes")),
-    "roles/guardar": lambda d: _al_servidor("/xeiron/roles", _campos(d, "ligero", "pesado")),
+    "ficha/guardar": lambda d: _ficha_guardar(d, _campos(d, "perfil", "ajustes", "guardar_como", "borrar_perfil")),
+    "ficha/plan": lambda d: _ficha_plan(d, _campos(d, "perfil", "ajustes")),
+    "roles/guardar": lambda d: _roles_guardar(_campos(d, "ligero", "pesado")),
     "chat/guardar": chat_guardar, "chat/borrar": chat_borrar,
     "servidor/arrancar": servidor_arrancar, "servidor/parar": servidor_parar,
-    "ajustes": ajustes_guardar,
+    "ajustes": ajustes_guardar, "acceso/crear": lambda d: {"ruta": app.crear_acceso()},
     "agente/lanzar": agente_lanzar, "agente/continuar": agente_continuar, "agente/cancelar": agente_cancelar,
     "agente/deshacer": agente_deshacer, "plantillas/guardar": plantilla_guardar,
     "orquestadores/conectar": lambda d: orquestadores.conectar(str(d.get("cual") or ""), d.get("modelo"), _ctx(d), d.get("por_defecto") is True),

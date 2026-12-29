@@ -296,6 +296,7 @@ def instalar() -> bool:
         return True
 
     from nucleo.transformer import fusion_qwen3_te as fq3
+    from nucleo.transformer.Code_Cpp.gemv_int8_dispatch import gemv_unidas
 
     _ORIG.update(
         rms=M.MuseGlimmerRMSNorm.forward,
@@ -328,6 +329,10 @@ def instalar() -> bool:
             if res is not None:
                 gu, sizes = res
                 return self.down_proj(fq3.silu_mul_cat(gu, sizes[0]))
+        else:                                       # decode y verificacion: gate+up en un solo lanzamiento (unir_filas al cargar)
+            res = gemv_unidas((self.gate_proj, self.up_proj), x)
+            if res is not None:
+                return self.down_proj(fq3.silu_mul_cat(res[0], res[1][0]))
         g = self.gate_proj(x)
         u = self.up_proj(x)
         return self.down_proj(fq3.silu_mul(g, u))
@@ -361,9 +366,13 @@ def instalar() -> bool:
                 q_raw, k_raw, v_raw, gate_raw = cat_y.split(sizes, dim=-1)
                 qkvg = (q_raw, k_raw, v_raw, gate_raw)
         if qkvg is None:
-            q_raw = self.q_proj(hidden_states)
-            k_raw = self.k_proj(hidden_states)
-            v_raw = self.v_proj(hidden_states)
+            res = gemv_unidas((self.q_proj, self.k_proj, self.v_proj), hidden_states) if T <= 16 else None
+            if res is not None:
+                q_raw, k_raw, v_raw = res[0].split(res[1], dim=-1)
+            else:
+                q_raw = self.q_proj(hidden_states)
+                k_raw = self.k_proj(hidden_states)
+                v_raw = self.v_proj(hidden_states)
             gate_raw = self.gate_proj(hidden_states)
 
         cos, sin = position_embeddings if position_embeddings is not None else (None, None)
@@ -384,9 +393,21 @@ def instalar() -> bool:
         value_states = v_raw.view(hidden_shape).transpose(1, 2).contiguous()
 
         capa = cache.layers[self.layer_idx] if cache is not None else None
+        # Cache global con enrejado (Code_Cpp/kv_enr.py): se comprime el token (o los T de la verificacion) y la atencion lee los codigos.
+        if getattr(capa, "es_enr", False) and capa.is_initialized and (capa.verificando or T == 1):
+            pos = capa.pos_ext if capa.verificando else capa.cumulative_length.reshape(1).to(torch.int64)
+            capa.escribir(key_states, value_states, pos)
+            o = capa.atender(query_states, pos, self.scaling)
+            if not capa.verificando:
+                capa.cumulative_length.add_(1)
+            return self.o_proj(mul_sigmoid_fusionado(o.reshape(*input_shape, -1), gate_raw)), None
         # Verificacion especulativa (decode_dflash_muse): T consultas a la vez, cada una con su mascara causal o de ventana; longitud en tensor.
         if getattr(capa, "verificando", False):
             from nucleo.transformer.Code_Triton.atencion_multi import atencion_multi
+            if getattr(capa, "es_cuant", False):
+                capa.escribir(key_states, value_states)
+                o = atencion_multi(query_states[0].transpose(0, 1), capa.k_q, capa.v_q, capa.pos_ext.to(torch.int32), self.scaling, k_s=capa.k_s, v_s=capa.v_s)
+                return self.o_proj(mul_sigmoid_fusionado(o.reshape(*input_shape, -1), gate_raw)), None
             k_c, v_c = cache.update(key_states, value_states, self.layer_idx)
             anillo = getattr(capa, "anillo", False)
             o = atencion_multi(query_states[0].transpose(0, 1), k_c, v_c, capa.pos_ext.to(torch.int32), self.scaling,
@@ -394,13 +415,13 @@ def instalar() -> bool:
             return self.o_proj(mul_sigmoid_fusionado(o.reshape(*input_shape, -1), gate_raw)), None
         # Decode con la cache global en int8 o int4: el kernel la lee directamente. Por update() se descuantizaba la cache ENTERA a bf16 en
         # cada token (A4-S a 100K: 32,7 tok/s y ~200 MiB mas en el grafo).
-        if (T == 1 and getattr(capa, "es_cuant", False) and not getattr(capa, "anillo", False) and capa.modo in ("int8", "int4")
+        if (T == 1 and getattr(capa, "es_cuant", False) and not getattr(capa, "anillo", False) and capa.modo != "fp8"
                 and getattr(capa, "is_initialized", False) and not os.environ.get("XEIRON_SIN_ATENCION_TRITON")):
             from nucleo.transformer.Code_Triton.atencion_decode import atencion_decode, aplicable
             if aplicable(query_states, capa.k_q):
                 from nucleo.transformer.tools.cache_kv_cuant import _cuantizar
-                kq, ks = _cuantizar(key_states, capa.modo)
-                vq, vs = _cuantizar(value_states, capa.modo)
+                kq, ks = _cuantizar(key_states, capa.modo_k)
+                vq, vs = _cuantizar(value_states, capa.modo_v)
                 idx = capa.cumulative_length.reshape(1)
                 for dst, src in ((capa.k_q, kq), (capa.v_q, vq), (capa.k_s, ks), (capa.v_s, vs)):
                     dst.index_copy_(2, idx, src)

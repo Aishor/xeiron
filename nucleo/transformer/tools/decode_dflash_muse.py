@@ -27,8 +27,10 @@ import torch
 import torch.nn.functional as F
 
 from nucleo.transformer.tools.cache_anillo import CapaAnillo, CapaGlobalPos
+from nucleo.transformer.tools.cache_kv_cuant import CapaGlobalPosCuant
 from nucleo.transformer.tools.control_borrador import ControlBorrador
 from nucleo.transformer.tools.decode_grafo_cuda import DecodificadorGrafo, probs_filtradas
+from nucleo.transformer.tools.repeticion import BuscadorRepeticion
 
 BF = torch.bfloat16
 BLOQUE = 16
@@ -70,7 +72,7 @@ class BorradorDFlash:
                 continue
             t = r.load_clifford_tensors(k, device=str(dev))
             capa = LinearCliffordPolar(in_features=e.shape[1], out_features=e.shape[0], packed_bytes=t["packed_bytes"], centers=t["centers"],
-                                       gravity=t["gravity"], r_packed=t.get("r_packed"), sub_scales=t.get("sub_scales"), block_size=e.block_size,
+                                       gravity=t["gravity"], r_packed=t.get("r_packed"), sub_scales=t.get("sub_scales"), tabla_enr=t.get("tabla_enr"), block_size=e.block_size,
                                        pad_len=e.pad_len, bits=e.bits, quant_fmt=str(e.quant_fmt), hadamard_group=getattr(e, "hadamard_group", 0) or 0).to(dev)
             if n.endswith("codebook"):
                 m = capa.reconstruir_peso().clone()
@@ -80,6 +82,8 @@ class BorradorDFlash:
                 self.w[n] = m
             else:
                 self.lin[n[:-len(".weight")]] = capa
+        from nucleo.transformer.Code_Cpp.gemv_int8_dispatch import registrar_capas
+        registrar_capas(self.lin.values())
         self.dev, self.lm, self.mascara = dev, lm_head, emb[d["mask_token_id"]].to(dev, BF).view(1, -1)
         self.ids, self.L, self.hd = d["target_layer_ids"], c["num_hidden_layers"], c["head_dim"]
         self.H, self.Hkv, self.V = c["num_attention_heads"], c["num_key_value_heads"], c["sliding_window"]
@@ -132,6 +136,17 @@ class BorradorDFlash:
                 self.v[i].index_copy_(1, s, v)
             self.pos.index_copy_(0, s, p)
 
+    def leer(self, f, f0):
+        """Dentro del grafo: incorpora 16 estados de las posiciones f0..f0+15 sin proponer nada (rondas de copia)."""
+        c = _rms(self.lin["fc"](f), self.w["hidden_norm.weight"])
+        pc = f0 + self.rel
+        s = pc % self.R
+        for i in range(self.L):
+            k, v = self._kv(i, c, pc)
+            self.k[i].index_copy_(1, s, k)
+            self.v[i].index_copy_(1, s, v)
+        self.pos.index_copy_(0, s, pc)
+
     def olvidar_desde(self, p: int) -> None:
         self.pos.masked_fill_(self.pos >= p, -1)
 
@@ -181,27 +196,39 @@ class BorradorDFlash:
         return torch.cat(camino)
 
 
+def kv_por_defecto(cfg, device="cuda") -> str:
+    """enr5 (5,25 bits, Code_Cpp/kv_enr.py) si la tarjeta y el modelo lo admiten; si no, bf16. XEIRON_KV_DTYPE manda sobre esto."""
+    apta = torch.device(device).type == "cuda" and torch.cuda.get_device_capability(device)[0] >= 8
+    return "enr5" if apta and cfg.head_dim == 128 and cfg.num_attention_heads == 16 * cfg.num_key_value_heads else "bf16"
+
+
 class DecodificadorDFlashMuse(DecodificadorGrafo):
     TAMS = (16, 8, 4)
     T = BLOQUE              # la cola de inferencia reserva T + 1 posiciones libres
 
     def __init__(self, modelo, ruta_borrador: str, max_len: int = 4096, device: str = "cuda", tams=None):
-        if os.environ.get("XEIRON_KV_DTYPE", "bf16").lower() != "bf16":
-            raise RuntimeError("DFlash con Muse: la verificacion lee la cache KV en bf16 (quita XEIRON_KV_DTYPE)")
+        antes = os.environ.get("XEIRON_KV_DTYPE")
+        kv = (antes or kv_por_defecto(modelo.config.get_text_config(), device)).lower()      # cache KV de las 13 capas globales; las de ventana siguen en bf16
+        if kv not in ("bf16", "int8", "k8v4", "int4", "enr4", "enr5"):
+            raise RuntimeError(f"DFlash con Muse: XEIRON_KV_DTYPE={kv} no vale (bf16, int8, k8v4, int4, enr4 o enr5)")
         previo = os.environ.get("XEIRON_ANILLO_TAM")
         os.environ["XEIRON_ANILLO_TAM"] = str(modelo.config.get_text_config().sliding_window + BLOQUE)
+        os.environ["XEIRON_KV_DTYPE"] = kv                                 # lo lee el decodificador base
         try:
             super().__init__(modelo, max_len=max_len, device=device)
         finally:
             os.environ.pop("XEIRON_ANILLO_TAM", None)
+            os.environ.pop("XEIRON_KV_DTYPE", None)
+            if antes is not None:
+                os.environ["XEIRON_KV_DTYPE"] = antes
             if previo is not None:
                 os.environ["XEIRON_ANILLO_TAM"] = previo
         if not self._sin_mascara_muse:
             raise RuntimeError("DecodificadorDFlashMuse requiere la fusion de Muse-Glimmer")
         self._muse_cubos = ()                       # el prefill con grafo no deja leer los estados intermedios que necesita el borrador
         for i, c in enumerate(self.cache.layers):
-            if not isinstance(c, CapaAnillo):
-                self.cache.layers[i] = CapaGlobalPos(max_cache_len=max_len)
+            if not isinstance(c, CapaAnillo) and not kv.startswith("enr"):          # la de enrejado ya sabe escribir en la posicion del borrador
+                self.cache.layers[i] = CapaGlobalPos(max_cache_len=max_len) if kv == "bf16" else CapaGlobalPosCuant(max_cache_len=max_len, modo=kv)
             self.cache.layers[i].pos_ext = self.pos
         self.tams = tuple(tams or self.TAMS)
         base = modelo.model.language_model if hasattr(modelo.model, "language_model") else modelo.model
@@ -229,6 +256,8 @@ class DecodificadorDFlashMuse(DecodificadorGrafo):
         self.rondas = self.emitidos = self.sueltos = 0
         self.control = ControlBorrador() if os.environ.get("XEIRON_DFLASH_PAUSA", "0") == "1" else None
         self.uso = {t: 0 for t in self.tams}
+        self.copiar = os.environ.get("XEIRON_REPETICION", "1") == "1"     # prompt lookup: rondas que copian de la conversacion (repeticion.py)
+        self.copias = self.copiados = 0             # rondas de copia y tokens que confirmaron
 
     # ---- estados intermedios del modelo grande ----
     def _gancho(self, i, y, ultimo):
@@ -295,14 +324,60 @@ class DecodificadorDFlashMuse(DecodificadorGrafo):
                 self.g_ver[T], self.sal[T] = self._grafo(lambda T=T: self._paso_verificar(T))
             for T in sorted(self.tams, reverse=True):
                 self.g_borr[T], _ = self._grafo(lambda T=T: self._paso_borrador(T))
+            self.g_leer = self._grafo(lambda: self.borr.leer(self.F, self.f0))[0] if self.copiar else None
         finally:
             gd.ANCHO = previo
+        if any(k[-1] == "tensor" for k in gd._GRIDS):
+            self.COSTE, self.COSTE_COPIA = self.COSTE_TENSOR, self.COSTE_COPIA_TENSOR
 
     # ---- bucle ----
     def _embeber(self, ids):
         return self.emb(torch.tensor([ids], device=self.emb.weight.device))
 
     COSTE = {16: 37.2, 8: 29.3, 4: 25.8}       # ms por ronda (borrador + verificacion) medidos en la RTX 5070 Ti
+    COSTE_TENSOR = {16: 31.3, 8: 27.2, 4: 25.8}      # lo mismo si las matrices van por tensor cores (A3-S con enrejado sin centro, 32K)
+
+    COSTE_COPIA = {16: 37.4, 8: 24.6}          # ronda de copia: solo verificar
+    COSTE_COPIA_TENSOR = {16: 25.7, 8: 21.7}
+    COSTE_LEER = 2.0                           # lo que costara luego que el borrador lea los estados de esa ronda
+
+    def _elegir_copia(self, busca):
+        """(tokens copiados, longitud de la coincidencia) si se espera que rindan mas por ms que el borrador neuronal; si no, None."""
+        d, largo = self._vista = busca.proponer(max(self.tams) - 1)
+        if not d:
+            return None
+        T = max((t for t in self.tams if t in self.COSTE_COPIA), key=lambda t: busca.esperados(largo, t - 1) / (self.COSTE_COPIA[t] + self.COSTE_LEER))
+        copia = busca.esperados(largo, T - 1) / (self.COSTE_COPIA[T] + self.COSTE_LEER)
+        h = self._hist or [4]                   # sin rondas todavia: lo que suele aceptar
+        borrador = max(sum(min(e, t) for e in h) / len(h) / self.COSTE.get(t, 37.2) for t in self.tams)
+        return (d[:T - 1], largo) if copia > busca.MARGEN * borrador else None
+
+    def _guardar_estados(self, pend, ini, p):
+        """Antes de una ronda sin borrador: aparta las filas de F que el borrador aun no ha leido, que la verificacion va a pisar."""
+        f0 = int(self.f0)
+        if not pend:
+            ini = f0
+        pend.append(self.F[:p - f0].clone())
+        if sum(len(x) for x in pend) > 2048:                 # solo ve los ultimos 2048 (cada fila son 5 estados de 6656: 136 MB como mucho)
+            f = torch.cat(pend)
+            pend[:], ini = [f[-2048:]], ini + len(f) - 2048
+        return ini
+
+    def _devolver_estados(self, pend, ini, p):
+        """El borrador vuelve a trabajar: lee lo apartado y la ronda recibe en F las ultimas filas (las que sobren caen en p o despues: no se miran)."""
+        f = torch.cat(pend)
+        while len(f) > BLOQUE:
+            if self.g_leer is None or len(f) > 40 * BLOQUE:  # sin grafo (borrador en pausa) o muy atrasado: de golpe
+                self.borr.ingerir(f[:-BLOQUE], ini)
+                f, ini = f[-BLOQUE:], p - BLOQUE
+            else:
+                self.F.copy_(f[:BLOQUE])
+                self.f0.fill_(ini)
+                self.g_leer.replay()
+                f, ini = f[BLOQUE:], ini + BLOQUE
+        self.F[:len(f)].copy_(f)
+        self.f0.fill_(ini)
+        pend.clear()
 
     def _elegir(self) -> int:
         """Filas a verificar: las que mas tokens por ms habrian dado en las ultimas rondas."""
@@ -337,15 +412,16 @@ class DecodificadorDFlashMuse(DecodificadorGrafo):
             if on_token:
                 on_token(z)
             self._hist = deque(maxlen=8)
-            pend, ini = [], 0                       # estados que el borrador aun no ha leido por estar en pausa
+            pend, ini = [], 0                       # estados que el borrador aun no ha leido (en pausa o en rondas de copia)
+            busca = BuscadorRepeticion(input_ids.view(-1).tolist() + [z]) if self.copiar else None
+            en_f0 = False                           # pausa: las filas de F ya estan en pend
             if self.control:
                 self.control.reiniciar()
             while len(gen) < max_new_tokens and not (gen[-1] in eos and len(gen) > min_new_tokens):
                 self.pos.fill_(p)
                 if self.control and not self.control.usar_borrador():
-                    if not pend:                    # filas aceptadas de la ultima ronda, antes de que el paso suelto pise F
-                        ini = int(self.f0)
-                        pend = list(self.F[:p - ini].clone().split(1))
+                    if not en_f0:                   # filas aceptadas de la ultima ronda, antes de que el paso suelto pise F
+                        ini, en_f0 = self._guardar_estados(pend, ini, p), True
                     self.ent[:, :1].copy_(self._embeber([z]), non_blocking=True)
                     self.g_ver[1].replay()
                     pend.append(self.F[:1].clone())
@@ -355,20 +431,29 @@ class DecodificadorDFlashMuse(DecodificadorGrafo):
                     self.sueltos += 1
                     p += 1
                     gen.append(z)
+                    if busca:
+                        busca.anadir([z])
                     if on_token:
                         on_token(z)
                     continue
-                if pend:                            # se reanuda: el borrador lee lo pendiente y la ronda recibe las 16 ultimas filas
-                    f = torch.cat(pend)
-                    self.borr.ingerir(f[:-BLOQUE], ini)
-                    self.F.copy_(f[-BLOQUE:])
-                    self.f0.fill_(p - BLOQUE)
-                    pend = []
-                T = self._elegir()
-                self.ancla.fill_(z)
-                self.ancla_emb.copy_(self.emb.weight[z:z + 1], non_blocking=True)
-                self.g_borr[T].replay()
-                d = self.prop[:T - 1].tolist()
+                copia = self._elegir_copia(busca) if busca else None
+                if copia:
+                    d, largo = copia
+                    T = len(d) + 1
+                    if not en_f0:
+                        ini = self._guardar_estados(pend, ini, p)
+                    self.prop[:T - 1].copy_(torch.tensor(d), non_blocking=True)
+                else:
+                    if pend:
+                        if not en_f0:               # lo que dejo en F la ultima ronda de copia
+                            ini = self._guardar_estados(pend, ini, p)
+                        self._devolver_estados(pend, ini, p)
+                    T = self._elegir()
+                    self.ancla.fill_(z)
+                    self.ancla_emb.copy_(self.emb.weight[z:z + 1], non_blocking=True)
+                    self.g_borr[T].replay()
+                    d = self.prop[:T - 1].tolist()
+                en_f0 = False
                 self.ent[:, :T].copy_(self._embeber([z] + d), non_blocking=True)
                 self.g_ver[T].replay()
                 lgs, arg = self.sal[T]
@@ -391,9 +476,18 @@ class DecodificadorDFlashMuse(DecodificadorGrafo):
                 self.uso[T] += 1
                 self.emitidos += k + 1
                 e = min(2 * T, BLOQUE) if k + 1 >= T else k + 1   # ronda aceptada entera: no se sabe hasta donde habria llegado
-                self._hist.append(e)
+                if copia:
+                    busca.anotar(largo, k, T - 1)
+                    self.copias += 1
+                    self.copiados += k + 1
+                else:
+                    self._hist.append(e)
+                    if busca:
+                        busca.observar(*self._vista)
+                if busca:
+                    busca.anadir(d[:k] + [z])
                 p += k + 1
-                if self.control:
+                if self.control and not copia:
                     mejor = max(self.tams, key=lambda t: min(e, t) / self.COSTE.get(t, 37.2))     # se juzga al borrador, no la T elegida
                     self.control.anotar_ronda(mejor, min(e, mejor))
                 for t in d[:k] + [z]:

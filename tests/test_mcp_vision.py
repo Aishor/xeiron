@@ -61,6 +61,28 @@ def test_load_pasa_variant_vision_y_ctx(falso):
     assert "visión: demanda" in out
 
 
+def test_load_pasa_las_opciones_del_motor_nuevo(falso):
+    llamadas, resp = falso
+    resp["/xeiron/load"] = {"model_id": "m", "vram_mb": 1.0, "cache_kv": "enr4"}
+    out = srv.xeiron_load_model("m", borrador="si", cache_kv="enr4", borrador_k=3)
+    assert llamadas[0][1] == {"model_id": "m", "draft": "si", "settings": {"cache_kv": "enr4", "borrador_k": 3}}
+    assert "caché: enr4" in out
+
+
+def test_load_reinicia_si_el_modelo_pide_otro_entorno(falso, monkeypatch):
+    llamadas, resp = falso
+    resp["/xeiron/load"] = {"error": "HTTP 400: q necesita otra versión de transformers: ..."}
+    def reinicia(modelo):
+        resp["/xeiron/load"] = {"model_id": "q", "vram_mb": 1.0, "ctx": 65536}
+        llamadas.append(("reinicio", modelo))
+    monkeypatch.setattr(srv, "_reiniciar_con", reinicia)
+    assert "Cargado q" in srv.xeiron_load_model("q", borrador_k=3)
+    assert [x[0] for x in llamadas] == ["/xeiron/load", "reinicio", "/xeiron/load"] and llamadas[0] == llamadas[2]
+    resp["/xeiron/load"] = {"error": "HTTP 400: q necesita otra versión de transformers: ..."}
+    monkeypatch.setattr(srv, "_reiniciar_con", lambda m: "está respondiendo")
+    assert srv.xeiron_load_model("q") == "Error: está respondiendo"
+
+
 @pytest.mark.parametrize("codigo,pista", [("409", "generando"), ("400", "no válido")])
 def test_load_explica_409_y_400(falso, codigo, pista):
     _, resp = falso
@@ -144,3 +166,24 @@ def test_listar_arranca_el_servidor_y_explica_si_no_puede(falso, monkeypatch):
     assert "Modelos XEIRON" in srv.xeiron_list_models() and arranques == [1]
     monkeypatch.setattr(srv, "_asegurar_servidor", lambda: "la GPU está ocupada")
     assert srv.xeiron_list_models() == "Error: la GPU está ocupada"
+
+
+@pytest.mark.parametrize("razonar", [None, True])
+def test_razonamiento_aparte_no_se_confunde_con_la_respuesta(falso, razonar):
+    _, resp = falso
+    def pon(contenido, fin):
+        resp["/v1/chat/completions"] = {"choices": [{"message": {"content": contenido, "reasoning_content": "pienso"}, "finish_reason": fin}], "usage": {}}
+    pon("a medias", "length")
+    assert srv.xeiron_chat("m", "x", razonar=razonar).startswith("a medias")      # cortada, pero lo escrito vale
+    pon(None, "length")
+    assert "razonamiento agotó" in srv.xeiron_chat("m", "x", razonar=razonar)
+
+
+def test_temperatura_la_pedida_la_del_modelo_o_la_de_siempre(falso, monkeypatch, tmp_path):
+    llamadas, _ = falso
+    monkeypatch.setitem(META, "Cascade", {"loaded": True, "temperature": 1.0})
+    f = tmp_path / "a.txt"
+    f.write_text("hola", encoding="utf-8")
+    srv.xeiron_chat("Cascade", "x"); srv.xeiron_chat("Cascade", "x", temperature=0.0); srv.xeiron_chat("Qwen3-4B", "x")
+    srv.xeiron_tarea("resume", [str(f)], model="Cascade"); srv.xeiron_tarea("resume", [str(f)], model="Qwen3-4B")
+    assert [d["temperature"] for r, d in llamadas if r == "/v1/chat/completions"] == [1.0, 0.0, 0.7, 1.0, 0.2]

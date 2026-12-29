@@ -61,9 +61,13 @@ class DecodificadorGrafo:
         con_anillo = (con_anillo_g or con_anillo_m) and not os.environ.get("XEIRON_SIN_ANILLO")
         kv_dtype = os.environ.get("XEIRON_KV_DTYPE", "bf16").lower()
         kv_scope = os.environ.get("XEIRON_KV_SCOPE", "global").lower()
-        usar_kv_cuant = con_anillo_m and kv_dtype in ("int8", "fp8", "int4")
+        usar_kv_cuant = con_anillo_m and kv_dtype in ("int8", "fp8", "int4", "k8v4")
         if usar_kv_cuant:
             from nucleo.transformer.tools.cache_kv_cuant import CapaAnilloCuant, StaticLayerCuant
+        con_enr = con_anillo_m and kv_dtype in ("enr4", "enr5")
+        if con_enr:
+            from nucleo.transformer.Code_Cpp.kv_enr import CapaGlobalEnr, transformadas
+            transf = transformadas(modelo.config.model_type, len(self.cache.layers))
         for i, capa in enumerate(self.cache.layers):
             if getattr(capa, "is_sliding", False):
                 if con_anillo:
@@ -73,6 +77,8 @@ class DecodificadorGrafo:
                         self.cache.layers[i] = CapaAnillo(capa.max_cache_len, largo_mascara=max_len, tam=int(os.environ.get("XEIRON_ANILLO_TAM", 0)))
                 else:
                     self.cache.layers[i] = StaticLayer(max_cache_len=max_len)
+            elif con_enr:
+                self.cache.layers[i] = CapaGlobalEnr(max_cache_len=max_len, bits=int(kv_dtype[-1]), transf=transf.get(i))
             elif usar_kv_cuant:
                 self.cache.layers[i] = StaticLayerCuant(max_cache_len=max_len, modo=kv_dtype)
         self.inp = torch.zeros(1, 1, dtype=torch.long, device=self.dev)
@@ -92,7 +98,7 @@ class DecodificadorGrafo:
             self.rt.instalar(modelo)
             from nucleo.transformer.tools.prefijo_cache import PrefijoGDN
             cfg_t = modelo.config.get_text_config() if hasattr(modelo.config, "get_text_config") else modelo.config
-            self._prefijo = PrefijoGDN(self.cache, cfg_t.layer_types, alinear=self.trozo if os.environ.get("XEIRON_PREFIJO_EXACTO", "1") == "1" else 0)
+            self._prefijo = PrefijoGDN(self.cache, cfg_t.layer_types, alinear=self.trozo if os.environ.get("XEIRON_PREFIJO_EXACTO", "1") == "1" else 0, kv=self.rt.cache)
         # Embeddings en RAM de CPU (vocabularios enormes: 2.5GB en Qwen3.8-27B): la busqueda de
         # una fila por token se hace en CPU y el grafo recibe el vector ya embebido.
         self.emb = modelo.get_input_embeddings()
@@ -363,8 +369,8 @@ class DecodificadorGrafo:
                 if self.abortar is not None and self.abortar.is_set():
                     from nucleo.transformer.tools.prefijo_cache import PrefillInterrumpido
                     raise PrefillInterrumpido()
-                if pf is not None and s == s_ult and s > 0:
-                    pf.guardar(s, None)                               # red de seguridad si cambia el final del prompt
+                if pf is not None and s > 0 and s in (s_ult, pf.corte):
+                    pf.guardar(s, None)                               # red de seguridad si cambia el final del prompt, o acaba lo compartido con otros chats
                 e = min(s + self.trozo, n)
                 ids_t = input_ids[:, s:e]
                 entrada = ({"inputs_embeds": self.emb(ids_t.cpu()).to(self.dev)} if self.emb_cpu
@@ -381,7 +387,7 @@ class DecodificadorGrafo:
         # intermedios (W predecodificado + x cuantizada + activaciones). StaticCache + mascara causal => mismo resultado salvo
         # redondeo. XEIRON_PREFILL_TROZOS=0 vuelve a la pasada unica.
         paso = self.trozo if os.environ.get("XEIRON_PREFILL_TROZOS", "1") == "1" else n
-        cortes = list(range(p_m, n, paso)) + [n]
+        cortes = pm.cortes(p_m, n, paso) if pm is not None else list(range(p_m, n, paso)) + [n]
         if self._sin_mascara_muse and len(cortes) > 2 and cortes[-1] - cortes[-2] < 128 <= paso // 2:
             # Un ultimo trozo de < 128 tokens no usa el GEMM int8 sino la ruta bf16, que reserva 507 MiB (gate+up densos): el A4-S a
             # 100K se quedaba sin VRAM segun la longitud del prompt. Se le pasan tokens del trozo anterior.
@@ -390,8 +396,8 @@ class DecodificadorGrafo:
             if self._sin_mascara_muse and self.abortar is not None and self.abortar.is_set():
                 from nucleo.transformer.tools.prefijo_cache import PrefillInterrumpido
                 raise PrefillInterrumpido()
-            if pm is not None and s == cortes[-2] and s > p_m:
-                pm.guardar(s)                          # si cambia el final del prompt (o al capturar el grafo) solo se relee el ultimo trozo
+            if pm is not None and s > p_m and (s == cortes[-2] or s == pm.corte):
+                pm.guardar(s)                          # si cambia el final del prompt (o al capturar el grafo) solo se relee el ultimo trozo; o acaba lo compartido con otros chats
             ids_t = input_ids[:, s:e]
             entrada = ({"inputs_embeds": self.emb(ids_t.cpu()).to(self.dev)} if self.emb_cpu
                        else {"input_ids": ids_t.to(self.dev)})

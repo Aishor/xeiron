@@ -23,7 +23,10 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import contextlib
+import functools
 import gc
+import importlib.util
 import json
 import os
 import re
@@ -92,7 +95,7 @@ class LoadedModel:
     vision: Any = None               # VisionQwen35 (nucleo/transformer/vision_runtime.py) o None si está apagada
     vigilante: Any = None            # Vigilante (vigilante.py): lo que el panel enseña del interior del modelo
     pedido: dict = field(default_factory=dict)      # ajustes con que se pidió: para saber si hay que recargar
-    pensar: Optional[bool] = None    # razonamiento fijado en la ficha (None = el del servidor)
+    perfil: Optional[str] = None     # perfil pedido en la llamada que lo cargó (None = el de la ficha)
     ocupa_mb: float = 0.0            # VRAM que dejó de estar libre al cargarlo (pesos, cache, grafos y contexto CUDA)
     reservado_mb: float = 0.0        # torch.cuda.memory_reserved() justo después de cargar
     plan: Any = None                 # perfiles.Plan elegido al cargar
@@ -106,6 +109,68 @@ class LoadedModel:
 # ═══════════════════════════════════════════════════════════════════════
 # UTILIDADES
 # ═══════════════════════════════════════════════════════════════════════
+
+OTRA_VERSION = "otra versión de transformers"      # el panel y el MCP buscan este texto para reiniciar con el entorno que toca
+
+
+@functools.lru_cache(maxsize=1)
+def _gdn_compatible() -> bool:
+    """¿Tiene esta versión de transformers la atención lineal de Qwen3.5 que sabe acelerar decode_mtp.py? (5.14, y 5.25 o posterior)"""
+    try:
+        spec = importlib.util.find_spec("transformers.models.qwen3_5.modeling_qwen3_5")
+        return "def torch_chunk_gated_delta_rule" in Path(spec.origin).read_text(encoding="utf-8")
+    except (ImportError, AttributeError, OSError):
+        return True                                              # no se sabe: que lo diga la carga
+
+
+def motor_propio(info) -> str:
+    """Modelos con motor propio, fuera de transformers (arch.motor del .xeiron): "cascade3" o ""."""
+    return (getattr(info, "arch_metadata", None) or {}).get("motor", "")
+
+
+def muestreo_por_defecto(info) -> tuple:
+    """(temperatura, top_p) si el cliente no los indica. Cascade-3 usa lo que recomienda NVIDIA: como agente, 24 de 24 encargos bien con 1,0 y 16 de 18
+    con 0,6, donde repetía la misma llamada (2026-12-28). Los demás modelos siguen en 0."""
+    return (1.0, 0.95) if motor_propio(info) == "cascade3" else (0.0, 1.0)
+
+
+@contextlib.contextmanager
+def _cache_kv(formato: Optional[str]):
+    """El decodificador lee el formato de la caché de XEIRON_KV_DTYPE al crearse. None = que elija él."""
+    antes = os.environ.pop("XEIRON_KV_DTYPE", None)
+    if formato:
+        os.environ["XEIRON_KV_DTYPE"] = formato
+    try:
+        yield
+    finally:
+        os.environ.pop("XEIRON_KV_DTYPE", None)
+        if antes is not None:
+            os.environ["XEIRON_KV_DTYPE"] = antes
+
+
+def defecto_de(info, config) -> Dict[str, Any]:
+    """Lo que vale cada ajuste de respuesta si nadie lo fija; el panel lo enseña junto a «Automático»."""
+    t, p = muestreo_por_defecto(info)
+    return {"temperatura": t, "top_p": p, "max_tokens": config.default_max_tokens, "borrador_k": config.mtp_k,
+            "razonamiento": "si" if motor_propio(info) == "cascade3" or config.thinking else "no",
+            "esfuerzo": os.environ.get("XEIRON_REASONING_EFFORT", "high")}
+
+
+def ajustes_de_respuesta(manager, model_id: str) -> Dict[str, Any]:
+    """Lo que el usuario fijó en la ficha para las respuestas de este modelo; {} si nada."""
+    f = getattr(manager, "de_respuesta", None)
+    return f(model_id) if f else {}
+
+
+def muestreo(manager, model_id: str, temperatura=None, top_p=None, max_tokens=None) -> tuple:
+    """(temperatura, top_p, max_tokens) de una petición de chat: lo que pide el cliente > la ficha del modelo > su valor por defecto."""
+    aj, defecto = ajustes_de_respuesta(manager, model_id), muestreo_por_defecto(manager.get_model_info(model_id))
+    if top_p is None:
+        top_p = aj.get("top_p", defecto[1] if temperatura is None else 1.0)
+    if temperatura is None:
+        temperatura = aj.get("temperatura", defecto[0])
+    return temperatura, top_p, max_tokens or aj.get("max_tokens") or manager.config.default_max_tokens
+
 
 def _normalizar_id_modelo(nombre_archivo: str) -> str:
     """
@@ -570,10 +635,13 @@ class ModelManager:
             from transformers.models.auto.configuration_auto import CONFIG_MAPPING_NAMES
         except ImportError:
             return ""
+        if tipo.startswith("qwen3_5") and not _gdn_compatible():
+            return (f"{info.model_id} necesita {OTRA_VERSION}: con la de este servidor iría sin su motor rápido y con 4K de contexto. "
+                    "Reinicia el servidor con este modelo.")
         if tipo in CONFIG_MAPPING_NAMES:
             return ""
-        return (f"Este servidor no sabe abrir {info.model_id}: su versión de transformers no incluye '{tipo}'. "
-                "Arráncalo con launch_server_auto.bat.")
+        return (f"{info.model_id} necesita {OTRA_VERSION}: la de este servidor no incluye '{tipo}'. "
+                "Reinicia el servidor con este modelo.")
 
     def modelo_de_rol(self, rol: str) -> Optional[str]:
         """Modelo elegido por el usuario para 'ligero' o 'pesado'. Sin elegir: el de menos y el de más peso entre los que
@@ -589,11 +657,22 @@ class ModelManager:
         caben = [i for i in caben if not i.sqnr_db_avg or i.sqnr_db_avg >= perfiles.SQNR_MINIMO_ROL] or caben
         return (min if rol == "ligero" else max)(caben, key=lambda i: i.capacidades.pesos_mb).model_id
 
-    def ajustes_de(self, info: ModelInfo, variante=None, vision=None, ctx=None, perfil=None, borrador=None) -> Dict[str, Any]:
+    def ajustes_de(self, info: ModelInfo, variante=None, vision=None, ctx=None, perfil=None, borrador=None, extra=None) -> Dict[str, Any]:
         """Ajustes de ESTA carga: servidor < perfil de la ficha < ficha a mano < lo que pide la llamada. Lo ausente es automático."""
         pide = perfiles.de_peticion(variante, vision, ctx)
-        pide.update(perfiles.limpiar({"borrador": borrador}, con_auto=True))
+        pide.update(perfiles.limpiar({"borrador": borrador, **(extra or {})}, con_auto=True))
         return self.fichas.efectivos(info.model_id, perfiles.del_servidor(self.config), pide, perfil)
+
+    def de_respuesta(self, model_id: str) -> Dict[str, Any]:
+        """Ajustes de respuesta de la ficha. Se leen en cada petición: cambiarlos no obliga a recargar."""
+        info, cargado = self.get_model_info(model_id), self.get_loaded(model_id)
+        if info is None:
+            return {}
+        try:
+            aj = self.fichas.efectivos(info.model_id, {}, {}, getattr(cargado, "perfil", None))
+        except ValueError:                                       # el perfil con que se cargó se ha borrado, o la ficha se editó mal a mano
+            return {}
+        return {k: v for k, v in aj.items() if k in perfiles.DE_RESPUESTA}
 
     def _libre_mb(self, descargando: bool) -> Optional[float]:
         """VRAM libre real; descargando=True suma lo que este proceso soltaría al descargar sus modelos."""
@@ -634,14 +713,14 @@ class ModelManager:
         nuevos = self.ajustes_de(cargado.info, **op)
         # mismos valores, pero al cargar se redujeron por venir del servidor y ahora los pide el usuario
         exige = getattr(cargado.plan, "reducido", False) and bool(cargado.pedido.blandos - nuevos.blandos)
-        return nuevos != cargado.pedido or exige
+        return perfiles.de_carga(nuevos) != perfiles.de_carga(cargado.pedido) or exige
 
     async def load_model(self, model_id: str, variante: Optional[str] = None, vision: Optional[str] = None,
                          ctx: Optional[int] = None, perfil: Optional[str] = None, borrador: Optional[str] = None,
-                         forzar: bool = False, aplicar_ficha: bool = False) -> LoadedModel:
+                         forzar: bool = False, aplicar_ficha: bool = False, extra: Optional[dict] = None) -> LoadedModel:
         """Carga (o devuelve) un modelo; ver _load_model. Las cargas van de una en una."""
         async with self._carga:
-            return await self._load_model(model_id, variante, vision, ctx, perfil, borrador, forzar, aplicar_ficha)
+            return await self._load_model(model_id, variante, vision, ctx, perfil, borrador, forzar, aplicar_ficha, extra)
 
     async def _esperar_libre(self, model_id: str, limite_s: float = 1800.0) -> None:
         """No se descarga un modelo a mitad de una respuesta: se espera a que acabe y se vacíe su cola."""
@@ -651,7 +730,7 @@ class ModelManager:
                 raise RuntimeError(f"{model_id} sigue ocupado tras {limite_s / 60:.0f} min: no se cambia de modelo.")
             await asyncio.sleep(0.1)
 
-    async def _load_model(self, model_id, variante, vision, ctx, perfil, borrador, forzar, aplicar_ficha) -> LoadedModel:
+    async def _load_model(self, model_id, variante, vision, ctx, perfil, borrador, forzar, aplicar_ficha, extra=None) -> LoadedModel:
         """
         Carga un modelo LLM .xeiron en VRAM.
 
@@ -666,7 +745,7 @@ class ModelManager:
         info = self.get_model_info(model_id)
         if info is None:
             raise ValueError(f"Modelo no encontrado en el registro: {model_id}")
-        op = dict(variante=variante, vision=vision, ctx=ctx, perfil=perfil, borrador=borrador)
+        op = dict(variante=variante, vision=vision, ctx=ctx, perfil=perfil, borrador=borrador, extra=extra)
         ajustes = self.ajustes_de(info, **op)                    # valida antes de tocar nada
 
         canonical_id = info.model_id
@@ -676,6 +755,8 @@ class ModelManager:
         # Ya cargado → devolver directamente
         if canonical_id in self.loaded and not recargar:
             print(f"[*] Modelo {canonical_id} ya está cargado en VRAM.")
+            if aplicar_ficha or perfil:                          # los ajustes de respuesta cambian sin recargar
+                self.loaded[canonical_id].perfil = perfil
             return self.loaded[canonical_id]
         if info.model_type != "llm":
             raise ValueError(f"Solo se pueden cargar modelos LLM directamente. "
@@ -706,10 +787,10 @@ class ModelManager:
                 plan = self.plan_de(info, ajustes, descargando=False)
         for a in plan.avisos:
             print(f"[!] {a}")
-        cfg = dataclasses.replace(self.config, ctx=plan.ctx, vision=plan.vision, variante=perfiles.variante_de(
+        cfg = dataclasses.replace(self.config, cache_kv=ajustes.get("cache_kv") if plan.cache_kv == ajustes.get("cache_kv") else None, ctx=plan.ctx, vision=plan.vision, mtp_k=str(ajustes.get("borrador_k", self.config.mtp_k)), variante=perfiles.variante_de(
             plan.borrador, plan.kv4, "muse" in info.model_id.lower()))
         print(f"[*] Memoria: ~{plan.estimado_mb / 1024:.1f} GB estimados de {plan.presupuesto_mb / 1024:.1f} GB utilizables → "
-              f"contexto {plan.ctx}, visión {plan.vision}, variante {cfg.variante}")
+              f"contexto {plan.ctx}, visión {plan.vision}, variante {cfg.variante}" + (f", caché {plan.cache_kv}" if plan.cache_kv else ""))
 
         print(f"\n{'='*80}")
         print(f"[*] CARGANDO MODELO: {model_id}")
@@ -752,6 +833,8 @@ class ModelManager:
                 vigilante = self._crear_vigilante(model, decoder, tokenizer, cfg)     # antes de capturar los grafos
                 self._calentar(decoder, tokenizer)
             except Exception as e:
+                if motor_propio(info):                          # sin él no hay generate() de respaldo
+                    raise RuntimeError(f"No se pudo preparar {info.model_id}: {e}") from e
                 print(f"[!] No se pudo crear el decodificador: {e}")
                 print(f"    Se usará generate() de HuggingFace (más lento).")
 
@@ -776,7 +859,7 @@ class ModelManager:
             vision=torre,
             vigilante=vigilante,
             pedido=ajustes,
-            pensar={"si": True, "no": False}.get(ajustes.get("razonamiento")),
+            perfil=perfil,
             plan=plan,
             ocupa_mb=max(0.0, libre_antes - gpu_info.vram_free_mb),
             reservado_mb=torch.cuda.memory_reserved() / 2**20 if torch.cuda.is_available() else 0.0,
@@ -816,6 +899,11 @@ class ModelManager:
         fusión de kernels de Gemma, etc. Antes el servidor llevaba una copia que se quedó atrás.
         Devuelve (tokenizer, modelo, ruta_base).
         """
+        if motor_propio(info) == "cascade3":
+            from nucleo.transformer.cascade3.decodificador import cargar
+            base = _ROOT / "models-work" / f"xeiron_runtime_{info.xeiron_path.stem}"
+            tokenizer, modelo = cargar(info.xeiron_path, base)
+            return tokenizer, modelo, str(base)
         from nucleo.transformer.tools.generate_qwen_xeiron import cargar_modelo_xeiron
         from nucleo.transformer.Code_Triton import dequantizer as _dq
         efectivo = bool(getattr(_dq, "_GEMM_INT8", False))
@@ -867,9 +955,16 @@ class ModelManager:
         """DecodificadorGrafo / DecodificadorMTP según config.variante, reutilizando crear_decodificador() de producción.
         MTP y KV4 solo existen para Qwen3.8-27B: en otro modelo la variante degrada a 'normal' con aviso.
         Devuelve (decodificador, variante_efectiva, contexto)."""
+        cfg = cfg or self.config
+        if motor_propio(info) == "cascade3":
+            from nucleo.transformer.cascade3.decodificador import DecodificadorCascade3
+            ctx = self._ctx_de(info, cfg)
+            gpu = self.telemetry.gpu_info()
+            dec = DecodificadorCascade3(modelo, ctx, gpu.vram_free_mb if gpu.vram_total_mb else None)
+            print(f"[cascade3] lectura en trozos de {dec.m.trozo} tokens ({gpu.vram_free_mb:.0f} MiB libres antes de reservar el contexto)")
+            return dec, "normal", ctx
         from nucleo.transformer.tools import generate_qwen_xeiron as gq
 
-        cfg = cfg or self.config
         es_27b = "qwen3.8-27b" in info.model_id.lower()
         kv4, mtp = cfg.usa_kv4, cfg.usa_mtp
         if (kv4 or mtp) and not es_27b:
@@ -883,7 +978,8 @@ class ModelManager:
                 if borrador and Path(borrador).is_file():
                     from nucleo.transformer.tools.decode_dflash_muse import DecodificadorDFlashMuse
                     print(f"[*] Borrador DFlash-2: {borrador}")
-                    return DecodificadorDFlashMuse(modelo, borrador, max_len=ctx), "dflash", ctx
+                    with _cache_kv(cfg.cache_kv):
+                        return DecodificadorDFlashMuse(modelo, borrador, max_len=ctx), "dflash", ctx
                 print("[!] Sin borrador DFlash-2 (XEIRON_DFLASH_DRAFT o <modelo>/dflash2/*_3b.xeiron); se sigue sin especulacion.")
             else:
                 print(f"[!] Variante 'dflash' solo existe para Muse-Glimmer; {info.model_id} usa 'normal'.")
@@ -897,7 +993,8 @@ class ModelManager:
                 print(f"[!] Sin capa MTP ({e}); se sigue sin especulación.")
                 ruta_mtp = None
         gq.CONFIG_DEC.update(kv4=kv4, ctx=ctx, mtp_k=cfg.mtp_k, mtp_ks=None, mtp_bits=cfg.mtp_bits)
-        decoder = gq.crear_decodificador(modelo, ctx, ruta_mtp)
+        with _cache_kv(cfg.cache_kv):
+            decoder = gq.crear_decodificador(modelo, ctx, ruta_mtp)
         variante = ("mtp-" if ruta_mtp else "") + ("kv4" if kv4 else "") if (ruta_mtp or kv4) else "normal"
         return decoder, variante.rstrip("-"), int(getattr(decoder, "max_len", ctx))
 
@@ -956,6 +1053,9 @@ class ModelManager:
             for n in nombres:
                 if m is not None and isinstance(getattr(m, n, None), dict):
                     getattr(m, n).clear()
+        c = sys.modules.get("nucleo.transformer.cascade3.kernels")
+        if c is not None:
+            c.vaciar()
         f = sys.modules.get("nucleo.transformer.fusion_qwen3_5")
         if f is not None:
             f.fijar_posicion(None)

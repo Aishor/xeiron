@@ -81,14 +81,18 @@ def cholesky_hinv(H: torch.Tensor, percdamp: float = 0.01, modo: str = "media") 
     return torch.linalg.cholesky(torch.cholesky_inverse(L), upper=True)
 
 
-def _parametros_bloque(pan: torch.Tensor, sub_blocks: int, header_fp16: bool, clip: float):
-    """Centro (M,1), gravity (M,1), escala efectiva por anillo (M, n_anillos) y nibble de anillo (M, sub) de un panel (M, block_size)."""
+def _parametros_bloque(pan: torch.Tensor, sub_blocks: int, header_fp16: bool, clip: float, validas: Optional[int] = None):
+    """Centro (M,1), gravity (M,1), escala efectiva por anillo (M, n_anillos) y nibble de anillo (M, sub) de un panel (M, block_size).
+    `validas`: si el panel es un bloque final corto, cuantas columnas son reales; el relleno no cuenta."""
     M, bs = pan.shape
     NQ = bs // 4
-    centro = pan.mean(dim=1, keepdim=True)
+    centro = (pan if validas is None else pan[:, :validas]).mean(dim=1, keepdim=True)
     if header_fp16:
         centro = centro.half().float()
-    V = (pan - centro).view(M, NQ, 4)
+    V = pan - centro
+    if validas is not None:
+        V[:, validas:] = 0.0
+    V = V.view(M, NQ, 4)
     rmax_q = torch.maximum(torch.sqrt(V[:, :, 0] ** 2 + V[:, :, 1] ** 2), torch.sqrt(V[:, :, 2] ** 2 + V[:, :, 3] ** 2))
     if sub_blocks:
         g_sub = rmax_q.view(M, sub_blocks, NQ // sub_blocks).amax(dim=2) * clip
@@ -192,12 +196,25 @@ def transmutar_gptq_polar(
     hadamard_group: int = 0,
     device: Optional[str] = None,
     damp_modo: str = "media",
+    bloque_corto: bool = False,
 ) -> Dict:
-    """Forja polar con compensacion GPTQ por planos. W_target (M, K) con K multiplo de block_size; H (K, K) = E[x x^T]."""
+    """Forja polar con compensacion GPTQ por planos. W_target (M, K) con K multiplo de block_size; H (K, K) = E[x x^T].
+
+    `bloque_corto=True` admite K no multiplo de block_size (multiplo de 8): cada fila acaba en un bloque corto con su propia cabecera,
+    asi que ningun bloque cruza filas (al reves que transmutar_gptq_polar_flujo). El relleno solo existe durante el calculo: no entra
+    en los parametros del bloque ni en H, y no se guarda. El resultado lleva `disposicion="fila"` y `packed_bytes` (M, K*bits/8);
+    centers, gravity y sub_scales tienen M*ceil(K/block_size) bloques, en orden de fila."""
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     M, K = W_target.shape
-    if K % block_size or block_size % 4:
+    K_real, resto = K, K % block_size
+    if block_size % 4 or (resto and not bloque_corto):
         raise ValueError(f"K={K} debe ser multiplo de block_size={block_size}")
+    if resto:
+        if K % 8:
+            raise ValueError(f"K={K}: el bloque corto exige un multiplo de 8")
+        if refit or hadamard_group:
+            raise ValueError("bloque_corto no admite refit ni hadamard_group")
+        K += block_size - resto
     if sub_blocks not in (0, 2, 4, 8, 16) or (sub_blocks and (block_size // 4) % sub_blocks):
         raise ValueError(f"sub_blocks={sub_blocks} no valido para block_size={block_size}")
     r_bits, th_bits, generico = _repartos(bits, asym)
@@ -210,6 +227,9 @@ def transmutar_gptq_polar(
 
     W0 = W_target.to(device=device, dtype=torch.float32).clone()
     Hd = H.to(device=device, dtype=torch.float32).clone()
+    if resto:
+        W0 = torch.nn.functional.pad(W0, (0, K - K_real))
+        Hd = torch.nn.functional.pad(Hd, (0, K - K_real, 0, K - K_real))
     had = 0
     if hadamard_group and K % hadamard_group == 0:
         W0 = _rotar_hadamard_2d(W0, hadamard_group)
@@ -228,13 +248,21 @@ def transmutar_gptq_polar(
 
     # orden de planos (indice global o = p*NPL + pl) y permutacion de columnas
     if act_order:
-        dH = torch.diag(Hd)
+        dH = torch.diag(Hd).clone()
+        dH[K_real:] = -1.0                          # el relleno, siempre al final
         orden = torch.argsort(dH[0::2] + dH[1::2], descending=True)
     else:
         orden = torch.arange(NTOT, device=device)
     colperm = torch.stack([2 * orden, 2 * orden + 1], dim=1).reshape(-1)
     Wc = W0[:, colperm].clone()
-    U = cholesky_hinv(Hd[colperm][:, colperm], percdamp, damp_modo)
+    reales = colperm[:K_real]                       # sin relleno: tampoco cuenta en la amortiguacion
+    U = cholesky_hinv(Hd[reales][:, reales], percdamp, damp_modo)
+    if resto:
+        U_real, U = U, torch.eye(K, device=device)
+        U[:K_real, :K_real] = U_real
+    validas = [None] * P                            # columnas reales de cada bloque (None = todas)
+    if resto:
+        validas[-1] = resto
     orden_l = orden.tolist()
 
     centro_all = torch.empty((M, P), device=device)
@@ -243,7 +271,7 @@ def transmutar_gptq_polar(
     nib_all = torch.empty((M, P, sub_blocks), dtype=torch.long, device=device) if sub_blocks else None
     if act_order:                                   # grupos estaticos: parametros con los pesos originales
         for p in range(P):
-            c_, g_, gr_, nb_ = _parametros_bloque(W0[:, p * block_size:(p + 1) * block_size], sub_blocks, header_fp16, clip)
+            c_, g_, gr_, nb_ = _parametros_bloque(W0[:, p * block_size:(p + 1) * block_size], sub_blocks, header_fp16, clip, validas[p])
             centro_all[:, p], grav_all[:, p], gring_all[:, p] = c_.view(-1), g_.view(-1), gr_
             if sub_blocks:
                 nib_all[:, p] = nb_
@@ -271,7 +299,7 @@ def transmutar_gptq_polar(
         c0, c1 = 2 * t0, 2 * (t0 + NPL)
         if not act_order:                           # panel = bloque t0 // NPL, parametros con los pesos ya compensados
             p = t0 // NPL
-            c_, g_, gr_, nb_ = _parametros_bloque(Wc[:, c0:c1], sub_blocks, header_fp16, clip)
+            c_, g_, gr_, nb_ = _parametros_bloque(Wc[:, c0:c1], sub_blocks, header_fp16, clip, validas[p])
             centro_all[:, p], grav_all[:, p], gring_all[:, p] = c_.view(-1), g_.view(-1), gr_
             if sub_blocks:
                 nib_all[:, p] = nb_
@@ -326,6 +354,8 @@ def transmutar_gptq_polar(
 
     Wq = torch.empty_like(Wq_p)
     Wq[:, colperm] = Wq_p
+    if resto:                                       # fuera el relleno
+        Wq, W0, Hd = Wq[:, :K_real], W0[:, :K_real], Hd[:K_real, :K_real]
     info = {}
     if os.environ.get("XEIRON_GPTQ_DEBUG") == "1":   # solo pruebas: reconstruccion (espacio rotado) e indices
         info["_Wq"], info["_W0"], info["_H"], info["_idx"] = Wq, W0, Hd, (idx_r.clone(), idx_th.clone(), orden.clone())
@@ -349,6 +379,9 @@ def transmutar_gptq_polar(
     r_q = idx_r.view(M * P, NQ, 2)
     packed = _empaquetar_indices(th_q[:, :, 0], r_q[:, :, 0], th_q[:, :, 1], r_q[:, :, 1], bits, block_size, block_size * bits // 8,
                                  r_bits, th_bits, generico).cpu()
+    if resto:
+        packed = packed.view(M, -1)[:, :K_real * bits // 8].contiguous()
+    K = K_real
     sub_out = None
     if sub_blocks:
         nib = nib_all.reshape(M * P, sub_blocks).to(torch.uint8)
@@ -362,7 +395,7 @@ def transmutar_gptq_polar(
         "centers": centro_all.reshape(-1).half().cpu(), "gravity": grav_all.reshape(-1).half().cpu(), "shape": [M, K],
         "block_size": block_size, "pad_len": 0, "bits": bits, "mse_quant": sq_diff / (M * K),
         "sqnr_db": 10.0 * math.log10(max(sq_orig, 1e-12) / max(sq_diff, 1e-12)), "cos_sim": 0.0, "mem_bytes": mem,
-        "act_scale": None, "hadamard_group": had, "afinado": info,
+        "act_scale": None, "hadamard_group": had, "afinado": info, **({"disposicion": "fila"} if resto else {}),
     }
 
 

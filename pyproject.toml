@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xeiron"
-version = "1.0.0"
+version = "1.1.0"
 description = "XEIRON: cuantizacion polar de modelos grandes, forja, inferencia (Z-Image-Turbo, Krea-2-Turbo), servidor local de LLM y servidor MCP"
 readme = "README.md"
 license = "GPL-3.0-only"
@@ -17,6 +17,9 @@ dev = ["pytest"]
 
 [tool.setuptools.packages.find]
 include = ["nucleo*", "mcp_server*"]
+
+[tool.setuptools.package-data]
+"*" = ["*.cuh", "*.npy", "*.npz", "*.json", "*.toml", "*.js", "*.css", "*.html", "*.svg", "*.png", "*.ico", "*.gs", "*.bat", "*.mcpb"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

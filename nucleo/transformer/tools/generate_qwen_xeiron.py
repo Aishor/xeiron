@@ -312,14 +312,6 @@ def cargar_modelo_xeiron(xeiron_path: str, base_model_path: str, device: str = "
         from nucleo.transformer import fusion_muse_glimmer
         if fusion_muse_glimmer.instalar():
             print("[OK] Fusion de kernels de Muse-Glimmer instalada.")
-        if "PYTORCH_CUDA_ALLOC_CONF" not in os.environ and os.environ.get("XEIRON_EXPANDABLE", "1") == "1":
-            # Segmentos ampliables para lo que se asigne a partir de aqui (cache KV, prefill): sin ellos el A4-S con trozo 2048
-            # se quedaba sin VRAM por ~300 MiB reservados e inservibles (fragmentacion; medido 2026-12-20). XEIRON_EXPANDABLE=0 lo apaga.
-            try:
-                torch.cuda.memory._set_allocator_settings("expandable_segments:True")
-                print("[OK] Asignador CUDA con segmentos ampliables.")
-            except Exception as _e:
-                print(f"[!] No se pudo activar expandable_segments: {_e}")
         if os.environ.get("XEIRON_UNIFICAR_ESCALAS", "1") == "1":
             # Escalas de q/k/v/gate y gate/up en un solo tensor por grupo: gemm_xeiron_cat ya no las copia (~250 MiB menos en el 30B).
             from nucleo.transformer.Code_Triton import gemm_xeiron as _GK
@@ -331,11 +323,38 @@ def cargar_modelo_xeiron(xeiron_path: str, base_model_path: str, device: str = "
                 elif _cls == "MuseGlimmerTextAttention":
                     n_u += _GK.unificar_escalas((_m.q_proj, _m.k_proj, _m.v_proj, _m.gate_proj))
             print(f"[OK] Escalas unificadas en {n_u} grupos de proyecciones.")
+        if os.environ.get("XEIRON_UNIR_FILAS", "1") == "1":
+            # ANTES de activar los segmentos ampliables: con los pesos en ellos y la VRAM casi llena (borrador + 32K), Windows pasaba parte de la
+            # cache KV a la RAM y el prefill bajaba de 1130 a 660 tok/s (medido 2026-12-26).
+            # Pesos de q/k/v y de gate/up seguidos en memoria: en el decode cada grupo es UN lanzamiento (156 menos por token en el 30B).
+            from nucleo.transformer.Code_Cpp.gemv_int8_dispatch import unir_filas
+            n_f = 0
+            for _m in modelo.modules():
+                _cls = type(_m).__name__
+                if _cls == "MuseGlimmerTextMLP":
+                    n_f += unir_filas((_m.gate_proj, _m.up_proj))
+                elif _cls == "MuseGlimmerTextAttention":
+                    n_f += unir_filas((_m.q_proj, _m.k_proj, _m.v_proj))
+                else:
+                    continue
+                torch.cuda.empty_cache()                # devuelve los tensores sueltos: sin esto el hueco de cada grupo se acumularia
+            print(f"[OK] Filas unidas en {n_f} grupos de proyecciones.")
+        if "PYTORCH_CUDA_ALLOC_CONF" not in os.environ and os.environ.get("XEIRON_EXPANDABLE", "1") == "1":
+            # Segmentos ampliables para lo que se asigne a partir de aqui (cache KV, prefill): sin ellos el A4-S con trozo 2048
+            # se quedaba sin VRAM por ~300 MiB reservados e inservibles (fragmentacion; medido 2026-12-20). XEIRON_EXPANDABLE=0 lo apaga.
+            try:
+                torch.cuda.memory._set_allocator_settings("expandable_segments:True")
+                print("[OK] Asignador CUDA con segmentos ampliables.")
+            except Exception as _e:
+                print(f"[!] No se pudo activar expandable_segments: {_e}")
         if "XEIRON_GEMM_INT8" not in os.environ:
             from nucleo.transformer.Code_Triton import dequantizer as _DQ
             _DQ._GEMM_INT8 = True
             _DQ._GEMM_INT8_MIN_T = int(os.environ.get("XEIRON_GEMM_INT8_MIN_T", "128"))
             print(f"[OK] GEMM int8 automatico para Muse-Glimmer (>= {_DQ._GEMM_INT8_MIN_T} tokens).")
+    if target_device != "cpu":
+        from nucleo.transformer.Code_Cpp.gemv_int8_dispatch import registrar_capas
+        registrar_capas(modelo.modules())       # con ellas se mide, la primera vez en cada tarjeta, el reparto del GEMV
     return tokenizer, modelo
 
 

@@ -61,6 +61,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from mcp_server import ajustes  # noqa: E402
 from mcp_server import estadisticas as _estadisticas  # noqa: E402
 
 # URL del servidor XEIRON principal (debe estar corriendo)
@@ -180,16 +181,18 @@ def _servidor_vivo() -> bool:
 def _vram_libre_mb() -> Optional[float]:
     try:
         s = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-                           capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+                           capture_output=True, text=True, errors="replace", timeout=10, stdin=subprocess.DEVNULL)
         return max(float(l) for l in s.stdout.split())  # con varias GPU, la más libre
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
 
 
-def _asegurar_servidor() -> Optional[str]:
+def _asegurar_servidor(oculto: bool = False, modelo: str = "") -> Optional[str]:
     """
     Deja el servidor XEIRON en marcha, arrancándolo en su propia ventana si está apagado.
     Devuelve None si está listo, o el motivo por el que no lo está.
+    modelo: el que debe cargar al arrancar (vacío = el de config.json); de él depende el entorno de Python que elige launch_server.bat.
+    oculto=True (desde el panel): sin ventana ni navegador; se para con su botón y la salida queda en logs/xeiron_server_*.txt.
     """
     if _servidor_vivo():
         return None
@@ -209,9 +212,15 @@ def _asegurar_servidor() -> Optional[str]:
         marca.write_text(str(os.getpid()), encoding="utf-8")
         bat = _ROOT / "scripts-transformer" / "server" / "launch_server.bat"
         logger.info(f"Arrancando el servidor XEIRON: {bat}")
-        # Consola propia: no hereda el stdout JSON-RPC y el usuario puede verlo y cerrarlo
-        subprocess.Popen(["cmd.exe", "/c", str(bat)], cwd=str(_ROOT),
-                         creationflags=subprocess.CREATE_NEW_CONSOLE)
+        propio = {"XEIRON_AUTO_LOAD": modelo} if modelo else {}
+        if oculto:
+            nada = subprocess.DEVNULL
+            subprocess.Popen(["cmd.exe", "/c", str(bat)], cwd=str(_ROOT), stdin=nada, stdout=nada, stderr=nada, creationflags=subprocess.CREATE_NO_WINDOW,
+                             env={**ajustes.entorno_limpio(), "XEIRON_PANEL": "0", "XEIRON_STUDIO_NAVEGADOR": "0", **propio})
+        else:
+            # Consola propia: no hereda el stdout JSON-RPC y el usuario puede verlo y cerrarlo
+            subprocess.Popen(["cmd.exe", "/c", str(bat)], cwd=str(_ROOT), **({"env": {**os.environ, **propio}} if propio else {}),
+                             creationflags=subprocess.CREATE_NEW_CONSOLE)
 
     limite = time.time() + ESPERA_ARRANQUE_S
     while time.time() < limite:
@@ -221,6 +230,22 @@ def _asegurar_servidor() -> Optional[str]:
             return None
     marca.unlink(missing_ok=True)
     return f"El servidor no respondió en {ESPERA_ARRANQUE_S} s; revisa su ventana y logs/xeiron_server_*.txt."
+
+
+def _reiniciar_con(modelo: str) -> Optional[str]:
+    """Muse y Qwen3.8-27B necesitan versiones distintas de transformers: para pasar de uno a otro hay que reiniciar el servidor."""
+    t = _xeiron_get("/xeiron/telemetry")
+    if (t.get("inference") or {}).get("active") or any((t.get("queued") or {}).values()):
+        return "hay que reiniciar el servidor para cambiar a ese modelo y ahora está respondiendo: espera a que termine."
+    from mcp_server import panel_api
+    try:
+        panel_api.servidor_parar()
+    except panel_api.ErrorPanel as e:
+        return str(e)
+    limite = time.time() + 20
+    while time.time() < limite and (_vram_libre_mb() or VRAM_LIBRE_MIN_MB) < VRAM_LIBRE_MIN_MB:
+        time.sleep(1)                                    # Windows tarda un poco en devolver la memoria de la tarjeta
+    return _asegurar_servidor(modelo=modelo)
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -348,13 +373,33 @@ def _separar_razonamiento(contenido: str) -> tuple[str, bool]:
     return (contenido[m.end():].strip(), True) if m else (contenido, False)
 
 
+def _leer_respuesta(eleccion: dict, razonar: Optional[bool]) -> tuple[str, bool]:
+    """(respuesta sin razonamiento, se quedó sin tokens antes de responder). El razonamiento llega aparte (Cascade-3) o dentro del texto."""
+    msg, cortada = eleccion.get("message") or {}, eleccion.get("finish_reason") == "length"
+    contenido = msg.get("content") or ""
+    if msg.get("reasoning_content"):
+        return contenido, cortada and not contenido.strip()
+    if razonar is False:                         # la plantilla ya cierra <think> en el prompt: no hay nada que quitar
+        return contenido, False
+    contenido, cerrado = _separar_razonamiento(contenido)
+    return contenido, bool(razonar) and not cerrado and cortada
+
+
+def _temperatura(model: str, pedida: Optional[float], defecto: float) -> float:
+    """La que pida quien llama; si no, la que recomienda el modelo (Cascade-3 entra en bucle con valores bajos); si no, la de la herramienta."""
+    if pedida is not None:
+        return pedida
+    propia = _meta_llm().get(model, {}).get("temperature")
+    return defecto if propia is None else propia
+
+
 @mcp.tool()
 def xeiron_chat(
     model: str,
     prompt: str,
     system: str = "Eres un asistente de inteligencia artificial útil, preciso y conciso.",
     max_tokens: int = 512,
-    temperature: float = 0.7,
+    temperature: Optional[float] = None,
     imagenes: Optional[list[str]] = None,
     razonar: Optional[bool] = None,
 ) -> str:
@@ -369,7 +414,7 @@ def xeiron_chat(
         prompt: El texto del prompt a enviar
         system: Mensaje de sistema (opcional)
         max_tokens: Máximo de tokens a generar (default: 512)
-        temperature: Temperatura de muestreo (0 = greedy, >0 = creativo)
+        temperature: Temperatura de muestreo (0 = greedy, >0 = creativo). Sin indicar: la que recomienda el modelo, o 0.7
         imagenes: rutas de imágenes (png, jpg, webp, gif, bmp; hasta 32 de 32 MB) que el modelo debe mirar.
             Requiere cargarlo con visión: xeiron_load_model(model, vision='demanda'). Con visión 'off'
             el servidor no las ve y el modelo dirá que no puede verlas
@@ -394,7 +439,7 @@ def xeiron_chat(
             {"role": "user", "content": contenido_usuario},
         ],
         "max_tokens": max_tokens,
-        "temperature": temperature,
+        "temperature": _temperatura(model, temperature, 0.7),
         "stream": False,
     }
     if razonar is not None:
@@ -408,11 +453,9 @@ def xeiron_chat(
     if not choices:
         return "No se generó respuesta."
 
-    content = choices[0].get("message", {}).get("content", "")
-    if razonar is not False:  # con razonar=False la plantilla ya cierra <think> en el prompt: no hay nada que quitar
-        content, cerrado = _separar_razonamiento(content)
-        if razonar and not cerrado and choices[0].get("finish_reason") == "length":
-            return f"Error: el razonamiento agotó los {max_tokens} tokens sin llegar a responder; sube max_tokens."
+    content, agotada = _leer_respuesta(choices[0], razonar)
+    if agotada:
+        return f"Error: el razonamiento agotó los {max_tokens} tokens sin llegar a responder; sube max_tokens."
     usage = result.get("usage", {})
 
     return (
@@ -460,7 +503,7 @@ def xeiron_tarea(
     archivos: list[str],
     salida: str = "",
     max_tokens: int = 4096,
-    temperature: float = 0.2,
+    temperature: Optional[float] = None,
     model: str = "",
     incluir_imports: bool = False,
     razonar: bool = False,
@@ -478,7 +521,7 @@ def xeiron_tarea(
         archivos: rutas de archivos de texto (absolutas o relativas a la raíz del proyecto)
         salida: opcional, archivo NUEVO donde guardar la respuesta; entonces solo se devuelve un extracto
         max_tokens: máximo de tokens a generar
-        temperature: temperatura de muestreo
+        temperature: temperatura de muestreo. Sin indicar: la que recomienda el modelo, o 0.2
         model: ID del modelo; vacío = el que esté cargado en el servidor
         incluir_imports: actívalo al comparar o explicar código: añade los módulos locales que importan los .py
         razonar: el modelo piensa antes de responder; solo para análisis difíciles (comparar, diagnosticar).
@@ -550,7 +593,7 @@ def xeiron_tarea(
             {"role": "user", "content": instruccion + "\n\n" + "\n\n".join(bloques)},
         ],
         "max_tokens": max_tokens,
-        "temperature": temperature,
+        "temperature": _temperatura(model, temperature, 0.2),
         "stream": False,
         # Siempre explícito: así XEIRON_THINKING del servidor no cambia lo que hace esta herramienta
         "chat_template_kwargs": {"enable_thinking": razonar},
@@ -560,13 +603,10 @@ def xeiron_tarea(
     choices = result.get("choices", [])
     if not choices:
         return "No se generó respuesta."
-    contenido = choices[0].get("message", {}).get("content", "")
-    if razonar:
-        # La plantilla abre <think> en el prompt: la salida es "razonamiento</think>respuesta"
-        contenido, cerrado = _separar_razonamiento(contenido)
-        if not cerrado and choices[0].get("finish_reason") == "length":
-            return (f"Error: el razonamiento agotó los {max_tokens} tokens sin llegar a responder; "
-                    f"sube max_tokens o divide la tarea.")
+    contenido, agotada = _leer_respuesta(choices[0], razonar)
+    if agotada:
+        return (f"Error: el razonamiento agotó los {max_tokens} tokens sin llegar a responder; "
+                f"sube max_tokens o divide la tarea.")
     usage = result.get("usage", {})
     pie = (f"---\nModelo local: {model} │ {len(archivos)} archivo(s), {total} caracteres │ "
            f"Tokens: {usage.get('prompt_tokens', '?')}→{usage.get('completion_tokens', '?')}")
@@ -652,7 +692,8 @@ def xeiron_model_info(model: str) -> str:
 
 
 @mcp.tool()
-def xeiron_load_model(model: str, variant: str = "", vision: str = "", ctx: int = 0, perfil: str = "") -> str:
+def xeiron_load_model(model: str, variant: str = "", vision: str = "", ctx: int = 0, perfil: str = "",
+                      borrador: str = "", cache_kv: str = "", borrador_k: int = 0) -> str:
     """
     Carga un modelo LLM en VRAM (la carga en frío del 27B tarda ~35 s). Si ya está cargado con otras
     opciones, lo recarga (~25-45 s). Lo que dejes vacío sale de la ficha del modelo (panel → Modelos → Ajustes)
@@ -664,6 +705,10 @@ def xeiron_load_model(model: str, variant: str = "", vision: str = "", ctx: int 
         variant: normal | kv4 (MTP desconectada) · mtp | mtp-kv4 (MTP conectada; defecto del servidor)
         vision: off (defecto, la torre no ocupa VRAM) | demanda (pesos en RAM, suben a la GPU solo al
             codificar una imagen; recomendada) | residente (siempre en GPU, ~240 MiB fijos más)
+        borrador: si | no (vacío = automático). Acelera la respuesta a cambio de memoria
+        cache_kv: formato de la caché de contexto, solo Muse: bf16 | int8 | k8v4 | int4 | enr5 | enr4. Más pequeña = más contexto en
+            la misma memoria; enr5 y enr4 piden RTX 30 o posterior
+        borrador_k: palabras que adelanta el borrador, solo Qwen3.8-27B (1 a 3)
         ctx: contexto en tokens (0 = automático). Con visión residente y ctx grande la VRAM va muy justa
             en G16 y A3-L; A4-S solo cabe con ctx ~8192 en 16 GB
     """
@@ -676,10 +721,20 @@ def xeiron_load_model(model: str, variant: str = "", vision: str = "", ctx: int 
         cuerpo["ctx"] = ctx
     if perfil:
         cuerpo["profile"] = perfil
+    if borrador:
+        cuerpo["draft"] = borrador
+    extra = {k: v for k, v in (("cache_kv", cache_kv), ("borrador_k", borrador_k)) if v}
+    if extra:
+        cuerpo["settings"] = extra
     fallo = _asegurar_servidor()
     if fallo:
         return f"Error: {fallo}"
     result = _xeiron_post("/xeiron/load", cuerpo)
+    if "otra versión de transformers" in result.get("error", ""):
+        fallo = _reiniciar_con(model)
+        if fallo:
+            return f"Error: {fallo}"
+        result = _xeiron_post("/xeiron/load", cuerpo)
     if "error" in result:
         e = result["error"]
         if e.startswith("HTTP 409"):
@@ -689,7 +744,7 @@ def xeiron_load_model(model: str, variant: str = "", vision: str = "", ctx: int 
         return f"Error: {e}"
     return (f"Cargado {result.get('model_id', model)} ({result.get('vram_mb', 0):.0f} MB VRAM) │ "
             f"variante: {result.get('variant', '?')} │ visión: {result.get('vision', 'off')} │ "
-            f"ctx: {result.get('ctx', '?')}" + "".join(f"\nAVISO: {a}" for a in result.get("avisos") or []))
+            f"ctx: {result.get('ctx', '?')}" + (f" │ caché: {result['cache_kv']}" if result.get("cache_kv") else "") + "".join(f"\nAVISO: {a}" for a in result.get("avisos") or []))
 
 
 @mcp.tool()

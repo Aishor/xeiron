@@ -631,6 +631,7 @@ class LinearCliffordPolar(nn.Module):
         hadamard_group: int = 0,
         quant_fmt: str = "clifford_polar",
         sub_scales: Optional[torch.Tensor] = None,
+        tabla_enr: Optional[torch.Tensor] = None,
     ):
         super().__init__()
         self.in_features = in_features
@@ -649,6 +650,13 @@ class LinearCliffordPolar(nn.Module):
         if self.sub_blocks and sub_scales is None:
             raise ValueError(f"quant_fmt={quant_fmt!r} exige sub_scales (el lector las devuelve en "
                              f"load_clifford_tensors()['sub_scales']); sin ellas la capa decodificaria mal en silencio")
+        # Polar con enrejado ("..._enr12_sub8"): el punto de cada pareja depende tambien de los bits de la anterior. Solo kernels CUDA.
+        _m = re.search(r"_enr(\d+)(?:_|$)", str(quant_fmt))
+        self.enr = int(_m.group(1)) if _m else 0
+        if self.enr and (tabla_enr is None or self.sub_blocks != 8 or block_size != 256):
+            raise ValueError(f"quant_fmt={quant_fmt!r} exige tabla_enr (load_clifford_tensors()['tabla_enr']), bloque 256 y 8 anillos")
+        self.sin_centro = "_sc_" in str(quant_fmt)       # centers es una vista del bloque de ceros comun (reader.ceros_centro)
+        self.register_buffer("tabla_enr", tabla_enr if self.enr else None, persistent=False)
 
         self.register_buffer("packed_bytes", packed_bytes)
         self.register_buffer("centers", centers)
@@ -715,6 +723,8 @@ class LinearCliffordPolar(nn.Module):
                     print(f"[dequantizer] GEMV CUDA INT8 no disponible, se usa Triton: {type(e).__name__}: {e}")
                     _AVISO_GEMV_INT8 = True
 
+        if self.enr:                        # Triton no lee el enrejado: peso denso
+            return F.linear(x2d, self.reconstruir_peso()).float()
         out = torch.empty(T, self.out_features, device=x2d.device, dtype=torch.float32)
 
         tabla = _tabla_polar(th_bits, r_bits, conjunta, x2d.device)
@@ -760,6 +770,10 @@ class LinearCliffordPolar(nn.Module):
         else:
             out_flat = out
 
+        if self.enr:
+            from nucleo.transformer.Code_Cpp.gemv_int8_dispatch import expandir_enrejado
+            expandir_enrejado(self, out_flat, denso=True)
+            return out_flat[:self.out_features * self.in_features].view(self.out_features, self.in_features)
         grid = (N_blocks,)
 
         bits_val = self._bits_val()
@@ -1123,7 +1137,7 @@ def cargar_modelo(model: nn.Module, xeiron_path: str, device: str = "cuda", veri
                         capa_tmp = LinearCliffordPolar(
                             in_features=entry.shape[1], out_features=entry.shape[0],
                             packed_bytes=tensors["packed_bytes"], centers=tensors["centers"],
-                            gravity=tensors["gravity"], sub_scales=tensors.get("sub_scales"),
+                            gravity=tensors["gravity"], sub_scales=tensors.get("sub_scales"), tabla_enr=tensors.get("tabla_enr"),
                             block_size=entry.block_size, bits=getattr(entry, "bits", 4),
                             quant_fmt=entry.quant_fmt,
                         ).to(device)
@@ -1160,7 +1174,7 @@ def cargar_modelo(model: nn.Module, xeiron_path: str, device: str = "cuda", veri
                             model.lm_head = LinearCliffordPolar(
                                 in_features=entry.shape[1], out_features=entry.shape[0],
                                 packed_bytes=tensors["packed_bytes"], centers=tensors["centers"],
-                                gravity=tensors["gravity"], sub_scales=tensors.get("sub_scales"),
+                                gravity=tensors["gravity"], sub_scales=tensors.get("sub_scales"), tabla_enr=tensors.get("tabla_enr"),
                                 block_size=entry.block_size, pad_len=entry.pad_len, bits=getattr(entry, "bits", 4),
                                 quant_fmt=entry.quant_fmt, hadamard_group=getattr(entry, "hadamard_group", 0),
                             ).to(device)
@@ -1209,7 +1223,7 @@ def cargar_modelo(model: nn.Module, xeiron_path: str, device: str = "cuda", veri
                             centers=tensors["centers"],
                             gravity=tensors["gravity"],
                             r_packed=tensors.get("r_packed"),
-                            sub_scales=tensors.get("sub_scales"),
+                            sub_scales=tensors.get("sub_scales"), tabla_enr=tensors.get("tabla_enr"),
                             bias=bias,
                             block_size=entry.block_size,
                             pad_len=entry.pad_len,

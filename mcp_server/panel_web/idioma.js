@@ -10,10 +10,6 @@
 "use strict";
 const IDIOMA = (() => {
 const TEXTOS = `
-XEIRON · Panel|XEIRON · Panel
-panel|panel
-Levantar el panel con el servidor|Start the panel with the server
-Abrir el navegador|Open the browser
 Claro / oscuro|Light / dark
 fijado en el .bat|set in the .bat
 guardado|saved
@@ -152,7 +148,8 @@ VRAM pico (GiB)|Peak VRAM (GiB)
 Reutil.|Reused
 1er token|1st token
 Fin|Finish
-Inicio|Start
+Inicio|Home
+Empezó|Started
 Paso|Step
 Modo|Mode
 Tarea|Task
@@ -203,7 +200,7 @@ Unos {} GB de {} GB utilizables ahora mismo (estimación).|About {} GB of {} GB 
 Unos {} GB (estimación).|About {} GB (estimate).
 Ajustes de {}|Settings for {}
 Según el perfil ({})|From the profile ({})
-Según el servidor ({})|From the server ({})
+Según los ajustes generales ({})|From the general settings ({})
 Cargado ahora: {}, visión {}, {}, {} GB en uso.|Loaded now: {}, vision {}, {}, {} GB in use.
 Hay cambios sin aplicar.|There are changes not applied yet.
 Escribe un nombre para el perfil.|Enter a name for the profile.
@@ -250,7 +247,6 @@ Arrancar|Start
 Reiniciar|Restart
 Arrancando…|Starting…
 En marcha|Running
-Pico de VRAM medido del 27B (RTX 5070 Ti de 16 303 MiB, mtp-kv4, contexto 81 920; A4-S a 8 192), en MiB, con visión off / a demanda / residente: {}|Measured peak VRAM of the 27B (RTX 5070 Ti with 16,303 MiB, mtp-kv4, context 81,920; A4-S at 8,192), in MiB, with vision off / on demand / always loaded: {}
 ¿Parar el servidor XEIRON? Se corta lo que esté generando.|Stop the XEIRON server? Anything it is generating will be cut off.
 ¿Reiniciar el servidor XEIRON?|Restart the XEIRON server?
 Encargar un trabajo al agente|Give the agent a job
@@ -330,9 +326,6 @@ Extracto|Excerpt
 Nada encontrado.|Nothing found.
 Guardar cambios|Save changes
 (defecto)|(default)
-el entorno manda: {}|the environment overrides it: {}
-Sin cambios.|No changes.
-Con 0.0.0.0 el servidor queda accesible desde tu red. Define antes XEIRON_API_KEY. ¿Continuar?|With 0.0.0.0 the server can be reached from your network. Set XEIRON_API_KEY first. Continue?
 Los lee launch_server.bat. Para abrirlo a la red: XEIRON_HOST 0.0.0.0 Y definir XEIRON_API_KEY.|Read by launch_server.bat. To open it to the network: XEIRON_HOST 0.0.0.0 AND set XEIRON_API_KEY.
 servidor|server
 agente|agent
@@ -643,7 +636,6 @@ no están en config.json: {}|not in config.json: {}
 ruta fuera de la carpeta: {}|path outside the folder: {}
 error: {}|error: {}
 el servidor no responde ({}); arráncalo desde Modelos|the server is not responding ({}); start it from Models
-Reinicia el servidor, el MCP y el panel para aplicarlo.|Restart the server, the MCP and the panel to apply it.
 identificador no válido|invalid identifier
 faltan los mensajes|messages are missing
 no hay ningún modelo cargado|no model is loaded
@@ -746,7 +738,6 @@ Error cargando modelo: {}|Error loading model: {}
 {} no es un modelo de texto: no tiene ficha de carga.|{} is not a text model: it has no load card.
 El modelo está generando: espera a que termine para descargarlo.|The model is generating: wait for it to finish before unloading it.
 El modelo está generando: espera a que termine para cambiar sus opciones.|The model is generating: wait for it to finish before changing its options.
-Este servidor no sabe abrir {}: su versión de transformers no incluye '{}'.|This server cannot open {}: its transformers version does not include '{}'.
 Arráncalo con launch_server_auto.bat.|Start it with launch_server_auto.bat.
 {} sigue ocupado tras {} min: no se cambia de modelo.|{} is still busy after {} min: the model is not switched.
 Falta de memoria con {} tokens de contexto: se ha reintentado con {}.|Out of memory with {} tokens of context: retried with {}.
@@ -801,6 +792,7 @@ Hugging Face respondió {}|Hugging Face answered {}
 la conexión falla una y otra vez ({}); lo bajado se conserva|the connection keeps failing ({}); what was downloaded is kept
 conexión cortada|connection lost
 el SHA-256 no coincide: el fichero llegó dañado y se ha borrado; vuelve a descargarlo|the SHA-256 does not match: the file arrived damaged and was deleted; download it again
+este modelo necesita una versión más nueva de XEIRON (le falta: {}): actualiza XEIRON y vuelve a descargarlo|this model needs a newer version of XEIRON (missing: {}): update XEIRON and download it again
 ya existe {} y no se sustituye|{} already exists and is not replaced
 ya se está descargando {}: espera a que termine|{} is already downloading: wait for it to finish
 ya tienes un fichero llamado {}: no se sustituye|you already have a file called {}: it is not replaced
@@ -889,6 +881,212 @@ versión de reporte no admitida: actualiza XEIRON|unsupported report version: up
 demasiados reportes en esta hora: prueba más tarde|too many reports this hour: try later
 ocupado: prueba en un momento|busy: try again in a moment
 enviar reporte|send report
+Preguntar|Ask
+Pregunta algo al modelo…|Ask the model something…
+Memoria de la tarjeta|Graphics card memory
+Tarjeta gráfica|Graphics card
+Velocidad de respuesta|Response speed
+Peticiones desde el arranque|Requests since startup
+{n} esperando turno|{n} waiting their turn
+Qué puedes hacer|What you can do
+Chatear|Chat
+Preguntas, código e imágenes|Questions, code and images
+Encargar un trabajo|Give the agent a job
+El agente lee, edita y prueba en una carpeta|The agent reads, edits and tests in a folder
+Trabajar con ficheros|Work with files
+Resumir, extraer o comparar|Summarise, extract or compare
+Generar imágenes|Generate images
+Con ComfyUI abierto|With ComfyUI open
+Ver cuáles caben en tu tarjeta|See which ones fit your card
+Medir la velocidad|Measure the speed
+Prueba rápida o completa|Quick or full test
+Últimas conversaciones|Latest conversations
+Ver todas|See all
+Ver todos|View all
+Últimos trabajos del agente|Latest agent jobs
+Aquí saldrán tus conversaciones.|Your conversations will show up here.
+Usarlo desde otros programas|Use it from other programs
+Conectar agentes|Connect agents
+Cualquier programa compatible con la API de OpenAI (Cline, Open WebUI…) funciona con estos dos datos:|Any program that works with the OpenAI API (Cline, Open WebUI…) only needs these two values:
+Dirección|Address
+Copiado|Copied
+Encender|Turn on
+Elegir modelo|Choose a model
+Ver modelos para bajar|See models to download
+Abrir el chat|Open the chat
+Cambiar de modelo|Change model
+Encendiendo|Starting
+Encendiendo el modelo…|Starting the model…
+Se está cargando en la tarjeta. Suele tardar alrededor de un minuto.|It is loading onto the card. It usually takes about a minute.
+Sin modelos|No models
+Empieza bajando un modelo|Start by downloading a model
+Elige uno que quepa en tu tarjeta. Se guarda en este equipo y funciona sin conexión.|Choose one that fits your card. It is stored on this computer and works offline.
+El modelo está apagado|The model is off
+Enciéndelo para chatear, encargar trabajos o usarlo desde otros programas.|Turn it on to chat, give it jobs or use it from other programs.
+Elige un modelo|Choose a model
+El servidor está encendido, pero no hay ningún modelo en la tarjeta.|The server is on, but there is no model on the card.
+{n}K de contexto|{n}K context
+borrador encendido|draft model on
+ve imágenes|sees images
+El chat todavía está contestando: espera a que termine.|The chat is still answering: wait until it finishes.
+El modelo está apagado: solo se muestran los datos de la tarjeta.|The model is off: only the graphics card data is shown.
+El panel no responde. Si lo has cerrado, vuelve a abrir XEIRON.|The panel is not responding. If you closed it, open XEIRON again.
+Ir a Inicio|Go to Home
+Apagar|Turn off
+Cerrar la ventana no apaga nada: el modelo sigue disponible para otros programas.|Closing the window does not turn anything off: the model stays available to other programs.
+Apagar solo el modelo|Turn off the model only
+Libera la tarjeta gráfica. El panel sigue abierto.|Frees the graphics card. The panel stays open.
+Cerrar XEIRON|Close XEIRON
+Apaga el modelo y el panel. Se paran los trabajos y descargas en marcha.|Turns off the model and the panel. Running jobs and downloads are stopped.
+XEIRON está cerrado|XEIRON is closed
+Ya puedes cerrar esta ventana. Para volver a abrirlo, usa su acceso directo.|You can close this window now. To open it again, use its shortcut.
+no se ha podido parar el servidor: {}|the server could not be stopped: {}
+Al abrir XEIRON|When XEIRON opens
+Encender el modelo al abrir XEIRON con su acceso directo|Turn on the model when XEIRON is opened from its shortcut
+Abrir también el panel al arrancar el servidor a mano|Also open the panel when the server is started by hand
+En ese caso, mostrarlo en el navegador|In that case, show it in the browser
+Crear acceso directo en el escritorio|Create a desktop shortcut
+Acceso directo creado: {}|Shortcut created: {}
+el acceso directo solo se crea en Windows|the shortcut can only be created on Windows
+no se ha podido crear el acceso directo: {}|the shortcut could not be created: {}
+Puerto del servidor|Server port
+Modelo que se carga al encender|Model loaded when turned on
+Contexto en tokens|Context in tokens
+Palabras que adelanta el borrador|Tokens the draft model guesses ahead
+Ver imágenes|Image input
+Tamaño máximo de imagen, en píxeles|Maximum image size, in pixels
+Longitud máxima de cada respuesta|Maximum length of each answer
+Recordar lo ya leído entre preguntas|Remember what was already read between questions
+Razonar antes de responder|Reason before answering
+Lectura rápida del texto (int8)|Fast prompt reading (int8)
+Permitir ver la atención en vivo|Allow live attention view
+Dirección del servidor|Server address
+Encender el modelo cuando otra IA lo pida|Turn on the model when another AI asks for it
+Memoria libre necesaria para encender, en MB|Free memory needed to turn on, in MB
+Espera máxima al encender, en segundos|Maximum wait when turning on, in seconds
+Texto máximo por tarea, en caracteres|Maximum text per task, in characters
+Carpeta de trabajos del agente|Agent job folder
+Carpeta de memoria del agente|Agent memory folder
+Python que usa el agente|Python used by the agent
+Quién puede ver el panel|Who can see the panel
+Puerto del panel|Panel port
+Segundos entre lecturas|Seconds between readings
+Lecturas que se recuerdan|Readings kept
+Dirección de ComfyUI|ComfyUI address
+Adónde se envían los reportes|Where reports are sent
+Ajustes generales|General settings
+Modelo de arranque|Startup model
+Valores generales de los modelos|General model values
+Valen para los modelos que no tengan los suyos. Lo que pongas en la ficha de un modelo manda sobre esto.|They apply to models that have none of their own. Whatever you set on a model's card takes priority.
+Conexión|Connection
+Para abrir el servidor a tu red hace falta además la variable de entorno XEIRON_API_KEY.|To open the server to your network you also need the XEIRON_API_KEY environment variable.
+Avanzado|Advanced
+Claude, Codex y otros programas conectados|Claude, Codex and other connected programs
+«auto» = el mayor que quepa|“auto” = the largest that fits
+Forma de generar|Generation mode
+Los modelos que no la admiten usan la normal|Models that do not support it use the normal one
+Automática|Automatic
+Normal, sin borrador|Normal, no draft model
+Borrador de Muse|Muse draft model
+Borrador de Qwen 27B|Qwen 27B draft model
+Caché a 4 bits (Qwen 27B)|4-bit cache (Qwen 27B)
+Borrador y caché a 4 bits (Qwen 27B)|Draft model and 4-bit cache (Qwen 27B)
+Cascade-3 razona siempre, salvo que lo apagues en su ficha|Cascade-3 always reasons unless you turn it off on its card
+En tokens, si el programa que pregunta no la indica|In tokens, if the program asking does not set it
+Quién puede usar el servidor|Who can use the server
+Desde la red solo se ven el estado y los modelos|From the network, only the status and the models are visible
+Solo este ordenador|Only this computer
+Toda tu red|Your whole network
+«off» la apaga|“off” turns it off
+Solo Qwen 27B. También se puede elegir en su ficha|Qwen 27B only. You can also set it on its card
+Las mayores se reducen|Larger ones are scaled down
+Las conversaciones largas responden antes|Long conversations answer sooner
+Unir operaciones para ir más rápido|Merge operations to run faster
+Solo la familia Qwen3.5 y Qwen3.8|Qwen3.5 and Qwen3.8 family only
+Para la página Atención|For the Attention page
+Contexto de reserva|Fallback context
+Con un valor distinto de 4096 sustituye al contexto automático|Any value other than 4096 replaces the automatic context
+La que usan el panel y las herramientas|The one the panel and the tools use
+Por seguridad, solo se cambia editando el fichero|For safety, it can only be changed by editing the file
+Reiniciar el servidor|Restart the server
+{} (no está en el disco)|{} (not on disk)
+El de fábrica|Built-in default
+Entre {} y {}|Between {} and {}
+Fijado fuera del panel: {}|Set outside the panel: {}
+Se guardan en|Saved in
+Hay cambios sin guardar|There are unsaved changes
+Quedará accesible desde toda tu red. Define antes XEIRON_API_KEY. ¿Continuar?|It will be reachable from your whole network. Set XEIRON_API_KEY first. Continue?
+Guardado.|Saved.
+Reinicia el servidor para aplicarlo.|Restart the server to apply it.
+Se aplicará al encender.|It will apply when you turn it on.
+Cierra y vuelve a abrir XEIRON, y los programas que lo usan, para aplicarlo.|Close and reopen XEIRON, and the programs that use it, to apply it.
+¿Reiniciar el servidor XEIRON? Se corta lo que esté generando.|Restart the XEIRON server? Anything being generated will be cut off.
+El servidor se está reiniciando: tarda alrededor de un minuto.|The server is restarting: it takes about a minute.
+Vacío: la que tenga el modelo en su ficha, o 0,7|Empty: the one on the model's card, or 0.7
+Vacío: la que tenga el modelo en su ficha, o 2048|Empty: the one on the model's card, or 2048
+Más no siempre es más rápido: 2 es lo medido|More is not always faster: 2 is the measured value
+Caché de contexto de Muse|Muse context cache
+Más pequeña = más contexto en la misma memoria|Smaller = more context in the same memory
+Memoria RAM para guardar conversaciones, en GB|RAM for saved conversations, in GB
+Al volver a una conversación larga no hay que releerla. Muse, y Qwen 27B con la caché a 4 bits; 0 lo apaga|Going back to a long conversation needs no re-reading. Muse, and Qwen 27B with the 4-bit cache; 0 turns it off
+Copiar texto que ya está en la conversación|Copy text already in the conversation
+Acelera al repetir o editar un texto. Muse y Qwen 27B, con borrador|Faster when repeating or editing text. Muse and Qwen 27B, with the draft model
+Usar los núcleos tensoriales con el borrador|Use tensor cores with the draft model
+RTX 30 o posterior|RTX 30 or later
+Transformar la caché antes de comprimirla|Transform the cache before compressing it
+Solo para pruebas: apagarlo empeora la calidad|For testing only: turning it off lowers quality
+Normal, 16 bits|Normal, 16-bit
+8 bits|8-bit
+8 y 4 bits|8 and 4-bit
+5 bits, comprimida|5-bit, compressed
+4 bits|4-bit
+4 bits, comprimida|4-bit, compressed
+Tamaño de la caché de contexto|Context cache size
+Caché de contexto: {}.|Context cache: {}.
+{n} chats en RAM|{} chats in RAM
+{n} chats en RAM ({} GB)|{} chats in RAM ({} GB)
+{n} tokens copiados|{} tokens copied
+Este modelo no admite aquí la caché «{}»: se usa la automática.|This model does not support the “{}” cache here: the automatic one is used.
+Este modelo no permite elegir el formato de la caché.|This model does not let you choose the cache format.
+Con esta versión del motor, el borrador solo funciona con la caché normal: se carga sin borrador.|With this engine version the draft model only works with the normal cache: loading without it.
+Para usar {} hay que reiniciar el servidor. Tarda alrededor de un minuto. ¿Seguir?|To use {} the server has to restart. It takes about a minute. Continue?
+Reiniciando el servidor con {}.|Restarting the server with {}.
+{} necesita otra versión de transformers: con la de este servidor iría sin su motor rápido y con 4K de contexto.|{} needs another version of transformers: with this server's it would run without its fast engine and with 4K of context.
+{} necesita otra versión de transformers: la de este servidor no incluye '{}'.|{} needs another version of transformers: this server's does not include '{}'.
+Reinicia el servidor con este modelo.|Restart the server with this model.
+el servidor ya se está encendiendo: espera a que termine y cambia de modelo|the server is already starting: wait for it to finish, then change models
+Nivel de razonamiento|Reasoning level
+Con borrador y más de 32K hace falta más margen: al leer un texto largo se queda sin memoria.|With the draft model and more than 32K it needs more headroom: it runs out of memory when reading a long text.
+Buscar modelo|Search models
+ajustado|customised
+Leyendo los modelos…|Reading the models…
+Volver a los modelos|Back to models
+Según el modelo|As set for the model
+Sí|Yes
+texto|text
+imagen|image
+codificador|encoder
+Ningún modelo coincide.|No model matches.
+Déjalo encendido: sin razonar, este modelo se inventa resultados en vez de usar las herramientas|Leave it on: without reasoning, this model makes up results instead of using the tools
+Recomendada: 1. Con valores bajos puede entrar en bucle|Recommended: 1. Low values can make it loop
+En tokens, contando lo que razona. Con menos de 12000 la respuesta puede quedar cortada o vacía|In tokens, including its reasoning. Below 12000 the answer may be cut off or empty
+Cuánto piensa cuando el razonamiento está encendido|How much it thinks when reasoning is on
+Nivel medio|Medium
+Nivel máximo|Maximum
+Nivel alto|High
+0 = siempre la respuesta más probable; más alta, más variada|0 = always the most likely answer; higher is more varied
+Descarta las palabras menos probables; 1 = ninguna|Drops the least likely words; 1 = none
+Longitud máxima de la respuesta|Maximum answer length
+En tokens|In tokens
+Al cargar|When loading
+Al responder|When answering
+Se aplican al guardar, sin recargar el modelo. Si el programa que pregunta indica los suyos, valen los del programa.|They apply when you save, without reloading the model. If the program asking sets its own, those are used.
+El servidor está apagado: lo que guardes se aplicará cuando cargues este modelo.|The server is off: what you save will apply when you load this model.
+Hay un valor que no vale.|One of the values is not valid.
+Ni siquiera con {} de contexto, visión {} y borrador {}.|Not even with {} of context, vision {} and draft model {}.
+el servidor no contesta|the server is not answering
+no se han podido leer los modelos: {}|the models could not be read: {}
+{} '{}' no es un número|{} '{}' is not a number
 `;
 const EXACTOS = new Map(), PLANTILLAS = [];
 for (const linea of TEXTOS.trim().split("\n")) {

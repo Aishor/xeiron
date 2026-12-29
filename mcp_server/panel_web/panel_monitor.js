@@ -179,7 +179,8 @@ async function motor() {
   const mem = m.memoria, kv = m.kv, t = m.trozos, capas = mem.capas, tm = m.tiempos_capa_ms || [];
   pon("mo-modelo", `<span style="font-size:16px">${esc(m.model_id)}</span>`, `${capas.length} capas`);
   pon("mo-pesos", gb(mem.vram_mb), mem.ram_mb ? `más ${gb(mem.ram_mb)} en RAM` : "todo en VRAM");
-  pon("mo-kv", gb(kv.reservado_mb), `${gb(kv.usado_mb)} con datos`);
+  const det = (((ultimoEstado && ultimoEstado.telemetria) || {}).models || []).find(x => x.model_id === m.model_id) || {}, formato = (kv.capas.find(c => c.tipo === "global") || {}).formato;
+  pon("mo-kv", gb(kv.reservado_mb), [`${gb(kv.usado_mb)} con datos`, formato, det.chats && det.chats.count && `${det.chats.count} chats en RAM`].filter(Boolean).join(" · "));
   pon("mo-ctx", `${fmt(kv.ctx ? 100 * kv.tokens / kv.ctx : 0, 1)} <small>%</small>`, `${fmt(kv.tokens)} de ${fmt(kv.ctx)} tokens`);
   const medidos = t.lista.filter(x => x.ms), nTok = medidos.reduce((a, x) => a + x.n, 0), nMs = medidos.reduce((a, x) => a + x.ms, 0);
   pon("mo-pre", nMs ? `${corto(1000 * nTok / nMs)} <small>tok/s</small>` : "—", t.lista.length ? `${t.lista.length} trozos de hasta ${fmt(t.tamano || t.lista[0].n)}` : "sin prompt todavía");
@@ -330,7 +331,7 @@ async function orquestadores() {
       ${(o.uso || []).length ? tabla(["Modelo", "Llamadas", "Entrada", "Salida"], o.uso.map(u => `<tr><td class="mono">${esc(u.modelo)}</td><td>${fmt(u.llamadas)}</td><td>${corto(u.entrada)}</td><td>${corto(u.salida)}</td></tr>`), "") : ""}
       ${(o.tareas || []).length ? tabla(["Tarea", "Estado", "Agente"], o.tareas.map(t => `<tr><td class="largo">${esc(t.titulo)}</td><td>${esc(t.estado)}</td><td>${esc(t.agente || "—")}</td></tr>`), "") : ""}
       <div class="fila"><label class="small"><input type="checkbox" data-pd="${o.id}"> Usarlo por defecto</label><button data-conectar="${o.id}">Conectar a XEIRON</button></div></div>`) + "</section>").join("");
-    $("or-trabajos").innerHTML = d.trabajos.length ? tabla(["Inicio", "Con", "Estado", "Tarea", ""], d.trabajos.map(t => `<tr data-o="${esc(t.id)}" style="cursor:pointer"><td>${hora(t.inicio)}</td><td>${esc(t.orquestador)}</td><td><span class="tag ${t.estado === "terminado" ? "on" : t.estado.startsWith("error") ? "err" : "av"}">${esc(t.estado)}</span></td><td class="largo">${esc(t.tarea)}</td><td>${t.fin ? dura(t.fin - t.inicio) : `<button data-cancela="${esc(t.id)}">Cancelar</button>`}</td></tr>`), "") : "";
+    $("or-trabajos").innerHTML = d.trabajos.length ? tabla(["Empezó", "Con", "Estado", "Tarea", ""], d.trabajos.map(t => `<tr data-o="${esc(t.id)}" style="cursor:pointer"><td>${hora(t.inicio)}</td><td>${esc(t.orquestador)}</td><td><span class="tag ${t.estado === "terminado" ? "on" : t.estado.startsWith("error") ? "err" : "av"}">${esc(t.estado)}</span></td><td class="largo">${esc(t.tarea)}</td><td>${t.fin ? dura(t.fin - t.inicio) : `<button data-cancela="${esc(t.id)}">Cancelar</button>`}</td></tr>`), "") : "";
     if (!$("or-frag").childElementCount) $("or-frag").innerHTML = [["openai", "Modelo (cualquier cliente compatible con OpenAI)"], ["mcp", "Herramientas (cualquier cliente MCP)"], ["openclaw", "OpenClaw: openclaw config patch --file"]].map(([k, n]) => `<details><summary>${n}</summary><button data-copia="${k}">Copiar</button><pre data-frag="${k}"></pre></details>`).join("");
     for (const k in d.fragmentos) document.querySelector(`[data-frag=${k}]`).textContent = d.fragmentos[k];
     if (encargoVisto) { $("or-salida").hidden = false; $("or-salida").textContent = (await lee("orquestadores/salida?id=" + encodeURIComponent(encargoVisto))).texto || "Sin salida todavía."; }
@@ -368,5 +369,5 @@ $("im-ir").onclick = ev => seguro(async () => { imagenId = (await escribe("image
 
 window.PANEL.ordenar();
 Object.assign(RITMO, { equipo: 1, motor: 1, atencion: 1, estadisticas: 8, orquestadores: 3 });
-abrir(pedidaAlAbrir in CARGADORES ? pedidaAlAbrir : vista);
+abrir(pedidaAlAbrir in CARGADORES ? pedidaAlAbrir : "inicio");
 })();

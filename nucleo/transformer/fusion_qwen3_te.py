@@ -179,6 +179,9 @@ def _scratch(n: int, dev) -> torch.Tensor:
 def _dequant_filas(DQ, l, r0: int, r1: int, out: torch.Tensor) -> None:
     """Decuantiza las filas [r0, r1) de `l` en `out` (1D bf16 contiguo). Misma llamada que reconstruir_peso, sobre vistas desplazadas."""
     K = l.in_features
+    if getattr(l, "enr", 0):                       # sin descompresion por tramos: se copia del peso completo
+        out[:(r1 - r0) * K].copy_(l.reconstruir_peso()[r0:r1].reshape(-1))
+        return
     nb_fila = K // l.block_size
     b0, b1 = r0 * nb_fila, r1 * nb_fila
     bits_val = l._bits_val()
