@@ -57,7 +57,7 @@ XEIRON stores the transformer weights of large image models in far fewer bits an
 
 ### New in 1.1.0
 
-- **Nemotron-Labs Cascade-3 30B-A3B.** The local server ships with its own engine for this model (Mamba2, mixture-of-experts and attention layers): text and tools, no vision or draft. A3-S on an RTX 5070 Ti with a full 32K-token context: reads at about 3,400 tokens/s and writes at about 180. [Details](docs/local-llm-server.md#nemotron-labs-cascade-3-30b-a3b).
+- **Nemotron-Labs Cascade-3 30B-A3B.** The local server ships with its own engine for this model (Mamba2, mixture-of-experts and attention layers): text and tools, no vision or draft. A3-S on an RTX 5070 Ti with a full 32K-token context: reads at about 3,400 tokens/s and writes at about 180. Files: [Hugging Face](https://huggingface.co/Xeiron/nemotron-labs-cascade-3-30b-a3b-xeiron) · [Details](docs/local-llm-server.md#nemotron-labs-cascade-3-30b-a3b).
 - **Faster Muse-Glimmer.** Draft-token verification uses tensor cores: the published A3-L goes from 87 to 101 tokens/s with the draft at 32K (average of 14 texts).
 - **Copying already-seen text.** When Muse or Qwen3.8-27B repeat earlier text, as when rewriting a file, they advance several tokens at once: in our test renaming a file seen long before, from 150 to 446 tokens/s (Muse) and from 113 to 187 (Qwen).
 - **Conversations in RAM.** Returning to a previous chat does not re-read it: in Muse, with 16K tokens, from 13 s to 0.5 s.
@@ -436,7 +436,7 @@ XEIRON guarda los pesos del transformer de modelos de imagen grandes en muchos m
 
 ### Novedades de la 1.1.0
 
-- **Nemotron-Labs Cascade-3 30B-A3B.** El servidor local trae un motor propio para este modelo (capas Mamba2, de expertos y de atención): texto y herramientas, sin visión ni borrador. A3-S en una RTX 5070 Ti con 32K tokens de contexto llenos: lee a unos 3.400 tokens/s y escribe a unos 180. [Detalles](docs/local-llm-server.md#nemotron-labs-cascade-3-30b-a3b-1).
+- **Nemotron-Labs Cascade-3 30B-A3B.** El servidor local trae un motor propio para este modelo (capas Mamba2, de expertos y de atención): texto y herramientas, sin visión ni borrador. A3-S en una RTX 5070 Ti con 32K tokens de contexto llenos: lee a unos 3.400 tokens/s y escribe a unos 180. Ficheros: [Hugging Face](https://huggingface.co/Xeiron/nemotron-labs-cascade-3-30b-a3b-xeiron) · [Detalles](docs/local-llm-server.md#nemotron-labs-cascade-3-30b-a3b-1).
 - **Muse-Glimmer más rápido.** La comprobación de los tokens del borrador usa tensor cores: el A3-L publicado pasa de 87 a 101 tokens/s con borrador a 32K (media de 14 textos).
 - **Copiar texto ya visto.** Cuando Muse o el Qwen3.8-27B repiten texto anterior, como al reescribir un archivo, avanzan varios tokens de golpe: en nuestra prueba de renombrar en un archivo visto mucho antes, de 150 a 446 tokens/s (Muse) y de 113 a 187 (Qwen).
 - **Conversaciones en RAM.** Al volver a un chat anterior no se relee: en Muse, con 16K tokens, de 13 s a 0,5 s.
