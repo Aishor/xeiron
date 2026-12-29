@@ -17,7 +17,7 @@ It also includes a local LLM server (OpenAI-compatible), an MCP server for AI ag
 
 > **Help wanted: run the benchmark and send us your result.** The panel now measures a language model under the same conditions on every machine, with the context full. We have only tried XEIRON on a few cards, so every report counts, slow results and failures to fit included. [How to do it](#send-us-your-benchmark) (a few clicks).
 
-**Web: [xeiron.dev](https://xeiron.dev)** · Paper: [PDF](paper/xeiron-paper-v2-en.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Weights: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Quick start](#quick-start-windows) · [See the evaluation](#see-the-evaluation-without-a-gpu) · [Check it yourself](#check-it-yourself) · [Ko-fi](https://ko-fi.com/xeiron)
+**Web: [xeiron.dev](https://xeiron.dev)** · Paper: [PDF](paper/xeiron-paper-v2-en.pdf) · [Zenodo](https://doi.org/10.5281/zenodo.24864289) · Weights: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Quick start](#quick-start-windows) · [See the evaluation](#see-the-evaluation-without-a-gpu) · [Check it yourself](#check-it-yourself) · [Ko-fi](https://ko-fi.com/xeiron)
 
 #### About 4 bits
 
@@ -396,7 +396,7 @@ Incluye además un servidor local de LLM (compatible con OpenAI), un servidor MC
 
 > **Se busca ayuda: pasa el benchmark y envíanos tu resultado.** El panel mide ahora un modelo de lenguaje en las mismas condiciones en todas las máquinas, con el contexto lleno. XEIRON solo se ha probado en unas pocas tarjetas, así que cada reporte cuenta, también los resultados lentos y lo que no cabe. [Cómo hacerlo](#envíanos-tu-benchmark) (unos pocos clics).
 
-**Web: [xeiron.dev](https://xeiron.dev/?lang=es)** · Paper: [PDF](paper/xeiron-paper-v2-es.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Pesos: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Inicio rápido](#inicio-rápido-windows) · [Ver la evaluación](#ver-la-evaluación-sin-gpu) · [Compruébalo tú mismo](#compruébalo-tú-mismo) · [Ko-fi](https://ko-fi.com/xeiron)
+**Web: [xeiron.dev](https://xeiron.dev/?lang=es)** · Paper: [PDF](paper/xeiron-paper-v2-es.pdf) · [Zenodo](https://doi.org/10.5281/zenodo.24864289) · Pesos: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Inicio rápido](#inicio-rápido-windows) · [Ver la evaluación](#ver-la-evaluación-sin-gpu) · [Compruébalo tú mismo](#compruébalo-tú-mismo) · [Ko-fi](https://ko-fi.com/xeiron)
 
 #### Unos 4 bits
 
