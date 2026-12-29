@@ -77,6 +77,19 @@ The four Qwen3.8-27B files carry text, the MTP layer and a vision tower. MTP and
 
 **Prefix reuse** matters for agents: an agent resends its whole history each turn. The server keeps the state of the already processed prefix, so the next turn only processes what is new (1–2 s instead of about 10 s in the measured agent runs).
 
+## Nemotron-Labs Cascade-3 30B-A3B
+
+XEIRON has its own engine for this model (`nucleo/transformer/cascade3`): Mamba2, mixture-of-experts and attention layers. Text and tool calls only; no vision, no draft model and no 4-bit KV cache.
+
+```bat
+scripts-transformer\server\launch_server_auto.bat Nemotron-Labs-Cascade-3-30B-A3B-A3-S
+```
+
+- **It reasons by default.** Without reasoning it tends to invent the result instead of calling tools. The reasoning comes separately, in `reasoning_content`; turn it off in the model's settings or with `chat_template_kwargs: {"enable_thinking": false}`.
+- If the client sends no temperature, the server uses 1.0 with top-p 0.95, as NVIDIA recommends. At low temperatures, used as an agent, it sometimes repeats the same call.
+- On an RTX 5070 Ti (16 GB), Windows: the automatic context is 65,536 tokens (up to 102,400 by hand, reading more slowly) and A3-S peaks at about 15.3 GiB with the context full. With 32K tokens filled it reads at about 3,400 tokens/s and writes at about 180.
+- The history is reused between turns: up to 6 copies of the Mamba state are kept in RAM (about 50 MB each).
+
 ## Muse-Glimmer-1.5-30B
 
 Each `.xeiron` file carries the text model, the vision tower and a small draft model (DFlash-2); the server turns each part on according to the free VRAM. Variants: `A2-L`, `A3-S`, `A3-L`, `A4-S`, `A4-L`. Put the file in a subfolder of `models-export/` (for example `models-export/muse-glimmer-1.5-30b/`).
@@ -204,6 +217,19 @@ Los cuatro ficheros del Qwen3.8-27B llevan texto, la capa MTP y una torre de vis
 `GET /v1/models` indica `has_mtp`, `has_vision` y la visión en uso. Tamaños, VRAM y calidad: [Qwen3.8-27B](qwen3.8-27b.md#espanol).
 
 **La reutilización de prefijo** importa para los agentes: un agente reenvía todo su historial en cada turno. El servidor conserva el estado del prefijo ya procesado, así que el turno siguiente solo procesa lo nuevo (1–2 s en lugar de unos 10 s en las pruebas de agente medidas).
+
+## Nemotron-Labs Cascade-3 30B-A3B
+
+XEIRON tiene un motor propio para este modelo (`nucleo/transformer/cascade3`): capas Mamba2, de expertos y de atención. Solo texto y herramientas; sin visión, sin borrador y sin caché K/V a 4 bits.
+
+```bat
+scripts-transformer\server\launch_server_auto.bat Nemotron-Labs-Cascade-3-30B-A3B-A3-S
+```
+
+- **Razona por defecto.** Sin razonar tiende a inventarse el resultado en vez de llamar a las herramientas. El razonamiento llega aparte, en `reasoning_content`; se apaga en los ajustes del modelo o con `chat_template_kwargs: {"enable_thinking": false}`.
+- Si el cliente no indica temperatura, el servidor usa 1,0 con top-p 0,95, lo que recomienda NVIDIA. Con temperaturas bajas, como agente, a veces repite la misma llamada.
+- En una RTX 5070 Ti (16 GB), Windows: el contexto automático es de 65.536 tokens (hasta 102.400 a mano, leyendo más despacio) y el A3-S llega a unos 15,3 GiB de pico con el contexto lleno. Con 32K tokens llenos lee a unos 3.400 tokens/s y escribe a unos 180.
+- Reutiliza el historial entre turnos: guarda en la RAM hasta 6 copias del estado Mamba (unos 50 MB cada una).
 
 ## Muse-Glimmer-1.5-30B
 

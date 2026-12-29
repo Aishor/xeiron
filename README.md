@@ -17,7 +17,7 @@ It also includes a local LLM server (OpenAI-compatible), an MCP server for AI ag
 
 > **Help wanted: run the benchmark and send us your result.** The panel now measures a language model under the same conditions on every machine, with the context full. We have only tried XEIRON on a few cards, so every report counts, slow results and failures to fit included. [How to do it](#send-us-your-benchmark) (a few clicks).
 
-**Web: [xeiron.dev](https://xeiron.dev)** · Paper: [PDF](paper/xeiron-paper-v1-en.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Weights: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Quick start](#quick-start-windows) · [See the evaluation](#see-the-evaluation-without-a-gpu) · [Check it yourself](#check-it-yourself) · [Ko-fi](https://ko-fi.com/xeiron)
+**Web: [xeiron.dev](https://xeiron.dev)** · Paper: [PDF](paper/xeiron-paper-v2-en.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Weights: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Quick start](#quick-start-windows) · [See the evaluation](#see-the-evaluation-without-a-gpu) · [Check it yourself](#check-it-yourself) · [Ko-fi](https://ko-fi.com/xeiron)
 
 #### About 4 bits
 
@@ -54,6 +54,19 @@ XEIRON stores the transformer weights of large image models in far fewer bits an
 
 - **XEIRON** is the architecture: the quantization scheme, the bit allocation and the inference engine (Triton kernels and int8 GEMM on tensor cores).
 - **`.xeiron`** is the file format that holds the quantized weights.
+
+### New in 1.1.0
+
+- **Nemotron-Labs Cascade-3 30B-A3B.** The local server ships with its own engine for this model (Mamba2, mixture-of-experts and attention layers): text and tools, no vision or draft. A3-S on an RTX 5070 Ti with a full 32K-token context: reads at about 3,400 tokens/s and writes at about 180. [Details](docs/local-llm-server.md#nemotron-labs-cascade-3-30b-a3b).
+- **Faster Muse-Glimmer.** Draft-token verification uses tensor cores: the published A3-L goes from 87 to 101 tokens/s with the draft at 32K (average of 14 texts).
+- **Copying already-seen text.** When Muse or Qwen3.8-27B repeat earlier text, as when rewriting a file, they advance several tokens at once: in our test renaming a file seen long before, from 150 to 446 tokens/s (Muse) and from 113 to 187 (Qwen).
+- **Conversations in RAM.** Returning to a previous chat does not re-read it: in Muse, with 16K tokens, from 13 s to 0.5 s.
+- **Compressed K/V cache in Muse.** By default with draft on RTX 30 or later: about 280 MiB less VRAM at 32K. Speed varies by text.
+- **3- and 4-bit trellis** in the forge and reader (see [How it works](#how-it-works)). Trellis files do not open with 1.0.
+- **Panel as an application**, with its own icon and window, new Settings, and a settings card for each model. `scripts-transformer\server\create_shortcut.bat` creates the shortcut.
+- **ComfyUI:** the loader returns a native `MODEL` (see [ComfyUI](#comfyui)).
+
+The figures in this section are from a single machine (16 GB RTX 5070 Ti, Windows).
 
 ### What else is in this repository
 
@@ -127,7 +140,7 @@ Not everything favours XEIRON: here GGUF Q4_K_M scores higher PSNR than A4-S and
 
 </details>
 
-Full reports, images and per-prompt data are in the `evaluation-5090` folder of each Hugging Face repository. Method and limitations are in the [paper](paper/xeiron-paper-v1-en.pdf).
+Full reports, images and per-prompt data are in the `evaluation-5090` folder of each Hugging Face repository. Method and limitations are in the [paper](paper/xeiron-paper-v2-en.pdf).
 
 ### Models
 
@@ -383,7 +396,7 @@ Incluye además un servidor local de LLM (compatible con OpenAI), un servidor MC
 
 > **Se busca ayuda: pasa el benchmark y envíanos tu resultado.** El panel mide ahora un modelo de lenguaje en las mismas condiciones en todas las máquinas, con el contexto lleno. XEIRON solo se ha probado en unas pocas tarjetas, así que cada reporte cuenta, también los resultados lentos y lo que no cabe. [Cómo hacerlo](#envíanos-tu-benchmark) (unos pocos clics).
 
-**Web: [xeiron.dev](https://xeiron.dev/?lang=es)** · Paper: [PDF](paper/xeiron-paper-v1-es.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Pesos: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Inicio rápido](#inicio-rápido-windows) · [Ver la evaluación](#ver-la-evaluación-sin-gpu) · [Compruébalo tú mismo](#compruébalo-tú-mismo) · [Ko-fi](https://ko-fi.com/xeiron)
+**Web: [xeiron.dev](https://xeiron.dev/?lang=es)** · Paper: [PDF](paper/xeiron-paper-v2-es.pdf) · [Zenodo](https://zenodo.org/records/24864290) · Pesos: [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) · [Krea-2-Turbo](https://huggingface.co/Xeiron/krea2-turbo-xeiron) · [Inicio rápido](#inicio-rápido-windows) · [Ver la evaluación](#ver-la-evaluación-sin-gpu) · [Compruébalo tú mismo](#compruébalo-tú-mismo) · [Ko-fi](https://ko-fi.com/xeiron)
 
 #### Unos 4 bits
 
@@ -420,6 +433,19 @@ XEIRON guarda los pesos del transformer de modelos de imagen grandes en muchos m
 
 - **XEIRON** es la arquitectura: el esquema de cuantización, el reparto de bits y el motor de inferencia (kernels Triton y GEMM int8 en tensor cores).
 - **`.xeiron`** es el formato de fichero que contiene los pesos cuantizados.
+
+### Novedades de la 1.1.0
+
+- **Nemotron-Labs Cascade-3 30B-A3B.** El servidor local trae un motor propio para este modelo (capas Mamba2, de expertos y de atención): texto y herramientas, sin visión ni borrador. A3-S en una RTX 5070 Ti con 32K tokens de contexto llenos: lee a unos 3.400 tokens/s y escribe a unos 180. [Detalles](docs/local-llm-server.md#nemotron-labs-cascade-3-30b-a3b-1).
+- **Muse-Glimmer más rápido.** La comprobación de los tokens del borrador usa tensor cores: el A3-L publicado pasa de 87 a 101 tokens/s con borrador a 32K (media de 14 textos).
+- **Copiar texto ya visto.** Cuando Muse o el Qwen3.8-27B repiten texto anterior, como al reescribir un archivo, avanzan varios tokens de golpe: en nuestra prueba de renombrar en un archivo visto mucho antes, de 150 a 446 tokens/s (Muse) y de 113 a 187 (Qwen).
+- **Conversaciones en RAM.** Al volver a un chat anterior no se relee: en Muse, con 16K tokens, de 13 s a 0,5 s.
+- **Caché K/V comprimida en Muse.** Por defecto con borrador en RTX 30 o posterior: unos 280 MiB menos de VRAM a 32K. La velocidad cambia según el texto.
+- **Enrejado a 3 y 4 bits** en la forja y el lector (ver [Cómo funciona](#cómo-funciona)). Los ficheros con enrejado no se abren con la 1.0.
+- **Panel como aplicación**, con icono y ventana propia, Ajustes nuevos y fichas de cada modelo. `scripts-transformer\server\create_shortcut.bat` crea el acceso directo.
+- **ComfyUI:** el cargador devuelve un `MODEL` nativo (ver [ComfyUI](#comfyui)).
+
+Las cifras de estas novedades son de una sola máquina (RTX 5070 Ti de 16 GB, Windows).
 
 ### Qué más hay en este repositorio
 
@@ -493,7 +519,7 @@ No todo favorece a XEIRON: aquí GGUF Q4_K_M logra más PSNR que A4-S y A4-L (A4
 
 </details>
 
-Los informes completos, las imágenes y los datos por prompt están en la carpeta `evaluation-5090` de cada repositorio de Hugging Face. El método y sus límites están en el [paper](paper/xeiron-paper-v1-es.pdf).
+Los informes completos, las imágenes y los datos por prompt están en la carpeta `evaluation-5090` de cada repositorio de Hugging Face. El método y sus límites están en el [paper](paper/xeiron-paper-v2-es.pdf).
 
 ### Modelos
 
