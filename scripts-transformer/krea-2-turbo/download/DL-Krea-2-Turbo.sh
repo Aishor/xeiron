@@ -20,4 +20,7 @@ if ! "$HF" download krea/Krea-2-Turbo --local-dir "$DEST" "$@"; then
     echo "        Comprueba que has aceptado la licencia y que has iniciado sesion." >&2
     exit 1
 fi
-echo "[OK] Krea-2-Turbo descargado en $DEST"
+case " $* " in
+    *" --dry-run "*) echo "[OK] Simulacro terminado: no se ha descargado nada." ;;
+    *) echo "[OK] Krea-2-Turbo descargado en $DEST" ;;
+esac

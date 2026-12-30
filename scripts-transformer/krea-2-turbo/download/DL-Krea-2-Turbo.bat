@@ -27,6 +27,10 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-echo [OK] Krea-2-Turbo descargado en models\Krea-2-Turbo
+echo %* | findstr /i /c:"--dry-run" >nul && (
+    echo [OK] Simulacro terminado: no se ha descargado nada.
+) || (
+    echo [OK] Krea-2-Turbo descargado en models\Krea-2-Turbo
+)
 pause
 exit /b 0

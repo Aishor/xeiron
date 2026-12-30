@@ -102,5 +102,5 @@ For a new model, follow [docs/forge-master-prompt_eng.md](docs/forge-master-prom
 
 - Code, comments and `.bat` messages are in Spanish; the documentation is in English and Spanish. Keep both languages in step.
 - Every code file starts with the SPDX header that the others have. `.bat` files use CRLF.
-- Tests: `setup.bat` does not install pytest. Run `.venv\Scripts\python -m pip install pytest` once, then `.venv\Scripts\python -m pytest -q tests`. Some need a GPU and are skipped without it.
+- Tests: `setup.bat` does not install pytest. Run `.venv\Scripts\python -m pip install pytest` once, then `.venv\Scripts\python -m pytest -q tests`. The full run takes about 7 minutes, so run it in the background. Some need a GPU and are skipped without it.
 - Do not add models, logs, local paths or personal data to git. Do not commit or push unless the user asks.

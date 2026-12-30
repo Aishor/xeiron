@@ -24,6 +24,10 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-echo [OK] Z-Image-Turbo descargado en models\Z-Image-Turbo
+echo %* | findstr /i /c:"--dry-run" >nul && (
+    echo [OK] Simulacro terminado: no se ha descargado nada.
+) || (
+    echo [OK] Z-Image-Turbo descargado en models\Z-Image-Turbo
+)
 pause
 exit /b 0

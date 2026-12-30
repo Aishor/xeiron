@@ -17,4 +17,7 @@ if ! "$HF" download Tongyi-MAI/Z-Image-Turbo --local-dir "$DEST" "$@"; then
     echo "[ERROR] La descarga ha fallado." >&2
     exit 1
 fi
-echo "[OK] Z-Image-Turbo descargado en $DEST"
+case " $* " in
+    *" --dry-run "*) echo "[OK] Simulacro terminado: no se ha descargado nada." ;;
+    *) echo "[OK] Z-Image-Turbo descargado en $DEST" ;;
+esac
