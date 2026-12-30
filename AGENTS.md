@@ -13,21 +13,31 @@ Run one GPU job at a time. Two at once distort speed and memory.
 
 ## Install (Windows)
 
-1. Check the card: `nvidia-smi`. An NVIDIA GPU is required. XEIRON is developed on 16 GB; the pages in [docs/models.md](docs/models.md) say what fits.
-2. From the repository root, create `.venv` and install everything:
+The commands in this guide are for **PowerShell**, from the repository root. Do not run the `cmd /c` ones in Git Bash: they hang there.
+
+1. Check the requirements: `git --version`, `python --version` (3.10 or later) and `nvidia-smi`. An NVIDIA GPU is required. XEIRON is developed on 16 GB; [docs/models.md](docs/models.md) says what fits.
+2. If you do not have the repository yet:
 
    ```
-   cmd /c "setup.bat < NUL"
+   git clone https://github.com/Aishor/xeiron
+   cd xeiron
    ```
 
-   The `.bat` files end in `pause`; `< NUL` stops them from waiting for a key. The download is several GB, so allow 30 minutes or run it in the background.
-3. It worked if the last lines show the versions, `CUDA disponible: True` and `[OK] Entorno listo`.
+3. If `nvidia-smi` shows more than one card, choose one now (see the table).
+4. Create `.venv` and install everything:
+
+   ```
+   cmd /c ".\setup.bat < NUL"
+   ```
+
+   The `.bat` files end in `pause`; `< NUL` stops them from waiting for a key. Keep the `.\`: some environments do not look for programs in the current folder. It downloads several GB. It took about 10 minutes in our test, so run it in the background.
+5. It worked if the last lines show the versions, `CUDA disponible: True` and `[OK] Entorno listo`.
 
 | Problem | What to do |
 |---|---|
-| No Python 3.14 | the script falls back to the system `python` (3.10 or later). To choose one: `set PY_VER=3.12` before running it |
-| `CUDA disponible: False` | update the NVIDIA driver, or define `TORCH_INDEX=https://download.pytorch.org/whl/cu128`, and install again |
-| Two NVIDIA cards | define `CUDA_DEVICE_ORDER=PCI_BUS_ID` and `CUDA_VISIBLE_DEVICES` with the index that `nvidia-smi` shows |
+| No Python 3.14 | the script falls back to the system `python` (3.10 or later). To choose one: `$env:PY_VER="3.12"` before running it |
+| `CUDA disponible: False` | update the NVIDIA driver. If that is not possible, run `.venv\Scripts\python -m pip uninstall -y torch torchvision`, set `$env:TORCH_INDEX="https://download.pytorch.org/whl/cu128"` and install again (without uninstalling, pip keeps the old one) |
+| More than one NVIDIA card | before installing or running anything, set `$env:CUDA_DEVICE_ORDER="PCI_BUS_ID"` and `$env:CUDA_VISIBLE_DEVICES="0"`, with the index that `nvidia-smi` shows for the card you want. Repeat it in every new terminal |
 
 Linux is experimental: `./instalar_venv_linux.sh` creates `.venv-linux`. There is a `.sh` next to many of the `.bat` files.
 
@@ -52,13 +62,15 @@ More: [local server](docs/local-llm-server.md) · [MCP and local agent](docs/mcp
 
 ## Generate an image
 
-Follow [Quick start](README.md#quick-start-windows). Without waiting for keys or menus, once both models are downloaded:
+For Z-Image-Turbo, download the original model (about 33 GB) and one `.xeiron` (3.4 GB), then generate one image:
 
 ```
+cmd /c "scripts-transformer\z-image-turbo\download\DL-Z-Image-Turbo.bat < NUL"
+.venv\Scripts\hf.exe download Xeiron/z-image-turbo-xeiron Z-Image-Turbo-A4-S.xeiron --local-dir models-export\z-image-turbo-xeiron
 cmd /c "scripts-transformer\z-image-turbo\inference\INF-Z-Image-Turbo.bat A4-S --limit 1 < NUL"
 ```
 
-The image is saved under `outputs/`. Look at it: a black or noisy image is a failure even if the program ends without errors. For ComfyUI, see [the plugin](Plugin_ComfyUI/README.md).
+The image is saved under `outputs/`. Look at it: a black or noisy image is a failure even if the program ends without errors. Krea-2-Turbo needs its license accepted first: see [Quick start](README.md#quick-start-windows). For ComfyUI, see [the plugin](Plugin_ComfyUI/README.md).
 
 ## Check that it works
 
@@ -90,5 +102,5 @@ For a new model, follow [docs/forge-master-prompt_eng.md](docs/forge-master-prom
 
 - Code, comments and `.bat` messages are in Spanish; the documentation is in English and Spanish. Keep both languages in step.
 - Every code file starts with the SPDX header that the others have. `.bat` files use CRLF.
-- Tests: `.venv\Scripts\python -m pytest -q tests`. Some need a GPU and are skipped without it.
+- Tests: `setup.bat` does not install pytest. Run `.venv\Scripts\python -m pip install pytest` once, then `.venv\Scripts\python -m pytest -q tests`. Some need a GPU and are skipped without it.
 - Do not add models, logs, local paths or personal data to git. Do not commit or push unless the user asks.

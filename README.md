@@ -178,7 +178,7 @@ These are modified, unofficial versions, not affiliated with or endorsed by the 
 ```bat
 git clone https://github.com/Aishor/xeiron
 cd xeiron
-setup.bat
+.\setup.bat
 ```
 
 **2. Download the original model:**
