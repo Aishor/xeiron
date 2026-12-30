@@ -1,0 +1,10 @@
+{
+ "global": {
+  "mode": "auto",
+  "target_bits": 3.0
+ },
+ "layers": {},
+ "tensor_bits_paths": {
+  "3b": "muse_dflash2_bits_3b.json"
+ }
+}

@@ -1,0 +1,26 @@
+{
+ "global": {
+  "mode": "auto",
+  "target_bits": 4.0
+ },
+ "layers": {
+  "vision_tower": {
+   "mode": "excluir"
+  },
+  "vision_adapter": {
+   "mode": "excluir"
+  },
+  "vision_projection": {
+   "mode": "excluir"
+  },
+  "embed_tokens": {
+   "mode": "cuantizar"
+  },
+  "lm_head": {
+   "mode": "cuantizar"
+  }
+ },
+ "tensor_bits_paths": {
+  "4b": "muse_glimmer_30b_bits_A4-S.json"
+ }
+}

@@ -69,13 +69,32 @@ What is **not** included or **not** verified for language models:
 
 For a complete step-by-step manual written as a prompt for an AI assistant, see [forge-master-prompt_eng.md](forge-master-prompt_eng.md).
 
+## Forging Muse-Glimmer-1.5-30B
+
+Scripts, in order: `scripts-transformer/Muse-Glimmer-1.5-30B/convert/`. They use the GPU 0 and skip what is already done. The original model goes in `models/Muse-Glimmer-1.5-30B` (`meta-models/Muse-Glimmer-1.5-30B` on Hugging Face).
+
+| Step | What it does | You need |
+|---|---|---|
+| `1_calibrar.bat` | builds two separate sets of calibration text (1M tokens each), captures `H` for every layer with each one and adds them | the Parquet files of `eaddario/imatrix-calibration` in `models-work/calibracion_textos/eaddario`, `pip install pyarrow`, and about 315 GB of disk (105 GB once you delete the two partial captures) |
+| `2_forjar_texto.bat A3-S` | text part, with the bit map of that variant (A2-S to A4-L) | step 1 |
+| `3_forjar_vision.bat` | vision tower at 4 bits, with its own `H` | about 150 varied images of yours in `models-work/muse_vision/imagenes_calib` and, to check it, others in `imagenes_valid` |
+| `4_forjar_borrador.bat` | DFlash-2 draft model at 3 bits | `meta-models/Muse-Glimmer-1.5-30B-assistant` in `models/` |
+| `5_unir.bat A3-S` | copies text, vision and draft into one file. No GPU | steps 2 to 4 |
+| `6_enrejado.bat A3-S` | optional: trellis version of that file, which is not modified | step 5 and 11 GB of free VRAM |
+
+Steps 1 to 5 are the recipe of the published Muse files, which do not use the trellis. You will get a very similar file, not an identical one: 5 % of the calibration text and the calibration images of the published files are not distributed.
+
+**The trellis step** (`forjar_enrejado_muse.py`) recompresses the 2, 3 and 4-bit matrices with the same bits, `H` and damping. Each pair of weights picks a point from a table of 256 or 4096, and part of the index comes from the previous pairs, so the same bits reach more values; a Viterbi search finds the best path of each block of 256. It is a published technique (Ungerboeck 1982, Marcellin and Fischer 1990, QTIP 2024) applied to the polar grid of XEIRON, with its own tables (`enrejado_tablas.json`). Text matrices also drop the block centre, so the file is slightly smaller. It resumes by layer. The result needs XEIRON 1.1 or later. [Animation 8 of the workshop](https://xeiron.dev/atlas/toroide_taller#s8) shows the idea at 3 and 4 bits; its error comes from a random block, not from a model, and animations 1 to 7 describe the 1.0 format.
+
+`perfiles_vbr_muse.py` regenerates the bit maps, or makes one for another average.
+
 ## About signatures
 
 The files published by the project are signed with the author's key, and the public key is in the README. **Your files are not signed**, and this repository does not include the signing tool. An unsigned `.xeiron` loads and runs exactly the same: the reader only notes that it has no signature, and `xeiron.py verificar` still checks its full integrity (hash of the index and of the data). A file of yours can never pass as one of the published files, because the signature will not match.
 
 ## What was tested
 
-The compiler was run on a small synthetic model: it produced a valid `.xeiron` (version 1.0.0, 16 tensors, quality certificate, integrity check passed, no signature) that the reader opened without problems. The two-step forge of Z-Image-Turbo and Krea-2-Turbo through these exact scripts has **not** been re-run from this repository yet, so expect to adjust paths if something differs on your machine.
+The compiler was run on a small synthetic model: it produced a valid `.xeiron` (version 1.0.0, 16 tensors, quality certificate, integrity check passed, no signature) that the reader opened without problems. The two-step forge of Z-Image-Turbo and Krea-2-Turbo through these exact scripts has **not** been re-run from this repository yet, so expect to adjust paths if something differs on your machine. For Muse-Glimmer, the trellis code gives byte for byte the same output as the code it comes from on small matrices, on CPU; the `.bat` files have not been run end to end.
 
 ---
 
@@ -148,10 +167,29 @@ Lo que **no** está o **no** se ha verificado en los modelos de lenguaje:
 
 Para un manual completo paso a paso, escrito como prompt para un asistente de IA, mira [forge-master-prompt_es.md](forge-master-prompt_es.md).
 
+## Forjar Muse-Glimmer-1.5-30B
+
+Scripts, por orden: `scripts-transformer/Muse-Glimmer-1.5-30B/convert/`. Usan la GPU 0 y saltan lo que ya está hecho. El modelo original va en `models/Muse-Glimmer-1.5-30B` (`meta-models/Muse-Glimmer-1.5-30B` en Hugging Face).
+
+| Paso | Qué hace | Necesitas |
+|---|---|---|
+| `1_calibrar.bat` | prepara dos textos de calibración distintos (1 M de tokens cada uno), captura `H` de cada capa con cada uno y los suma | los Parquet de `eaddario/imatrix-calibration` en `models-work/calibracion_textos/eaddario`, `pip install pyarrow` y unos 315 GB de disco (105 GB cuando borres las dos capturas parciales) |
+| `2_forjar_texto.bat A3-S` | parte de texto, con el reparto de bits de esa variante (A2-S a A4-L) | paso 1 |
+| `3_forjar_vision.bat` | torre de visión a 4 bits, con su propia `H` | unas 150 imágenes variadas tuyas en `models-work/muse_vision/imagenes_calib` y, para comprobarla, otras en `imagenes_valid` |
+| `4_forjar_borrador.bat` | modelo borrador DFlash-2 a 3 bits | `meta-models/Muse-Glimmer-1.5-30B-assistant` en `models/` |
+| `5_unir.bat A3-S` | copia texto, visión y borrador en un solo fichero. Sin GPU | pasos 2 a 4 |
+| `6_enrejado.bat A3-S` | opcional: versión con enrejado de ese fichero, que no se modifica | paso 5 y 11 GB de VRAM libres |
+
+Los pasos 1 a 5 son la receta de los ficheros publicados de Muse, que no usan el enrejado. Obtendrás un fichero muy parecido, no idéntico: un 5 % del texto de calibración y las imágenes de calibración de los publicados no se distribuyen.
+
+**El paso del enrejado** (`forjar_enrejado_muse.py`) recomprime las matrices de 2, 3 y 4 bits con los mismos bits, la misma `H` y la misma amortiguación. Cada pareja de pesos elige un punto de una tabla de 256 o 4096, y parte del índice sale de las parejas anteriores, así que los mismos bits alcanzan más valores; una búsqueda de Viterbi encuentra el mejor camino de cada bloque de 256. Es una técnica publicada (Ungerboeck 1982, Marcellin y Fischer 1990, QTIP 2024) aplicada a la rejilla polar de XEIRON, con tablas propias (`enrejado_tablas.json`). Las matrices de texto pierden además el centro de bloque, así que el fichero ocupa algo menos. Se reanuda por capas. El resultado necesita XEIRON 1.1 o posterior. La [animación 8 del taller](https://xeiron.dev/atlas/toroide_taller?lang=es#s8) enseña la idea a 3 y 4 bits; su error es de un bloque al azar, no de un modelo, y las animaciones 1 a 7 describen el formato 1.0.
+
+`perfiles_vbr_muse.py` regenera los repartos de bits, o hace uno para otro promedio.
+
 ## Sobre las firmas
 
 Los ficheros publicados por el proyecto están firmados con la clave del autor, y la clave pública está en el README. **Tus ficheros no van firmados**, y este repositorio no incluye la herramienta de firma. Un `.xeiron` sin firmar se carga y funciona exactamente igual: el lector solo anota que no tiene firma, y `xeiron.py verificar` sigue comprobando su integridad completa (hash del índice y de los datos). Un fichero tuyo nunca puede pasar por uno de los publicados, porque la firma no coincidirá.
 
 ## Qué se ha probado
 
-El compilador se ejecutó sobre un modelo sintético pequeño: produjo un `.xeiron` válido (versión 1.0.0, 16 tensores, certificado de calidad, integridad correcta, sin firma) que el lector abrió sin problemas. La forja completa de Z-Image-Turbo y Krea-2-Turbo con estos scripts exactos **no** se ha vuelto a ejecutar desde este repositorio, así que puede que haya que ajustar rutas si algo difiere en tu máquina.
+El compilador se ejecutó sobre un modelo sintético pequeño: produjo un `.xeiron` válido (versión 1.0.0, 16 tensores, certificado de calidad, integridad correcta, sin firma) que el lector abrió sin problemas. La forja completa de Z-Image-Turbo y Krea-2-Turbo con estos scripts exactos **no** se ha vuelto a ejecutar desde este repositorio, así que puede que haya que ajustar rutas si algo difiere en tu máquina. En Muse-Glimmer, el código del enrejado da byte a byte lo mismo que el código del que sale, con matrices pequeñas y en CPU; los `.bat` no se han ejecutado de principio a fin.

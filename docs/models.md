@@ -43,6 +43,7 @@ With the default context (81920) `A3-S`, `A3-L` and `A3-G16` fit; `A4-S` only wi
 | Krea-2-Turbo | `scripts-transformer/krea-2-turbo/convert/` | calibration runs with CPU offload on 16 GB |
 | Qwen3.8-27B | `scripts-transformer/Qwen3.8-27B/convert/` | the recipes of the published `A3-S` and `A3-G16` are not included |
 | Qwen3-4B | `scripts-transformer/qwen3-4b/convert/` | needs the dense BF16 captures |
+| Muse-Glimmer-1.5-30B | `scripts-transformer/Muse-Glimmer-1.5-30B/convert/` | [six numbered steps](forge.md#forging-muse-glimmer-15-30b), the last one (trellis) optional |
 | Qwen3-VL-4B | none | not forged by these scripts |
 
 Forged files are unsigned; they load the same.
@@ -92,6 +93,7 @@ Con el contexto predeterminado (81920), `A3-S`, `A3-L` y `A3-G16` caben; `A4-S` 
 | Krea-2-Turbo | `scripts-transformer/krea-2-turbo/convert/` | la calibración se ejecuta con descarga a CPU en 16 GB |
 | Qwen3.8-27B | `scripts-transformer/Qwen3.8-27B/convert/` | las recetas de `A3-S` y `A3-G16` publicadas no están incluidas |
 | Qwen3-4B | `scripts-transformer/qwen3-4b/convert/` | necesita las capturas densas BF16 |
+| Muse-Glimmer-1.5-30B | `scripts-transformer/Muse-Glimmer-1.5-30B/convert/` | [seis pasos numerados](forge.md#forjar-muse-glimmer-15-30b), el último (enrejado) opcional |
 | Qwen3-VL-4B | ninguno | no forjado por estos scripts |
 
 Los archivos forjados no están firmados; se cargan igual.

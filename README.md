@@ -233,7 +233,7 @@ You do not have to believe the tables. Compare the images at [xeiron.dev](https:
 
 ### Forge your own `.xeiron`
 
-The forge is in this repository, so you can rebuild the published variants or try another bit level. Its output is **unsigned**, and the complete forge of both image models has not been re-run from this repository yet. Steps, recipes and limits: [The forge](docs/forge.md).
+The forge is in this repository, so you can rebuild the published variants or try another bit level. Its output is **unsigned**, and the complete forges have not been re-run from this repository yet. For Muse-Glimmer it also includes the step that builds trellis files. Steps, recipes and limits: [The forge](docs/forge.md).
 
 ### ComfyUI
 

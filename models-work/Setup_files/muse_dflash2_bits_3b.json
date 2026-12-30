@@ -1,0 +1,32 @@
+{
+ "tensor_bits": {
+  "layers.2.attention_conv.kernel_projection.weight": 6,
+  "layers.2.mlp_conv.kernel_projection.weight": 6,
+  "layers.4.mlp_conv.kernel_projection.weight": 6,
+  "candidate_selector.hidden_projection.weight": 6,
+  "layers.1.mlp_conv.kernel_projection.weight": 6,
+  "layers.0.mlp_conv.kernel_projection.weight": 6,
+  "layers.3.attention_conv.kernel_projection.weight": 6,
+  "layers.0.attention_conv.kernel_projection.weight": 6,
+  "layers.1.attention_conv.kernel_projection.weight": 6,
+  "layers.3.mlp_conv.kernel_projection.weight": 6,
+  "candidate_selector.predecessor_codebook": 6,
+  "candidate_selector.successor_codebook": 6,
+  "layers.4.attention_conv.kernel_projection.weight": 6
+ },
+ "tensor_sub_blocks": {
+  "layers.2.attention_conv.kernel_projection.weight": 8,
+  "layers.2.mlp_conv.kernel_projection.weight": 8,
+  "layers.4.mlp_conv.kernel_projection.weight": 8,
+  "candidate_selector.hidden_projection.weight": 8,
+  "layers.1.mlp_conv.kernel_projection.weight": 8,
+  "layers.0.mlp_conv.kernel_projection.weight": 8,
+  "layers.3.attention_conv.kernel_projection.weight": 8,
+  "layers.0.attention_conv.kernel_projection.weight": 8,
+  "layers.1.attention_conv.kernel_projection.weight": 8,
+  "layers.3.mlp_conv.kernel_projection.weight": 8,
+  "candidate_selector.predecessor_codebook": 8,
+  "candidate_selector.successor_codebook": 8,
+  "layers.4.attention_conv.kernel_projection.weight": 8
+ }
+}

@@ -1,0 +1,4 @@
+{
+ "global": {"mode": "auto", "target_bits": 4.0, "_comentario": "Torre de vision de Muse-Glimmer (vision_muse.py). Bits uniformes = --bits. patch_embedding y position_embedding_table quedan en bf16 (regla generica de embeddings)."},
+ "layers": {}
+}
