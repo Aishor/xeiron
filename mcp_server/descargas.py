@@ -104,18 +104,22 @@ def publicados(refrescar: bool = False) -> list:
 
 # ── ¿Cabe en la tarjeta? ───────────────────────────────────────────────────
 
+_CANDADO_SUELTO = threading.RLock()
+
+
 def _suelto(nombre: str, *ruta: str):
     """Un módulo del motor sin su paquete, que trae torch y el panel no lo necesita."""
-    if nombre not in sys.modules:
-        spec = importlib.util.spec_from_file_location(nombre, RAIZ.joinpath("nucleo", *ruta))
-        modulo = importlib.util.module_from_spec(spec)
-        sys.modules[nombre] = modulo
-        try:
-            spec.loader.exec_module(modulo)
-        except BaseException:
-            del sys.modules[nombre]
-            raise
-    return sys.modules[nombre]
+    with _CANDADO_SUELTO:      # las peticiones del panel van en hilos: ninguna debe ver el módulo a medio cargar
+        if nombre not in sys.modules:
+            spec = importlib.util.spec_from_file_location(nombre, RAIZ.joinpath("nucleo", *ruta))
+            modulo = importlib.util.module_from_spec(spec)
+            sys.modules[nombre] = modulo
+            try:
+                spec.loader.exec_module(modulo)
+            except BaseException:
+                del sys.modules[nombre]
+                raise
+        return sys.modules[nombre]
 
 
 def _perfiles():

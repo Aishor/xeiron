@@ -194,7 +194,7 @@ Le das una tarea, una carpeta y un modo. En modo `lectura` solo lee; en modo `ed
 
 Una página web para usar y vigilar el servidor local: chat, tareas, imágenes, monitores del equipo y del motor, atención en vivo, agentes, orquestadores, estadísticas y carga de modelos ([lista de pestañas](features.md#panel)). Escucha por defecto en `127.0.0.1:8765` (`PANEL_HOST`, `PANEL_PORT`) y habla con el servidor mediante un pequeño proxy, así que el navegador no necesita nada más.
 
-También descarga los modelos publicados y pasa un benchmark. **[Envíanos tu resultado](../README.md#envíanos-tu-benchmark)**: solo se envía si lo confirmas.
+También descarga los modelos publicados y pasa un benchmark. **[Envíanos tu resultado](../README.md#send-us-your-benchmark)**: solo se envía si lo confirmas.
 
 ## Qué se ha probado
 

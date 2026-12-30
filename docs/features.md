@@ -98,23 +98,23 @@ Una línea por característica, con la página que la explica. "No probado" sign
 
 | Característica | Detalles |
 |---|---|
-| Cuantización polar en el toro de Clifford plano, sin libro de códigos aprendido en el formato base | [README](../README.md#cómo-funciona) |
-| Puntos con enrejado a 3 y 4 bits, sin centro de bloque (1.1.0; necesitan la 1.1.0 o posterior) | [README](../README.md#cómo-funciona) |
+| Cuantización polar en el toro de Clifford plano, sin libro de códigos aprendido en el formato base | [README](../README.md#how-it-works) |
+| Puntos con enrejado a 3 y 4 bits, sin centro de bloque (1.1.0; necesitan la 1.1.0 o posterior) | [README](../README.md#how-it-works) |
 | Reparto del trabajo de los kernels de texto ajustado a cada GPU la primera vez (`gemv_cuda.json`) | [Servidor local de LLM](local-llm-server.md) |
 | Asignación adaptativa de bits por tensor (VBR) | [La forja](forge.md) |
 | Contenedor `.xeiron` con certificado de calidad por capa (error, SQNR) | [La forja](forge.md) |
 | Verificación de integridad (hash) y firma Ed25519 de archivos oficiales | [Verifica tus descargas](../scripts/verify-xeiron/README.md) |
-| Decodificación en la GPU durante el producto de matrices (kernels Triton, GEMM INT8) | [README](../README.md#cómo-funciona) |
+| Decodificación en la GPU durante el producto de matrices (kernels Triton, GEMM INT8) | [README](../README.md#how-it-works) |
 
 ## Generación de imágenes
 
 | Característica | Detalles |
 |---|---|
 | Z-Image-Turbo y Krea-2-Turbo, variantes `A4-S` a `A8-S` | [Modelos](models.md) |
-| Inferencia desde línea de comandos con menú de archivos (Windows; Linux experimental) | [Inicio rápido](../README.md#inicio-rápido-windows) |
+| Inferencia desde línea de comandos con menú de archivos (Windows; Linux experimental) | [Inicio rápido](../README.md#quick-start-windows) |
 | Nodos de ComfyUI y dos flujos de trabajo: salida `MODEL` nativa, LoRA, ControlNet de Z-Image y modo de poca VRAM | [Plugin de ComfyUI](../Plugin_ComfyUI/README.md) |
-| Embeddings de prompts precalculados | [README](../README.md#inicio-rápido-windows) |
-| Tribunal de comparación contra el modelo original y GGUF, con informe HTML | [Compruébalo tú mismo](../README.md#compruébalo-tú-mismo) |
+| Embeddings de prompts precalculados | [README](../README.md#quick-start-windows) |
+| Tribunal de comparación contra el modelo original y GGUF, con informe HTML | [Compruébalo tú mismo](../README.md#check-it-yourself) |
 
 ## Servidor LLM local
 
@@ -151,7 +151,7 @@ Página web en `http://127.0.0.1:8765`. Además de GPU, VRAM, tokens por segundo
 | Imágenes | generar con ComfyUI y los flujos de `Plugin_ComfyUI/workflows` |
 | Resumen | GPU, VRAM, tokens por segundo y modelos cargados, con historial |
 | Bajar modelos | los `.xeiron` publicados, si caben en tu tarjeta, pausa y comprobación SHA-256 |
-| Benchmark | la misma prueba de velocidad en todas las máquinas; [envíanos tu resultado](../README.md#envíanos-tu-benchmark) (solo si lo confirmas) |
+| Benchmark | la misma prueba de velocidad en todas las máquinas; [envíanos tu resultado](../README.md#send-us-your-benchmark) (solo si lo confirmas) |
 | Equipo | CPU por hilo, temperaturas, RAM, GPU, PCIe, disco y red; qué ocupa la VRAM y la RAM |
 | Motor | memoria por sección, KV-cache por capa, trozos del contexto y tiempos del prefill |
 | Atención | a qué mira el modelo en cada token, en vivo, por capas o por cabezas |

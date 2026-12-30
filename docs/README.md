@@ -58,7 +58,7 @@ When you add or change a feature, update its page and [Features](features.md) in
 
 | Quiero... | Página |
 |---|---|
-| instalar y generar mi primera imagen | [Inicio rápido](../README.md#inicio-rápido-windows) |
+| instalar y generar mi primera imagen | [Inicio rápido](../README.md#quick-start-windows) |
 | ver todo lo que puede hacer el proyecto | [Características](features.md) |
 | saber qué modelos son compatibles y qué necesitan | [Modelos](models.md) |
 | conectar un agente de IA a través de MCP | [MCP, agente y panel](mcp-agent-panel.md) |
@@ -93,3 +93,19 @@ When you add or change a feature, update its page and [Features](features.md) in
 ## Añadir una página
 
 Cuando añadas o modifiques una característica, actualiza su página y [Características](features.md) en el mismo commit. Una página nueva también debe incluirse en este índice. Indica qué se midió y qué no se probó.
+
+## Repository layout
+
+| Folder | Contents |
+|---|---|
+| `nucleo/` | `.xeiron` reader, GPU kernels and inference tools |
+| `scripts-transformer/` | per model: download, forge (`convert/`), inference, comparison tribunal and reports |
+| `scripts/` | `.xeiron` verifier |
+| `mcp_server/` | MCP server, local agent and monitoring panel |
+| `docs/` | pages for the forge, the LLM server, MCP/agent/panel and text encoders |
+| `Plugin_ComfyUI/` | ComfyUI nodes and workflows |
+| `models/`, `models-export/` | where original models and `.xeiron` files go (not versioned) |
+| `models-work/` | prompts and embeddings |
+| `paper/`, `assets/` | the paper (PDF) and the images of this page |
+
+The comparison tribunal generates images with the original model, GGUF quantizations and the `.xeiron` variants using the same prompts and seed, and measures how close each one is to the original.

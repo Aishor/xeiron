@@ -62,7 +62,7 @@ Todo lo que hay aquí se probó en una RTX 5070 Ti (16 GB) bajo Windows, excepto
 | Z-Image-Turbo | `A4-S` a `A8-S` | 3.42 a 6.32 GB | [xeiron/z-image-turbo-xeiron](https://huggingface.co/Xeiron/z-image-turbo-xeiron) | Apache-2.0 |
 | Krea-2-Turbo | `A4-S` a `A8-S` | 7.18 a 13.19 GB | [xeiron/krea2-turbo-xeiron](https://huggingface.co/Xeiron/krea2-turbo-xeiron) | Krea 2 Community License |
 
-El codificador de texto, el VAE y el planificador (scheduler) provienen del modelo original. Calidad, velocidad y VRAM por variante: [Resultados](../README.md#resultados). El tamaño del archivo no es la VRAM total.
+El codificador de texto, el VAE y el planificador (scheduler) provienen del modelo original. Calidad, velocidad y VRAM por variante: [Resultados](../README.md#results). El tamaño del archivo no es la VRAM total.
 
 ## Modelos de lenguaje
 
