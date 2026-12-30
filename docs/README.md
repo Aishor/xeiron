@@ -11,6 +11,7 @@ Index of every page in this repository. Start with the [main README](../README.m
 | I want to... | Page |
 |---|---|
 | install and generate my first image | [Quick start](../README.md#quick-start-windows) |
+| have an AI assistant install it for me | [AGENTS.md](../AGENTS.md) |
 | see everything the project can do | [Features](features.md) |
 | know which models are supported and what they need | [Models](models.md) |
 | connect an AI agent through MCP | [MCP, agent and panel](mcp-agent-panel.md) |
@@ -25,6 +26,7 @@ Index of every page in this repository. Start with the [main README](../README.m
 | [MCP tool reference](mcp-tools.md) | the 14 tools, one by one |
 | [ComfyUI plugin](../Plugin_ComfyUI/README.md) | nodes and workflows (in Spanish) |
 | [Verify your downloads](../scripts/verify-xeiron/README.md) | hash and signature checks (in Spanish) |
+| [Installation report](install-report.md) | what it contains, where it goes and how to turn it off |
 
 ## Models
 
@@ -59,6 +61,7 @@ When you add or change a feature, update its page and [Features](features.md) in
 | Quiero... | Página |
 |---|---|
 | instalar y generar mi primera imagen | [Inicio rápido](../README.md#quick-start-windows) |
+| que un asistente de IA me lo instale | [AGENTS.md](../AGENTS.md) (en inglés) |
 | ver todo lo que puede hacer el proyecto | [Características](features.md) |
 | saber qué modelos son compatibles y qué necesitan | [Modelos](models.md) |
 | conectar un agente de IA a través de MCP | [MCP, agente y panel](mcp-agent-panel.md) |
@@ -73,6 +76,7 @@ When you add or change a feature, update its page and [Features](features.md) in
 | [Referencia de herramientas MCP](mcp-tools.md) | las 14 herramientas, una por una |
 | [Plugin de ComfyUI](../Plugin_ComfyUI/README.md) | nodos y flujos de trabajo (en español) |
 | [Verifica tus descargas](../scripts/verify-xeiron/README.md) | comprobaciones de hash y firma (en español) |
+| [Informe de instalación](install-report.md#espanol) | qué contiene, adónde va y cómo desactivarlo |
 
 ## Modelos
 

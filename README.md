@@ -207,6 +207,16 @@ A menu lists the `.xeiron` files you have. To skip it, pass the variant: `INF-Z-
 
 Optionally, `utils\precompute-embedings.bat` computes the prompt embeddings once so they can be reused. It first deletes the previous `.pt` files in that model's embeddings folder.
 
+#### With an AI assistant
+
+Open the repository with Claude Code, Codex or another assistant that works on your computer and write:
+
+```text
+Read AGENTS.md and install XEIRON. Then run a model that fits my card and show me that it works.
+```
+
+At the end it may offer you a report of how it went. You read it and decide whether to publish it: [what it contains](docs/install-report.md).
+
 #### Linux
 
 Run `./instalar_venv_linux.sh` (creates `.venv-linux`), then use the `.sh` script that sits next to each `.bat`.
