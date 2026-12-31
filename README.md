@@ -47,7 +47,7 @@ All of this was tried on one RTX 5070 Ti (16 GB) under Windows; the pages say ex
 
 | Model | Use | Files | Size (GB) |
 |---|---|---|---|
-| [Muse-Glimmer-1.5-30B](https://huggingface.co/Xeiron/muse-glimmer-1.5-30b-xeiron) | chat, code, images | `A2-L` to `A4-L` | 11.8 to 19.0 |
+| [Muse-Glimmer-1.5-30B](https://huggingface.co/Xeiron/muse-glimmer-1.5-30b-xeiron) | chat, code, images | `A2-L` to `A4-L` | 11.6 to 18.9 |
 | [Qwen3.8-27B](https://huggingface.co/Xeiron/qwen3.8-27b-xeiron) | chat, code, images | `A3-S` to `A4-S` | 11.8 to 14.8 |
 | [Nemotron-Labs-Cascade-3-30B-A3B](https://huggingface.co/Xeiron/nemotron-labs-cascade-3-30b-a3b-xeiron) | chat, code, tools | `A2-S` to `A4-S` | 9.8 to 17.2 |
 | [Z-Image-Turbo](https://huggingface.co/Xeiron/z-image-turbo-xeiron) | image generation | `A4-S` to `A8-S` | 3.4 to 6.3 |
@@ -65,7 +65,7 @@ The size of a file is not all the VRAM it needs. Which ones fit a 16 GB card, an
 ### New in 1.1.0
 
 - **Nemotron-Labs Cascade-3 30B-A3B**, with its own engine: text and tools, no vision or draft.
-- **Faster Muse-Glimmer:** the published A3-L goes from 87 to 101 tokens/s with the draft at 32K.
+- **Faster Muse-Glimmer:** with the 1.1.0 files and the draft at 32K, A2-L writes 140 tokens/s, A3-S 110 and A3-L 106 (RTX 5070 Ti).
 - **Copying already-seen text** (Muse, Qwen3.8-27B): in our test, renaming a file seen long before went from 150 to 446 tokens/s (Muse).
 - **Conversations in RAM** and a compressed K/V cache in Muse.
 - **3- and 4-bit trellis** files (they do not open with 1.0).
