@@ -6,11 +6,15 @@
 
 # -*- coding: utf-8 -*-
 """
-Benchmark del panel: mide un modelo de lenguaje siempre en las mismas condiciones, para poder comparar tarjetas.
+Benchmark del panel: mide un modelo de lenguaje siempre en las mismas condiciones, para poder comparar tarjetas, y comprueba
+que contesta bien, para saber si el fichero está entero.
 
-Rápida: sin borrador y con borrador, con 32K de contexto llenos. Completa: además 64K y visión. Cada prueba carga el modelo
-con su contexto exacto, calienta y repite con textos distintos pero fijos (iguales para todo el mundo). Los tiempos los pone
-el servidor. Lo que no cabe en la tarjeta se anota y se sigue. Al acabar se deja cargado lo que hubiera antes.
+Rápida: con 32K de contexto llenos (la salida cuenta dentro), sin borrador y con borrador, sin imagen y con imagen. Completa:
+además 64K. Cada prueba carga el modelo con su contexto exacto, calienta y repite con textos distintos pero fijos (iguales para
+todo el mundo): 2.048 tokens de texto y 8.192 de JSON. Los tiempos los pone el servidor. Las preguntas con respuesta conocida
+están en benchmark_textos.py y las corrige este programa. Lo que no cabe en la tarjeta se anota y se sigue. Al acabar se deja
+cargado lo que hubiera antes. Mientras tanto, vivo() da lo que el modelo va escribiendo.
+Pensado para añadir más adelante, sin hacer: con y sin audio, y con y sin generar imagen.
 
 Cada resultado es un JSON en logs/benchmark/. Solo sale del equipo si el usuario pulsa «Enviar reporte», y entonces se
 manda exactamente la parte «reporte» del fichero, que el panel enseña antes, y el nombre que quiera poner.
@@ -24,43 +28,41 @@ import os
 import platform
 import re
 import statistics
-import struct
 import threading
 import time
 import uuid
-import zlib
 from datetime import datetime, timezone
+from http.client import HTTPException
 from pathlib import Path
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 
-from mcp_server import descargas, equipo
+from mcp_server import benchmark_textos as textos, descargas, equipo
+from mcp_server.benchmark_textos import PIDE_IMAGEN, PIDE_JSON, PIDE_LADO, PIDE_TEXTO, documento, imagen
 
-ESQUEMA = "xeiron-benchmark/1"
+ESQUEMA = "xeiron-benchmark/2"
 RAIZ = Path(__file__).resolve().parent.parent
 CARPETA = RAIZ / "logs" / "benchmark"
-TOKENS, MIN_TOKENS = 256, 64
+SALIDA_TEXTO, SALIDA_JSON, MIN_TOKENS = 2048, 8192, 256
+HOLGURA = 256                   # tokens libres al final del contexto: los que se reserva el borrador y lo que varía cada texto
 VARIACION_MAX = 10.0            # % entre la repetición más lenta y la más rápida; por encima no es de fiar
 VARIACION_MAX_ANCHA = 25.0      # al escribir con borrador (cambia con los aciertos de cada texto) y al leer la imagen (dura un segundo)
 K32, K64 = 32768, 65536
 
-# clave: (contexto, borrador, visión, repeticiones)
+# clave: (contexto, borrador, visión, repeticiones en la completa). La rápida hace una sola vuelta y con el JSON corto
 PRUEBAS = {
     "base_32k": (K32, False, False, 3), "borrador_32k": (K32, True, False, 3),
     "base_64k": (K64, False, False, 2), "borrador_64k": (K64, True, False, 2),
     "vision_32k": (K32, False, True, 2), "borrador_vision_32k": (K32, True, True, 2),
 }
-TIPOS = {"rapida": ("base_32k", "borrador_32k"), "completa": tuple(PRUEBAS)}
-
-PIDE_TEXTO = "\n\nDeja a un lado el cuaderno. Explica con detalle, en varios párrafos y sin listas, cómo se forma un río desde la montaña hasta el mar."
-PIDE_CODIGO = ("\n\nDeja a un lado el cuaderno. Escribe en Python una clase Inventario con métodos para añadir, quitar, buscar y listar "
-               "productos, con comentarios y un ejemplo de uso completo. Solo el código.")
-PIDE_IMAGEN = "\n\nDeja a un lado el cuaderno. Describe la imagen con detalle, en varios párrafos: formas, colores y posiciones."
+TIPOS = {"rapida": ("base_32k", "borrador_32k", "vision_32k", "borrador_vision_32k"), "completa": tuple(PRUEBAS)}
 
 _CERROJO = threading.Lock()
 _FICHEROS = threading.Lock()
 _actual: dict = {}
+_vivo: list = []                 # una entrada por petición, con lo que el modelo ha escrito
+VIVO_MAX = 40
 _parar = threading.Event()
 
 
@@ -76,67 +78,6 @@ class _Cancelado(Exception):
     pass
 
 
-# ── Textos e imágenes fijos ────────────────────────────────────────────────
-
-_QUIEN = ("La molinera", "El cartero", "Una vecina", "El herrero", "La maestra", "Un pastor", "El farero", "La boticaria", "Un aprendiz", "La alcaldesa")
-_HACE = ("apuntó", "recogió", "midió", "vendió", "reparó", "encontró", "pesó", "cambió", "guardó", "contó")
-_QUE = ("sacos de harina", "cartas sin abrir", "tablones de roble", "faroles de cobre", "cestas de manzanas", "rollos de cuerda",
-        "tarros de miel", "libros prestados", "ruedas de carro", "mantas de lana", "campanas pequeñas")
-_DONDE = ("junto al puente", "en la plaza", "detrás del molino", "a la entrada del bosque", "en el almacén del puerto", "bajo los soportales",
-          "camino de la ermita", "en el patio de la escuela")
-_CUANDO = ("antes de que saliera el sol", "cuando empezó a llover", "después de comer", "mientras sonaban las campanas", "al caer la tarde",
-           "con la primera helada", "en pleno mercado")
-_FIN = ("Nadie preguntó por el resto.", "Quedó anotado en rojo.", "Al día siguiente faltaba una parte.", "El precio fue justo.",
-        "Hubo que repetir la cuenta.", "Se lo contó a todo el pueblo.")
-
-
-def _azar(semilla: int):
-    """Números repetibles en cualquier versión de Python: los textos tienen que ser iguales para todo el mundo."""
-    x = semilla * 7919 + 17
-    while True:
-        x = (x * 1103515245 + 12345) & 0x7FFFFFFF
-        yield x >> 8
-
-
-def documento(caracteres: int, semilla: int) -> str:
-    """Cuaderno de anotaciones variadas (no repetidas) de esa longitud. Cada semilla empieza distinto."""
-    r = _azar(semilla)
-    partes, largo, n = [f"Cuaderno número {semilla} del archivo del valle.\n"], 0, 0
-    while largo < caracteres:
-        n += 1
-        t = (f"Nota {n}. {_QUIEN[next(r) % len(_QUIEN)]} {_HACE[next(r) % len(_HACE)]} {next(r) % 890 + 10} {_QUE[next(r) % len(_QUE)]} "
-             f"{_DONDE[next(r) % len(_DONDE)]} {_CUANDO[next(r) % len(_CUANDO)]}. {_FIN[next(r) % len(_FIN)]}\n")
-        partes.append(t)
-        largo += len(t)
-    return "".join(partes)
-
-
-def imagen(semilla: int, ancho: int = 1024, alto: int = 768) -> bytes:
-    """PNG con un paisaje sencillo. Una por repetición: el servidor recuerda las ya vistas y la segunda saldría gratis."""
-    r = _azar(semilla)
-    sx, sy, base = 150 + next(r) % 700, 110 + next(r) % 120, 430 + next(r) % 80
-    casa, techo = 120 + next(r) % 640, bytes((150 + next(r) % 100, 40 + next(r) % 60, 40))
-    filas = []
-    for y in range(alto):
-        fila = bytearray(bytes((110 + y // 8, 160 + y // 10, 235)) * ancho if y < base else bytes((60, 150 - (y - base) // 5, 70)) * ancho)
-        if abs(y - sy) < 60:                                             # sol
-            m = int((3600 - (y - sy) ** 2) ** 0.5)
-            fila[3 * (sx - m):3 * (sx + m)] = bytes((250, 215, 70)) * (2 * m)
-        if base - 90 <= y < base + 60:                                   # casa y puerta
-            fila[3 * casa:3 * (casa + 200)] = bytes((235, 225, 200)) * 200
-            if y > base - 20:
-                fila[3 * (casa + 80):3 * (casa + 120)] = bytes((110, 70, 40)) * 40
-        elif base - 170 <= y < base - 90:                                # tejado
-            m = (y - base + 170) * 120 // 80
-            fila[3 * (casa + 100 - m):3 * (casa + 100 + m)] = techo * (2 * m)
-        filas.append(b"\0" + bytes(fila))
-
-    def trozo(tipo: bytes, d: bytes) -> bytes:
-        return struct.pack(">I", len(d)) + tipo + d + struct.pack(">I", zlib.crc32(tipo + d))
-    return (b"\x89PNG\r\n\x1a\n" + trozo(b"IHDR", struct.pack(">IIBBBBB", ancho, alto, 8, 2, 0, 0, 0))
-            + trozo(b"IDAT", zlib.compress(b"".join(filas), 6)) + trozo(b"IEND", b""))
-
-
 # ── Servidor ───────────────────────────────────────────────────────────────
 
 def _pide(ruta: str, cuerpo: dict | None = None, segundos: float = 15.0) -> dict:
@@ -149,15 +90,13 @@ def _pide(ruta: str, cuerpo: dict | None = None, segundos: float = 15.0) -> dict
     return _pide_una(ruta, None, segundos)
 
 
-def _pide_una(ruta: str, cuerpo: dict | None, segundos: float) -> dict:
+def _abre(ruta: str, cuerpo: dict | None, segundos: float):
     cab = {"Content-Type": "application/json"}
     if os.environ.get("XEIRON_API_KEY"):
         cab["Authorization"] = f"Bearer {os.environ['XEIRON_API_KEY']}"
     url = os.environ.get("XEIRON_SERVER_URL", "http://127.0.0.1:8080").rstrip("/") + ruta
     try:
-        with urlrequest.urlopen(urlrequest.Request(url, headers=cab, data=json.dumps(cuerpo).encode() if cuerpo is not None else None),
-                                timeout=segundos) as r:
-            return json.loads(r.read().decode("utf-8"))
+        return urlrequest.urlopen(urlrequest.Request(url, headers=cab, data=json.dumps(cuerpo).encode() if cuerpo is not None else None), timeout=segundos)
     except HTTPError as e:
         texto = e.read().decode("utf-8", "replace")
         try:
@@ -165,8 +104,54 @@ def _pide_una(ruta: str, cuerpo: dict | None, segundos: float) -> dict:
         except (ValueError, AttributeError):
             pass
         raise ErrorBenchmark(texto[:400]) from None
-    except (URLError, OSError, ValueError) as e:
+    except (HTTPException, OSError, ValueError) as e:
         raise _SinServidor(f"el servidor no responde: {e}") from None
+
+
+def _pide_una(ruta: str, cuerpo: dict | None, segundos: float) -> dict:
+    with _abre(ruta, cuerpo, segundos) as r:
+        try:
+            return json.loads(r.read().decode("utf-8"))
+        except (HTTPException, OSError, ValueError) as e:
+            raise _SinServidor(f"el servidor no responde: {e}") from None
+
+
+def _pide_en_directo(cuerpo: dict, al_llegar) -> dict:
+    """Petición con la respuesta a trozos. al_llegar(texto) recibe cada uno. Al cancelar corta la conexión y el servidor para."""
+    res = {"id": None, "texto": "", "fin": None, "llamadas": []}
+    partes = []
+    with _abre("/v1/chat/completions", dict(cuerpo, stream=True), 900.0) as r:
+        try:
+            for linea in r:
+                _seguir()
+                if not linea.startswith(b"data:"):
+                    continue
+                dato = linea[5:].strip()
+                if dato == b"[DONE]":
+                    break
+                d = json.loads(dato)
+                if d.get("error"):
+                    raise ErrorBenchmark(str(d["error"].get("message"))[:400])
+                res["id"] = d.get("id") or res["id"]
+                for c in d.get("choices") or []:
+                    delta = c.get("delta") or {}
+                    res["fin"] = c.get("finish_reason") or res["fin"]
+                    res["llamadas"] += delta.get("tool_calls") or []
+                    if delta.get("content"):
+                        partes.append(delta["content"])
+                    trozo = (delta.get("reasoning_content") or "") + (delta.get("content") or "") + "".join(
+                        f"{x['function']['name']}({x['function']['arguments']})" for x in delta.get("tool_calls") or [])
+                    if trozo:
+                        al_llegar(trozo)
+        except (HTTPException, OSError) as e:
+            raise _SinServidor(f"el servidor no responde: {e}") from None
+        except ErrorBenchmark:
+            raise
+        except ValueError as e:
+            raise _SinServidor(f"el servidor no responde: {e}") from None
+    if res["fin"] is None:
+        raise _SinServidor("el servidor no responde: la respuesta se ha cortado")
+    return dict(res, texto="".join(partes))
 
 
 def _seguir() -> None:
@@ -197,107 +182,189 @@ def _hay_ajenas(m: "_Medidor", inicio: float) -> bool:
     return len(otras) - con_error > 0 or con_error > m.fallidas
 
 
+def _anota(**datos) -> None:
+    """Completa la entrada en directo de la última petición."""
+    with _CERROJO:
+        if _vivo:
+            _vivo[-1].update(datos)
+
+
 class _Medidor:
-    def __init__(self, modelo: str):
+    def __init__(self, modelo: str, tipo: str = "completa"):
+        self.rapida = tipo == "rapida"
         self.modelo, self.propias, self.fallidas, self.hechas = modelo, set(), 0, 0
-        self.car_token = 3.0                      # caracteres por token; se corrige con la primera respuesta
+        self.fijos, self.por_car, self.ajustado, self.por_imagen = 0.0, 0.28, False, 0       # tokens de la plantilla, por carácter y por imagen
+        self.largos, self.notas, self.respuestas = [], {}, {}                                # textos largos, corrección y lo que contestó
 
     def paso(self) -> None:
         self.hechas += 1
         with _CERROJO:
             _actual.update(hechas=self.hechas)
 
-    def pedir(self, texto: str, png: bytes | None = None) -> dict:
-        """Una petición; devuelve lo que el servidor ha medido de ella."""
+    def pedir(self, texto: str, png: bytes | None = None, salida: int = SALIDA_TEXTO, que: str = "calentar", vuelta: tuple = (1, 1), tools=None) -> dict:
+        """Una petición; devuelve lo que el servidor ha medido de ella, más «texto», «fin» y «llamadas»."""
         _seguir()
         contenido = texto if png is None else [
             {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}}, {"type": "text", "text": texto}]
+        cuerpo = {"model": self.modelo, "messages": [{"role": "user", "content": contenido}], "max_tokens": salida, "temperature": 0,
+                  "chat_template_kwargs": {"enable_thinking": False}, **({"tools": tools} if tools else {})}
+        with _CERROJO:
+            entrada = {"n": _vivo[-1]["n"] + 1 if _vivo else 1, "prueba": _actual.get("prueba"), "que": que, "vuelta": vuelta[0], "vueltas": vuelta[1],
+                       "estado": "leyendo", "texto": ""}
+            _vivo.append(entrada)
+            del _vivo[:-VIVO_MAX]
+
+        def llega(trozo: str) -> None:
+            with _CERROJO:
+                entrada["texto"] += trozo
+                entrada["estado"] = "escribiendo"
         try:
-            r = _pide("/v1/chat/completions", {"model": self.modelo, "messages": [{"role": "user", "content": contenido}], "max_tokens": TOKENS,
-                                               "temperature": 0, "stream": False, "chat_template_kwargs": {"enable_thinking": False}}, 900.0)
+            r = _pide_en_directo(cuerpo, llega)
         except ErrorBenchmark as e:
+            _anota(estado="error")
             if "context_length_exceeded" not in str(e):
-                self.fallidas += 1                # el servidor también la archiva, pero no dice con qué identificador
+                self.fallidas += 1                # el servidor también la archiva, pero no siempre dice con qué identificador
             raise
         for _ in range(30):                       # el servidor la archiva justo después de contestar
-            s = next((s for s in _pide("/xeiron/telemetry/history").get("sessions") or [] if s.get("request_id") == r.get("id")), None)
+            s = next((s for s in _pide("/xeiron/telemetry/history").get("sessions") or [] if s.get("request_id") == r["id"]), None)
             if s:
                 self.propias.add(s["request_id"])
-                return s
+                _anota(estado="hecho", tokens=s["generated_tokens"], tok_s=s["tok_per_sec"], leidos=s["prompt_tokens"] - (s.get("reused_tokens") or 0),
+                       leer=s["prefill_tok_s"])
+                return dict(s, texto=r["texto"], fin=r["fin"], llamadas=r["llamadas"])
             time.sleep(0.1)
         raise ErrorBenchmark("el servidor no ha dado la medida de la petición")
 
-    def lleno(self, objetivo: int, semilla: int, pregunta: str, png: bytes | None = None) -> dict:
-        """Como pedir(), con el contexto lleno hasta `objetivo` tokens. Si se pasa, recorta y repite."""
-        for _ in range(4):
-            texto = documento(int(objetivo * self.car_token), semilla) + pregunta
+    def ajustar(self, ctx: int, vision: bool) -> None:
+        """Calienta (compila grafos y sube los relojes) y averigua cuántos tokens salen por carácter, para llenar el contexto de verdad."""
+        texto = documento(6000, 900) + PIDE_TEXTO
+        corto, largo = self.pedir(texto, salida=256)["prompt_tokens"], len(texto)
+        if not self.ajustado:                     # una vez por modelo: con dos longitudes se separa lo que añade la plantilla
+            otro = documento(24000, 901) + PIDE_TEXTO                                        # corto: leer 32K sin borrador cuesta 20 s
+            lleno = self.pedir(otro, salida=256)["prompt_tokens"]
+            self.por_car = (lleno - corto) / (len(otro) - largo)
+            self.fijos, self.ajustado = corto - self.por_car * largo, True
+        if vision:
+            con = self.pedir(texto, imagen(900), salida=256)["prompt_tokens"]
+            self.por_imagen = max(0, con - corto)
+
+    def lleno(self, ctx: int, semilla: int, pregunta: str, png: bytes | None = None, salida: int = SALIDA_TEXTO, **k) -> dict:
+        """Como pedir(), con el texto justo para que entrada y salida llenen el contexto. Si se pasa, recorta y repite."""
+        hueco = ctx - salida - HOLGURA - (self.por_imagen if png else 0) - self.fijos
+        for i in range(4):
+            texto = documento(int(hueco * 0.97 ** i / self.por_car) - len(pregunta), semilla) + pregunta
             try:
-                s = self.pedir(texto, png)
+                s = self.pedir(texto, png, salida, **k)
             except ErrorBenchmark as e:
                 if "context_length_exceeded" not in str(e):
                     raise
-                self.car_token *= 0.97
                 continue
             self.paso()
             return s
         raise ErrorBenchmark("no se ha podido llenar el contexto")
+
+    def nota(self, clave: str, bien: bool, contestado: str) -> None:
+        """Apunta una comprobación. Si se hace dos veces (la imagen, sin y con borrador), valen las dos."""
+        self.notas[clave] = bien and self.notas.get(clave, True)
+        self.respuestas.setdefault(clave, []).append(contestado[:4000])
+        with _CERROJO:
+            _actual.update(comprobaciones=dict(self.notas))
 
 
 def _velocidad(sesiones: list) -> dict | None:
     return resumir([s["tok_per_sec"] for s in sesiones if s["generated_tokens"] >= MIN_TOKENS])
 
 
-def _peticiones(borrador: bool, vision: bool) -> int:
-    return 1 + borrador                           # texto + código, o imagen + texto de después
+def _segunda(borrador: bool, vision: bool, rapida: bool) -> bool:
+    """¿Lleva cada vuelta una segunda petición (JSON, o texto tras la imagen)? En la rápida, solo el JSON con borrador:
+    sin borrador la velocidad no depende de lo que escriba."""
+    return borrador and not vision if rapida else borrador or not vision
+
+
+def _pregunta_imagen(borrador: bool, vision: bool, rapida: bool) -> bool:
+    return vision and not (rapida and borrador)
+
+
+def _pasos_de(clave: str, tipo: str) -> int:
+    _, borrador, vision, reps = PRUEBAS[clave]
+    rapida = tipo == "rapida"                     # cargar, calentar, la pregunta sobre la imagen y las repeticiones
+    return 2 + _pregunta_imagen(borrador, vision, rapida) + (1 if rapida else reps) * (1 + _segunda(borrador, vision, rapida))
 
 
 def _probar(m: _Medidor, clave: str) -> dict:
-    """Una prueba con el modelo ya cargado."""
+    """Una prueba de velocidad con el modelo ya cargado."""
     ctx, borrador, vision, reps = PRUEBAS[clave]
-    s = m.pedir(documento(6000, 900) + PIDE_TEXTO)                      # calentamiento: compila grafos y sube los relojes
-    m.car_token = (6000 + len(PIDE_TEXTO)) / max(1, s["prompt_tokens"])
-    m.pedir(PIDE_CODIGO.strip(), imagen(900) if vision else None)
+    segunda, salida_json = _segunda(borrador, vision, m.rapida), SALIDA_TEXTO if m.rapida else SALIDA_JSON
+    reps = 1 if m.rapida else reps
+    m.ajustar(ctx, vision)
     m.paso()
-    objetivo = int((ctx - TOKENS - 256 - (1400 if vision else 0)) * 0.985)
-    lectura, texto, codigo, imagenes, todas, reutilizado = [], [], [], [], [], False
+    lectura, texto, otras, imagenes, reutilizado = [], [], [], [], False
 
-    def vuelta(i: int) -> None:
+    def vuelta(i: int, de: int) -> None:
         nonlocal reutilizado
-        primera = m.lleno(objetivo, i, PIDE_IMAGEN if vision else PIDE_TEXTO, imagen(i) if vision else None)
-        texto.append(primera)
-        todas.append(primera)
-        if (primera.get("reused_tokens") or 0) > primera["prompt_tokens"] * 0.05:
+        s = m.lleno(ctx, i, PIDE_IMAGEN if vision else PIDE_TEXTO, imagen(i) if vision else None, que="imagen" if vision else "texto", vuelta=(i, de))
+        texto.append(s)
+        m.largos.append(("texto", s))
+        if (s.get("reused_tokens") or 0) > s["prompt_tokens"] * 0.05:
             reutilizado = True                    # la caché se ha ahorrado parte de la lectura: esa medida no vale
         elif not vision:
-            lectura.append(primera["prefill_tok_s"])
+            lectura.append(s["prefill_tok_s"])
         if vision:
-            imagenes.append(primera.get("vision_ms"))
-        if borrador:
-            otra = m.lleno(objetivo, i, PIDE_TEXTO if vision else PIDE_CODIGO)
-            codigo.append(otra)
-            todas.append(otra)
+            imagenes.append(s.get("vision_ms"))
+        if segunda and not vision:
+            otras.append(m.lleno(ctx, i, PIDE_JSON, salida=salida_json, que="json", vuelta=(i, de)))
+            m.largos.append(("json", otras[-1]))
+        elif segunda:                             # ¿vuelve el borrador a su sitio después de la imagen?
+            otras.append(m.lleno(ctx, i, PIDE_TEXTO, que="tras_imagen", vuelta=(i, de)))
+            m.largos.append(("texto", otras[-1]))
 
     for i in range(1, reps + 1):
-        vuelta(i)
+        vuelta(i, reps)
     v = _velocidad(texto)
     if reps < 3 and v and v["variacion"] > VARIACION_MAX:                # con dos no se sabe cuál es la mala
         with _CERROJO:
-            _actual["total"] += _peticiones(borrador, vision)
-        vuelta(reps + 1)
-    v = _velocidad(texto)
+            _actual["total"] += 1 + segunda
+        vuelta(reps + 1, reps + 1)
+        v = _velocidad(texto)
     if v is None:
         raise ErrorBenchmark("el modelo ha contestado demasiado corto para medirlo")
-    res = {"tokens_prompt": round(statistics.median(s["prompt_tokens"] for s in todas)),
+    todas = texto + otras
+    res = {"tokens_prompt": round(statistics.median(s["prompt_tokens"] for s in texto)),
+           "tokens_texto": round(statistics.median(s["generated_tokens"] for s in texto)),
            "vram_mb": round(max(s.get("vram_peak_mb") or 0 for s in todas)) or None}
     if vision:
         res.update(con_imagen=v, imagen_ms=resumir(imagenes))
-        if borrador:
-            res["tras_imagen"] = _velocidad(codigo)                      # ¿vuelve el borrador a su sitio después de la imagen?
-    else:
+        if segunda:
+            res["tras_imagen"] = _velocidad(otras)
+    if _pregunta_imagen(borrador, vision, m.rapida):
+        semilla = next(x for x in range(501 + borrador * 100, 1000) if textos.lado_del_sol(x) == ("right" if borrador else "left"))
+        s = m.lleno(ctx, semilla, PIDE_LADO, imagen(semilla), que="pregunta_imagen")
+        bien = textos.corregir_imagen(s["texto"], semilla)
+        _anota(bien=bien)
+        m.nota("imagen", bien, s["texto"])
+    if not vision:
         res.update(lectura=resumir(lectura), texto=v)
-        if borrador:
-            res["codigo"] = _velocidad(codigo)
+        if segunda:
+            res.update(json=_velocidad(otras), tokens_json=round(statistics.median(s["generated_tokens"] for s in otras)))
     return res
+
+
+def _comprobar(m: _Medidor, clave: str) -> None:
+    """Las preguntas con respuesta conocida, sobre el último cuaderno leído: la caché de prefijo evita releerlo en cada una."""
+    ctx, _, _, reps = PRUEBAS[clave]
+    reps = 1 if m.rapida else reps
+    for i, (que, pregunta) in enumerate(textos.PREGUNTAS.items(), 1):
+        try:
+            s = m.lleno(ctx, reps, pregunta, que=que, vuelta=(i, len(textos.PREGUNTAS)), tools=textos.HERRAMIENTAS if que == "herramienta" else None)
+            contestado = s["texto"] + (json.dumps(s["llamadas"], ensure_ascii=False) if s["llamadas"] else "")
+            bien = textos.corregir(que, s["texto"], s["llamadas"])
+        except _SinServidor:
+            raise
+        except ErrorBenchmark as e:
+            m.paso()
+            bien, contestado = False, f"ERROR: {e}"
+        _anota(bien=bien)
+        m.nota(que, bien, contestado)
 
 
 def _cabe(modelo: str, clave: str) -> tuple[str, str]:
@@ -361,22 +428,22 @@ def _equipo(tel: dict) -> dict:
             "pcie": f"{pcie[0]}.0 x{pcie[1]}" if all(pcie) else "", **equipo.procesador(), "driver": equipo.driver(), "so": f"{platform.system()} {platform.release()}"}
 
 
-def _trabajo(info: dict, tipo: str, tel: dict) -> None:
+def _medir(info: dict, tipo: str, tel: dict) -> tuple[str, str]:
+    """Mide un modelo y guarda su reporte. Devuelve ("lista" | "error" | "cancelada" | "sin_servidor", error)."""
     modelo, gpu = info["model_id"], tel.get("gpu") or {}
-    antes, inicio = list(tel.get("models") or []), time.time()
-    m, pruebas, detalles, error = _Medidor(modelo), [], {}, None
+    inicio = time.time()
+    m, pruebas, detalles, error = _Medidor(modelo, tipo), [], {}, ""
     try:
-        for a in antes:                           # la cuenta de memoria del servidor es para un solo modelo
+        for a in tel.get("models") or []:         # la cuenta de memoria del servidor es para un solo modelo
             if a["model_id"] != modelo:
                 _pide("/xeiron/unload", {"model_id": a["model_id"]}, 120.0)
         for clave in TIPOS[tipo]:
             _seguir()
-            ctx, borrador, vision, reps = PRUEBAS[clave]
-            pasos = 2 + reps * _peticiones(borrador, vision)
+            ctx, borrador, vision, _ = PRUEBAS[clave]
             p = {"prueba": clave, "ctx": ctx, "borrador": borrador, "vision": vision}
             with _CERROJO:
-                _actual.update(prueba=clave, fase="cargando")
-            previo, fin = m.hechas, None
+                _actual.update(prueba=clave, fase="cargando", etapa=_actual.get("etapa", 0) + 1)
+            previo = m.hechas
             try:
                 p["estado"], detalle = _cabe(modelo, clave)
                 if p["estado"] == "ok":
@@ -393,11 +460,23 @@ def _trabajo(info: dict, tipo: str, tel: dict) -> None:
                 detalles[clave] = detalle         # solo en el fichero local: puede llevar rutas del equipo
             pruebas.append(p)
             if p["estado"] != "ok":
-                m.hechas = previo + pasos
+                m.hechas = previo + _pasos_de(clave, tipo)
             with _CERROJO:
                 _actual.update(hechas=m.hechas, pruebas=[{k: x[k] for k in ("prueba", "estado")} for x in pruebas])
+            # una vez y mejor con borrador: así el motor reaprovecha lo leído y no relee los 32K en cada pregunta
+            if p["estado"] == "ok" and "dato" not in m.notas and (clave != "base_32k" or _cabe(modelo, "borrador_32k")[0] != "ok"):
+                with _CERROJO:
+                    _actual.update(fase="comprobando", etapa=_actual["etapa"] + 1)
+                _comprobar(m, clave)
+        if "dato" not in m.notas:                 # ningún modelo cargado con el que preguntar
+            m.hechas += len(textos.PREGUNTAS)
+            with _CERROJO:
+                _actual.update(hechas=m.hechas)
         if not any(p["estado"] == "ok" for p in pruebas):
             raise ErrorBenchmark("no se ha podido medir nada: " + (" ".join(dict.fromkeys(detalles.values())) or "ninguna prueba cabe en la tarjeta"))
+        malos = [s for que, s in m.largos if not (textos.json_sano(s["texto"], s["fin"] == "length") if que == "json" else textos.texto_sano(s["texto"]))]
+        m.nota("largo", not malos, "\n\n-----\n\n".join(s["texto"][:1500] for s in malos))
+        comprobaciones = [{"clave": k, "ok": m.notas[k]} for k in textos.COMPROBACIONES if k in m.notas]
         avisos = []
         if _hay_ajenas(m, inicio):
             avisos.append("Otro programa ha usado el servidor durante la prueba: repítela.")
@@ -407,19 +486,99 @@ def _trabajo(info: dict, tipo: str, tel: dict) -> None:
             avisos.append("Las repeticiones salen muy distintas entre sí: toma el resultado como orientativo.")
         reporte = {"esquema": ESQUEMA, "id": uuid.uuid4().hex, "fecha": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                    "tipo": tipo, "xeiron": _version(),
-                   "modelo": {"id": modelo, "sha256": str(info.get("sha256") or ""), "gb": info.get("file_size_gb")},
-                   "equipo": _equipo(tel), "pruebas": pruebas, "fiable": not avisos, "avisos": avisos}
-        _escribir({"reporte": reporte, "detalles": detalles, "enviado": None})
+                   "modelo": {"id": modelo, "sha256": str(info.get("sha256") or ""), "gb": round((info.get("file_size_gb") or 0) * 2 ** 30 / 1e9, 2) or None},      # el servidor da GiB; en GB, como las fichas
+                   "equipo": _equipo(tel), "pruebas": pruebas, "comprobaciones": comprobaciones, "fiable": not avisos, "avisos": avisos}
+        _escribir({"reporte": reporte, "detalles": detalles, "respuestas": m.respuestas, "enviado": None})
         with _CERROJO:
             _actual.update(resultado=reporte["id"])
         fin = "lista"
     except _Cancelado:
         fin = "cancelada"
+    except _SinServidor as e:
+        fin, error = "sin_servidor", str(e)
     except Exception as e:
         fin, error = "error", str(e)
-    _dejar_como_estaba(antes, modelo)
+    return fin, error
+
+
+# ── Lotes ──────────────────────────────────────────────────────────────────
+# Un lote de varios modelos se apunta en disco: si se cancela o se cae el servidor, se reanuda por el primer modelo sin medir.
+# La unidad es el modelo: el que se quedó a medias se repite entero.
+
+def _f_lote() -> Path:
+    return CARPETA / "lote" / "estado.json"           # en subcarpeta: resultados() no lo confunde con un reporte
+
+
+def lote() -> dict | None:
+    """El lote sin terminar, con los modelos que faltan."""
+    try:
+        d = json.loads(_f_lote().read_text(encoding="utf-8"))
+        return dict(d, pendientes=[x for x in d["modelos"] if x not in d["hechos"]])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _guardar_lote(d: dict) -> None:
+    f = _f_lote()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps({k: d[k] for k in ("tipo", "modelos", "hechos", "fallos")}, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, f)
+
+
+def descartar_lote(_datos: dict | None = None) -> dict:
     with _CERROJO:
-        _actual.update(en_curso=False, fase=fin, error=error or "")
+        if _actual.get("en_curso"):
+            raise ErrorBenchmark("ya hay una prueba en marcha")
+    _f_lote().unlink(missing_ok=True)
+    return {"ok": True}
+
+
+def _pasos(tipo: str) -> int:
+    return sum(_pasos_de(c, tipo) for c in TIPOS[tipo]) + len(textos.PREGUNTAS)
+
+
+def _trabajo(cola: list, tipo: str, tel: dict, apunte: dict | None) -> None:
+    antes, uso = list(tel.get("models") or []), (tel.get("gpu") or {}).get("gpu_utilization")
+    fin, error, modelo = "lista", "", cola[0]["model_id"]
+    for n, info in enumerate(cola):
+        modelo = info["model_id"]
+        if _parar.is_set():
+            fin = "cancelada"
+            break
+        if n:
+            with _CERROJO:
+                _actual.update(modelo=modelo, prueba=TIPOS[tipo][0], fase="cargando", pruebas=[], comprobaciones={}, etapa=0, hechas=0, total=_pasos(tipo),
+                               posicion=_actual["posicion"] + 1)
+            try:
+                tel = _pide("/xeiron/telemetry")
+                if tel.get("gpu"):                # justo después de medir la tarjeta aún parece ocupada: vale lo visto al empezar
+                    tel["gpu"]["gpu_utilization"] = uso
+            except ErrorBenchmark as e:
+                fin, error = "error", str(e)
+                break
+        fin, error = _medir(info, tipo, tel)
+        if apunte is not None:
+            if fin == "lista":
+                apunte["hechos"][modelo] = _actual.get("resultado")
+                apunte["fallos"].pop(modelo, None)
+            elif fin != "cancelada":
+                apunte["fallos"][modelo] = error
+            try:
+                _guardar_lote(apunte)
+            except OSError:
+                pass                              # sin apunte no se puede reanudar, pero lo medido ya está guardado
+        if fin in ("cancelada", "sin_servidor"):
+            break
+    _dejar_como_estaba(antes, modelo)
+    if apunte is not None:
+        if all(x in apunte["hechos"] for x in apunte["modelos"]):
+            _f_lote().unlink(missing_ok=True)
+        if fin in ("lista", "error"):
+            fallan = [x for x in apunte["modelos"] if x in apunte["fallos"]]
+            fin, error = ("error", "; ".join(f"{x}: {apunte['fallos'][x]}" for x in fallan)) if fallan else ("lista", "")
+    with _CERROJO:
+        _actual.update(en_curso=False, fase="error" if fin == "sin_servidor" else fin, error=error)
 
 
 def modelos() -> list:
@@ -428,13 +587,23 @@ def modelos() -> list:
 
 
 def probar(datos: dict) -> dict:
-    tipo = str(datos.get("tipo") or "rapida")
+    """Un modelo (`modelo`), varios en cola (`modelos`) o el lote que quedó a medias (`reanudar`)."""
+    apunte = None
+    if datos.get("reanudar"):
+        apunte = lote()
+        if not apunte or not apunte["pendientes"]:
+            raise ErrorBenchmark("no hay ningún lote a medias")
+        tipo, pedidos = apunte["tipo"], apunte.pop("pendientes")
+    else:
+        tipo = str(datos.get("tipo") or "rapida")
+        pedidos = datos.get("modelos") or [datos.get("modelo")]
+        pedidos = list(dict.fromkeys(pedidos)) if isinstance(pedidos, list) else []
     if tipo not in TIPOS:
         raise ErrorBenchmark("tipo de prueba desconocido")
     if descargas.estado().get("en_curso"):
         raise ErrorBenchmark("hay una descarga en marcha: espera a que termine para que no falsee la medida")
-    info = next((m for m in modelos() if m["model_id"] == datos.get("modelo")), None)
-    if info is None:
+    conocidos = {m["model_id"]: m for m in modelos()}
+    if not pedidos or any(x not in conocidos for x in pedidos):
         raise ErrorBenchmark("elige un modelo de lenguaje de la lista")
     tel = _pide("/xeiron/telemetry")
     if (tel.get("inference") or {}).get("active") or sum((tel.get("queued") or {}).values()):
@@ -442,11 +611,17 @@ def probar(datos: dict) -> dict:
     with _CERROJO:
         if _actual.get("en_curso"):
             raise ErrorBenchmark("ya hay una prueba en marcha")
+        if apunte is None and len(pedidos) > 1:
+            apunte = {"tipo": tipo, "modelos": pedidos, "hechos": {}, "fallos": {}}
+        if apunte is not None:
+            _guardar_lote(apunte)
+        total = len(apunte["modelos"]) if apunte else 1
         _parar.clear()
         _actual.clear()
-        _actual.update(en_curso=True, fase="cargando", tipo=tipo, modelo=info["model_id"], prueba=TIPOS[tipo][0], pruebas=[], hechas=0,
-                       total=sum(2 + PRUEBAS[c][3] * _peticiones(*PRUEBAS[c][1:3]) for c in TIPOS[tipo]), error="", resultado=None, desde=time.time())
-    threading.Thread(target=_trabajo, args=(info, tipo, tel), daemon=True, name="benchmark").start()
+        _vivo.clear()
+        _actual.update(en_curso=True, fase="cargando", tipo=tipo, modelo=pedidos[0], prueba=TIPOS[tipo][0], pruebas=[], comprobaciones={}, hechas=0,
+                       etapa=0, etapas=len(TIPOS[tipo]) + 1, total=_pasos(tipo), posicion=total - len(pedidos) + 1, modelos=total, error="", resultado=None, desde=time.time())
+    threading.Thread(target=_trabajo, args=([conocidos[x] for x in pedidos], tipo, tel, apunte), daemon=True, name="benchmark").start()
     return estado()
 
 
@@ -461,6 +636,12 @@ def cancelar(_datos: dict | None = None) -> dict:
 def estado() -> dict:
     with _CERROJO:
         return dict(_actual)
+
+
+def vivo(n: int = 0, desde: int = 0) -> dict:
+    """Lo escrito a partir del carácter `desde` de la petición `n`, y las que hayan venido después."""
+    with _CERROJO:
+        return {"estado": dict(_actual), "peticiones": [dict(x, texto=x["texto"][desde if x["n"] == n else 0:]) for x in _vivo if x["n"] >= n]}
 
 
 # ── Resultados guardados y envío ───────────────────────────────────────────
@@ -521,6 +702,8 @@ def enviar(datos: dict) -> dict:
     with _FICHEROS:                               # dos clics seguidos no lo mandan dos veces
         d = leer(datos.get("id"))
         d.pop("fichero")
+        if d["reporte"].get("esquema") != ESQUEMA:
+            raise ErrorBenchmark("ese resultado es de una versión anterior de la prueba: repítela para enviarla")
         if d.get("enviado"):
             raise ErrorBenchmark("ese reporte ya está enviado")
         cuerpo = json.dumps({"reporte": d["reporte"], "nombre": nombre}, ensure_ascii=False).encode("utf-8")

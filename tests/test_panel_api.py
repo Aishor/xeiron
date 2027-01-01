@@ -115,6 +115,19 @@ def test_un_chat_con_imagen_tiene_titulo_y_se_encuentra(datos):
     assert panel_api.buscar("cuadrado")["resultados"][0]["id"] == "c2"
 
 
+def test_chat_guardar_y_leer_con_y_sin_sistema(datos):
+    panel_api.chat_guardar({"id": "c3", "messages": [{"role": "user", "content": "hola"}], "sistema": "  sé breve  "})
+    assert panel_api.chat_leer("c3")["sistema"] == "  sé breve  "
+    panel_api.chat_guardar({"id": "c4", "messages": [{"role": "user", "content": "hola"}]})
+    assert "sistema" not in panel_api.chat_leer("c4")
+    panel_api.chat_guardar({"id": "c5", "messages": [{"role": "user", "content": "hola"}], "sistema": "   "})
+    assert "sistema" not in panel_api.chat_leer("c5")
+    panel_api.chat_guardar({"id": "c6", "messages": [{"role": "user", "content": "hola"}], "sistema": 42})
+    assert "sistema" not in panel_api.chat_leer("c6")
+    panel_api.chat_guardar({"id": "c7", "messages": [{"role": "user", "content": "hola"}], "sistema": "x" * 20001})
+    assert panel_api.chat_leer("c7")["sistema"] == "x" * 20000
+
+
 def test_chats_no_salen_de_su_carpeta(datos):
     panel_api.chat_guardar({"id": "c1", "messages": [{"role": "user", "content": "hola mundo"}]})
     assert panel_api.chats_lista()[0]["titulo"] == "hola mundo"
@@ -148,6 +161,23 @@ def test_programada_no_arranca_el_servidor(datos, monkeypatch):
     assert p["resultado"].startswith("omitida") and not panel_api.toca(p, p["ultima"] + 10)
     panel_api.programada_cambiar({"id": p["id"], "borrar": True})
     assert panel_api.programadas_lista() == []
+
+
+def test_cabida_por_modelo(monkeypatch):
+    """La cabida de la lista de modelos: nombre de fichero desde model_id, tamaño desde file_size_gb."""
+    llamadas = []
+    monkeypatch.setattr(panel.descargas, "cabida", lambda tipo, nombre, nbytes, vram: llamadas.append((tipo, nombre, nbytes, vram)) or {"estado": "si"})
+    modelos = [{"model_id": "Muse-Glimmer-1.5-30B-A3-L", "type": "llm", "file_size_gb": 11.5},
+               {"model_id": "otro", "type": "imagen", "file_size_gb": 4.0},
+               {"model_id": "sin-tamano", "type": "llm"}]
+    res = panel._con_cabida(modelos, 16303)
+    assert res[0]["cabida"] == {"estado": "si"} and res[1]["cabida"] == {"estado": "si"}
+    assert "cabida" not in res[2]
+    assert llamadas[0] == ("llm", "Muse-Glimmer-1.5-30B-A3-L.xeiron", round(11.5 * 1024 ** 3), 16303)
+    assert llamadas[1][1] == "otro.xeiron"
+    assert panel._con_cabida(modelos, None) == modelos
+    monkeypatch.setattr(panel.descargas, "cabida", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert panel._con_cabida(modelos, 16303) == modelos
 
 
 def test_parar_no_toca_un_programa_ajeno(monkeypatch):

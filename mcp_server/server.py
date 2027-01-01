@@ -13,7 +13,7 @@ Expone la inferencia XEIRON como herramientas MCP (Model Context Protocol)
 para que agentes como Claude Code puedan invocar nuestros modelos locales
 como una herramienta más, no solo como un chat.
 
-Un agente puede: listar modelos con certificados de calidad, generar texto,
+Un agente puede: listar modelos y ver su firma, generar texto,
 generar imágenes — todo invocando herramientas locales sin API key externa.
 
 Uso:
@@ -63,6 +63,7 @@ if str(_ROOT) not in sys.path:
 
 from mcp_server import ajustes  # noqa: E402
 from mcp_server import estadisticas as _estadisticas  # noqa: E402
+from mcp_server import firmas as _firmas  # noqa: E402
 
 # URL del servidor XEIRON principal (debe estar corriendo)
 XEIRON_SERVER_URL = os.environ.get("XEIRON_SERVER_URL", "http://127.0.0.1:8080")
@@ -104,7 +105,7 @@ except ImportError:
 mcp = FastMCP(
     "xeiron",
     description="Motor de inferencia local XEIRON. "
-                "Modelos LLM y de difusión cuantizados con certificado de calidad (SQNR).",
+                "Modelos LLM y de difusión cuantizados; cada uno indica su firma.",
 )
 
 
@@ -181,18 +182,20 @@ def _servidor_vivo() -> bool:
 def _vram_libre_mb() -> Optional[float]:
     try:
         s = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-                           capture_output=True, text=True, errors="replace", timeout=10, stdin=subprocess.DEVNULL)
+                           capture_output=True, text=True, errors="replace", timeout=10, stdin=subprocess.DEVNULL,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return max(float(l) for l in s.stdout.split())  # con varias GPU, la más libre
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
 
 
-def _asegurar_servidor(oculto: bool = False, modelo: str = "") -> Optional[str]:
+def _asegurar_servidor(mostrar_panel: bool = True, modelo: str = "") -> Optional[str]:
     """
-    Deja el servidor XEIRON en marcha, arrancándolo en su propia ventana si está apagado.
+    Deja el servidor XEIRON en marcha, arrancándolo sin ventana de terminal si está apagado.
     Devuelve None si está listo, o el motivo por el que no lo está.
-    modelo: el que debe cargar al arrancar (vacío = el de config.json); de él depende el entorno de Python que elige launch_server.bat.
-    oculto=True (desde el panel): sin ventana ni navegador; se para con su botón y la salida queda en logs/xeiron_server_*.txt.
+    modelo: el que debe cargar al arrancar (vacío = el de config.json; «ninguno» = sin modelo, y entonces da igual que la GPU esté ocupada); de él depende el entorno de Python que elige launch_server.bat.
+    mostrar_panel: levanta el panel y enseña XEIRON en su ventana, según configs/panel.json (False cuando ya lo pide el panel).
+    Se para con el botón del panel y la salida queda en logs/xeiron_server_*.txt. Para verlo en una terminal: launch_server.bat a mano.
     """
     if _servidor_vivo():
         return None
@@ -205,7 +208,7 @@ def _asegurar_servidor(oculto: bool = False, modelo: str = "") -> Optional[str]:
     arrancando = marca.exists() and time.time() - marca.stat().st_mtime < ESPERA_ARRANQUE_S
     if not arrancando:
         libre = _vram_libre_mb()
-        if libre is not None and libre < VRAM_LIBRE_MIN_MB:
+        if modelo != "ninguno" and libre is not None and libre < VRAM_LIBRE_MIN_MB:
             return (f"No arranco el servidor: solo hay {libre:.0f} MB de VRAM libres y hacen falta "
                     f"{VRAM_LIBRE_MIN_MB}. La GPU está ocupada (¿forja, tribunal, ComfyUI o un servidor cargando?).")
         marca.parent.mkdir(exist_ok=True)
@@ -213,14 +216,15 @@ def _asegurar_servidor(oculto: bool = False, modelo: str = "") -> Optional[str]:
         bat = _ROOT / "scripts-transformer" / "server" / "launch_server.bat"
         logger.info(f"Arrancando el servidor XEIRON: {bat}")
         propio = {"XEIRON_AUTO_LOAD": modelo} if modelo else {}
-        if oculto:
-            nada = subprocess.DEVNULL
-            subprocess.Popen(["cmd.exe", "/c", str(bat)], cwd=str(_ROOT), stdin=nada, stdout=nada, stderr=nada, creationflags=subprocess.CREATE_NO_WINDOW,
-                             env={**ajustes.entorno_limpio(), "XEIRON_PANEL": "0", "XEIRON_STUDIO_NAVEGADOR": "0", **propio})
-        else:
-            # Consola propia: no hereda el stdout JSON-RPC y el usuario puede verlo y cerrarlo
-            subprocess.Popen(["cmd.exe", "/c", str(bat)], cwd=str(_ROOT), **({"env": {**os.environ, **propio}} if propio else {}),
-                             creationflags=subprocess.CREATE_NEW_CONSOLE)
+        nada = subprocess.DEVNULL                            # sin heredar el stdout JSON-RPC; el panel se levanta aquí, no desde el servidor
+        subprocess.Popen(["cmd.exe", "/c", str(bat)], cwd=str(_ROOT), stdin=nada, stdout=nada, stderr=nada, creationflags=subprocess.CREATE_NO_WINDOW,
+                         env={**ajustes.entorno_limpio(), "XEIRON_PANEL": "0", "XEIRON_STUDIO_NAVEGADOR": "0", **propio})
+        if mostrar_panel:
+            from mcp_server import panel_auto
+            try:
+                logger.info(panel_auto.levantar_si_procede("127.0.0.1", int(XEIRON_SERVER_URL.rstrip("/").rsplit(":", 1)[-1])))
+            except (OSError, ValueError) as e:               # sin panel también se puede trabajar
+                logger.warning(f"No se ha podido abrir el panel: {e}")
 
     limite = time.time() + ESPERA_ARRANQUE_S
     while time.time() < limite:
@@ -229,7 +233,7 @@ def _asegurar_servidor(oculto: bool = False, modelo: str = "") -> Optional[str]:
             marca.unlink(missing_ok=True)
             return None
     marca.unlink(missing_ok=True)
-    return f"El servidor no respondió en {ESPERA_ARRANQUE_S} s; revisa su ventana y logs/xeiron_server_*.txt."
+    return f"El servidor no respondió en {ESPERA_ARRANQUE_S} s; revisa logs/xeiron_server_*.txt."
 
 
 def _reiniciar_con(modelo: str) -> Optional[str]:
@@ -281,7 +285,8 @@ def xeiron_list_models() -> str:
     - model_id: identificador del modelo
     - type: 'llm' o 'diffusion'
     - bits_per_weight: bits por peso (menor = más comprimido)
-    - sqnr_db: calidad certificada en dB (mayor = mejor)
+    - sqnr_db: SQNR de los pesos en dB (mayor = mejor)
+    - firma: oficial, sin firmar, otra clave, alterado o sin comprobar
     - file_size_gb: tamaño del archivo en disco
     - loaded: si está cargado en VRAM actualmente
     - Para LLM: si el fichero trae MTP y visión (has_mtp / has_vision) y, si está cargado,
@@ -302,13 +307,12 @@ def xeiron_list_models() -> str:
 
     meta = _meta_llm()
     lines = ["Modelos XEIRON disponibles:", ""]
-    for m in models:
+    for m in _firmas.completar(models):
         estado = "✅ cargado" if m.get("loaded") else "⬚ disponible"
-        cert = "📋 certificado" if m.get("quality_certified") else ""
         extra = _etiqueta_opciones(meta.get(m["model_id"], {}))
         lines.append(
             f"  {m['model_id']:40s} │ {m['type']:10s} │ {m['bits_per_weight']:.1f}b │ "
-            f"SQNR {m['sqnr_db_avg']:.1f} dB │ {m['file_size_gb']:.2f} GB │ {estado} {cert}"
+            f"SQNR {m['sqnr_db_avg']:.1f} dB │ {m['file_size_gb']:.2f} GB │ {_firmas.linea(m['firma'])} │ {estado}"
             + (f" │ {extra}" if extra else "")
         )
 
@@ -461,7 +465,7 @@ def xeiron_chat(
     return (
         f"{content}\n\n"
         f"---\n"
-        f"Modelo: {model} │ "
+        f"Modelo: {model} ({_firmas.de(model)}) │ "
         f"Tokens: {usage.get('prompt_tokens', '?')}→{usage.get('completion_tokens', '?')} │ "
         f"Total: {usage.get('total_tokens', '?')}"
         + _aviso_vision(model, len(partes))
@@ -657,7 +661,7 @@ def xeiron_refinar(instruccion: str, archivos: list[str], salida: str = "", max_
 def xeiron_model_info(model: str) -> str:
     """
     Muestra información detallada de un modelo .xeiron, incluyendo su
-    certificado de calidad embebido (SQNR/MSE por capa).
+    firma y su SQNR de pesos.
 
     Args:
         model: ID del modelo (ej. 'qwen3-4b-vbr-4b')
@@ -666,14 +670,16 @@ def xeiron_model_info(model: str) -> str:
     if "error" in result:
         return f"Error: {result['error']}"
 
+    firma = _firmas.completar([dict(result, model_id=result.get("model_id", model))])[0]["firma"]
     lines = [
         f"Modelo: {result.get('model_id', model)}",
         f"Tipo: {result.get('type', 'N/A')}",
         f"Bits/peso: {result.get('bits_per_weight', 0):.2f}",
-        f"SQNR certificado: {result.get('sqnr_db_avg', 0):.1f} dB",
+        f"SQNR de los pesos: {result.get('sqnr_db_avg', 0):.1f} dB",
         f"Tamaño: {result.get('file_size_gb', 0):.2f} GB",
         f"Cargado: {'Sí' if result.get('loaded') else 'No'}",
         f"SHA-256: {result.get('sha256', 'N/A')}",
+        f"Firma: {_firmas.linea(firma)}. {firma['explicacion']}",
     ]
     extra = _etiqueta_opciones(_meta_llm().get(result.get("model_id", model), {}))
     if extra:
@@ -742,9 +748,12 @@ def xeiron_load_model(model: str, variant: str = "", vision: str = "", ctx: int 
         elif e.startswith("HTTP 400") and "No cabe" not in e:
             e += " (valor no válido: variant = normal|kv4|mtp|mtp-kv4|dflash; vision = off|demanda|residente)"
         return f"Error: {e}"
-    return (f"Cargado {result.get('model_id', model)} ({result.get('vram_mb', 0):.0f} MB VRAM) │ "
+    cargado = result.get("model_id", model)
+    datos = _xeiron_get(f"/xeiron/models/{cargado}")
+    firma = "" if "error" in datos else f"\nFirma: {_firmas.linea(_firmas.completar([dict(datos, model_id=cargado)])[0]['firma'])}"
+    return (f"Cargado {cargado} ({result.get('vram_mb', 0):.0f} MB VRAM) │ "
             f"variante: {result.get('variant', '?')} │ visión: {result.get('vision', 'off')} │ "
-            f"ctx: {result.get('ctx', '?')}" + (f" │ caché: {result['cache_kv']}" if result.get("cache_kv") else "") + "".join(f"\nAVISO: {a}" for a in result.get("avisos") or []))
+            f"ctx: {result.get('ctx', '?')}" + (f" │ caché: {result['cache_kv']}" if result.get("cache_kv") else "") + "".join(f"\nAVISO: {a}" for a in result.get("avisos") or []) + firma)
 
 
 @mcp.tool()
@@ -781,7 +790,7 @@ def xeiron_telemetry() -> str:
         f"({gpu.get('vram_used_pct', 0):.1f}%)",
         f"Utilización GPU: {gpu.get('gpu_utilization', 0)}%",
         f"Temperatura: {gpu.get('temperature_c', 0)}°C",
-        f"\nModelos cargados: {', '.join(loaded) if loaded else 'Ninguno'}",
+        f"\nModelos cargados: {', '.join(f'{x} ({_firmas.de(x)})' for x in loaded) if loaded else 'Ninguno'}",
         f"Sesiones totales: {inf.get('total_sessions', 0)}",
         f"tok/s promedio (últimas 10): {inf.get('avg_tok_s_last_10', 0):.1f}",
     ]
@@ -789,7 +798,7 @@ def xeiron_telemetry() -> str:
     if inf.get("active"):
         lines.extend([
             f"\n🔥 Inferencia activa:",
-            f"  Modelo: {inf.get('active_model', 'N/A')}",
+            f"  Modelo: {inf.get('active_model', 'N/A')} ({_firmas.de(inf.get('active_model'))})",
             f"  Tokens generados: {inf.get('active_tokens', 0)}",
         ])
 

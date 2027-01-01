@@ -41,7 +41,7 @@ from urllib.error import URLError, HTTPError
 if __package__ in (None, ""):                # ejecutado como script suelto
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from mcp_server import analisis, equipo, estadisticas, fichas, imagenes, panel_api, panel_auto
+from mcp_server import analisis, descargas, equipo, estadisticas, fichas, firmas, imagenes, panel_api, panel_auto
 from mcp_server import memoria as _memoria
 from nucleo.red import host_admitido
 
@@ -50,6 +50,7 @@ VERSION = panel_auto.version()           # la del código con el que arrancó es
 
 class ServidorPanel(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"    # en Windows dejaría que dos paneles compartieran el puerto
+    request_queue_size = 128                 # con las 5 de fábrica, al abrir la página se rechazaban ficheros y salía con medio menú
 
     def handle_error(self, request, client_address):
         if not isinstance(sys.exc_info()[1], ConnectionError):      # la página se cerró o cambió antes de recibir la respuesta: normal
@@ -99,6 +100,31 @@ def modelos_locales() -> tuple:
         return [dict({k: v for k, v in m.items() if k != "capacidades"}, ajustado=m["model_id"] in propios) for m in fichas.modelos()], ""
     except fichas.ErrorFichas as e:
         return [], str(e)
+
+
+def _cabida_modelo(m: dict, vram_mb) -> dict | None:
+    """Cabida de un modelo de la lista, o None si no se puede calcular (nunca debe romper la ruta)."""
+    try:
+        if not vram_mb:
+            return None
+        gb = m.get("file_size_gb")
+        if not isinstance(gb, (int, float)) or gb <= 0:
+            return None
+        nombre = (m.get("model_id") or "").replace("_", "-") + ".xeiron"
+        return descargas.cabida(m.get("type") or "", nombre, round(gb * 1024 ** 3), vram_mb)
+    except Exception:
+        return None
+
+
+def _con_cabida(modelos: list, vram_mb) -> list:
+    """Añade "cabida" a cada modelo que se pueda calcular; los demás quedan sin el campo."""
+    if not vram_mb:
+        return modelos
+    res = []
+    for m in modelos:
+        cabida = _cabida_modelo(m, vram_mb)
+        res.append(dict(m, cabida=cabida) if cabida is not None else m)
+    return res
 
 
 def logs_recientes(n: int = 12, lineas: int = 25) -> list:
@@ -216,7 +242,7 @@ _CONTADAS = {"servidor/arrancar": "arrancar servidor", "servidor/parar": "parar 
              "habilidades/guardar": "guardar habilidad", "habilidades/destilar": "proponer habilidad",
              "programadas/guardar": "programar tarea", "agente/deshacer": "deshacer cambio del agente",
              "orquestadores/conectar": "conectar orquestador", "orquestadores/encargar": "encargo a orquestador",
-             "imagen/generar": "generar imagen", "descargas/bajar": "bajar modelo", "benchmark/probar": "benchmark",
+             "imagen/generar": "generar imagen", "descargas/bajar": "bajar modelo", "modelos/borrar": "borrar modelo", "benchmark/probar": "benchmark",
              "benchmark/enviar": "enviar reporte"}
 
 
@@ -397,7 +423,7 @@ class Manejador(BaseHTTPRequestHandler):
     def do_GET(self):
         e = self.estado
         ruta = self.path.split("?")[0]
-        if ruta in ("/idioma.js", "/panel_ia.js", "/panel_monitor.js", "/panel_modelos.js", "/panel_inicio.js"):
+        if ruta in ("/idioma.js", "/panel_ia.js", "/panel_monitor.js", "/panel_modelos.js", "/panel_vivo.js", "/panel_inicio.js"):
             return self._estatico(ruta[1:], "text/javascript; charset=utf-8")
         if ruta in _IMAGENES:
             return self._estatico(*_IMAGENES[ruta])
@@ -424,10 +450,14 @@ class Manejador(BaseHTTPRequestHandler):
                                    "ahora": time.time()})
         if ruta == "/api/modelos":
             r = {"error": "apagado"} if panel_api.apagado(e.xeiron_url) else e.xeiron("/xeiron/models")
+            try:
+                vram_mb = panel_api._vram_total()
+            except Exception:
+                vram_mb = None
             if "error" in r:  # sin XEIRON: inventario local (solo lectura, sin cargar/descargar)
                 lista, fallo = modelos_locales()
-                return self._json({"models": lista, "local": True, "error_xeiron": r["error"], "fallo": fallo})
-            return self._json(r)
+                return self._json({"models": _con_cabida(firmas.completar(lista), vram_mb), "local": True, "error_xeiron": r["error"], "fallo": fallo, "vram_mb": vram_mb})
+            return self._json(dict(r, models=_con_cabida(firmas.completar(r.get("models") or []), vram_mb), vram_mb=vram_mb))
         if ruta == "/api/sesiones":
             return self._json(e.xeiron("/xeiron/telemetry/history", timeout=5.0))
         if ruta == "/api/agentes":

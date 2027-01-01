@@ -28,6 +28,8 @@ from urllib import request as urlrequest
 from urllib.error import HTTPError
 from urllib.parse import quote
 
+from mcp_server import firmas
+
 RAIZ = Path(__file__).resolve().parent.parent
 MODELOS = RAIZ / "models-export"
 MEMORIA = Path(__file__).resolve().parent / "modelos_publicados.json"
@@ -204,6 +206,7 @@ def lista(vram_mb: float | None, refrescar: bool = False) -> dict:
             locales = disco.get(f["nombre"])
             filas.append({"nombre": f["nombre"], "bytes": f["bytes"], "sha256": f["sha256"],
                           "local": None if not locales else "igual" if any(b == f["bytes"] for b, _ in locales) else "otra",
+                          "firma": firmas.autenticidad.estado(next((p for b, p in locales if b == f["bytes"]), locales[0][1])) if locales else None,
                           "a_medias": _tam(_parcial(_destino(r["repo"], f["nombre"]), f["sha256"])),
                           "cabida": cabida(r["tipo"], f["nombre"], f["bytes"], vram_mb)})
         repos.append({**{k: r[k] for k in ("repo", "tipo", "licencia", "url")}, "ficheros": filas})
@@ -366,3 +369,55 @@ def descartar(datos: dict) -> dict:
         if _actual.get("nombre") == f["nombre"]:
             _actual.clear()
     return {"ok": True}
+
+
+def _validar_model_id(datos: dict) -> str:
+    model_id = datos.get("model_id")
+    if not isinstance(model_id, str) or ".." in model_id or not re.fullmatch(r"[A-Za-z0-9._-]+", model_id):
+        raise ErrorDescarga(f"model_id no válido: {model_id!r}")
+    return model_id
+
+
+def _ficheros_del_modelo(model_id: str) -> list[Path]:
+    base = MODELOS.resolve()
+    for p in MODELOS.glob("*/*.xeiron"):
+        if p.name != model_id + ".xeiron" or not p.is_file():
+            continue
+        ficheros = [p]
+        for q in p.parent.iterdir():
+            if q.is_file() and q.name.startswith(model_id + ".xeiron."):
+                ficheros.append(q)
+        for q in ficheros:
+            if not q.resolve().is_relative_to(base):
+                raise ErrorDescarga(f"el fichero {q.name} está fuera de la carpeta de modelos")
+        return sorted(ficheros, key=lambda q: q.name)
+    raise ErrorDescarga(f"no se encontró el modelo {model_id}")
+
+
+def borrar_previa(datos: dict) -> dict:
+    ficheros = _ficheros_del_modelo(_validar_model_id(datos))
+    lista = [{"nombre": p.name, "bytes": p.stat().st_size} for p in ficheros]
+    return {"ficheros": lista, "total": sum(f["bytes"] for f in lista), "carpeta": str(ficheros[0].parent)}
+
+
+def borrar(datos: dict, cargados: set, al_acabar) -> dict:
+    model_id = _validar_model_id(datos)
+    if model_id in cargados:
+        raise ErrorDescarga(f"el modelo {model_id} está cargado: no se puede borrar")
+    ficheros = _ficheros_del_modelo(model_id)
+    nombres = [p.name for p in ficheros]
+    if sorted(datos.get("ficheros") or []) != sorted(nombres):
+        raise ErrorDescarga("la lista de ficheros no coincide con los que hay en disco")
+    borrados = []
+    for p in ficheros:
+        try:
+            p.unlink()
+        except OSError as e:
+            raise ErrorDescarga(f"no se pudo borrar {p.name}: {e}") from e
+        borrados.append(p.name)
+    if al_acabar is not None:
+        try:
+            al_acabar()
+        except Exception:
+            pass
+    return {"ok": True, "borrados": borrados}

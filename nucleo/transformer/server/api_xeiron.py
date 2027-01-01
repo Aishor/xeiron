@@ -26,6 +26,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
+from nucleo.common import autenticidad
 from nucleo.transformer.server import perfiles
 from nucleo.transformer.server.model_manager import defecto_de
 
@@ -118,6 +119,7 @@ async def list_models():
             "ajustado": info.model_id in ajustados,
             "has_embedded_config": info.has_embedded_config,
             "quality_certified": bool(info.quality_report),
+            "firma": autenticidad.estado(info.xeiron_path),
         })
     return {"models": models, "total": len(models)}
 
@@ -137,6 +139,8 @@ async def model_detail(model_id: str):
         "num_params": info.num_params,
         "file_size_gb": round(info.file_size_bytes / (1024**3), 2),
         "sha256": info.sha256_short,
+        "firma": autenticidad.estado(info.xeiron_path),
+        "quality_certified": bool(info.quality_report),
         "loaded": _manager.is_loaded(model_id),
         "arch_metadata": info.arch_metadata,
         "quality_report": info.quality_report,

@@ -31,4 +31,4 @@ def test_avisa_del_panel_antiguo(monkeypatch, capsys, abierta, lanza, avisa):
     monkeypatch.setattr(panel_auto, "_lanzar", lambda *a: lanzados.append(a))
     monkeypatch.setattr(panel_auto, "_version_abierta", lambda url: panel_auto.version() if abierta == "ACTUAL" else abierta)
     panel_auto.levantar_si_procede("127.0.0.1", 8080)
-    assert bool(lanzados) is lanza and ("versión anterior" in capsys.readouterr().out) is avisa
+    assert bool(lanzados) is lanza and ("versión anterior" in capsys.readouterr().err) is avisa

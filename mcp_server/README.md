@@ -7,7 +7,7 @@ los modelos .xeiron locales como **herramientas** invocables por agentes IA.
 
 Esto permite que Claude Code, y cualquier otro agente compatible con MCP, pueda:
 
-- **Listar modelos** con sus certificados de calidad (SQNR, bits/peso)
+- **Listar modelos** con su firma, SQNR y bits/peso
 - **Generar texto** con modelos LLM cuantizados XEIRON
 - **Consultar telemetría** (VRAM, tok/s, temperatura GPU)
 - **Generar imágenes** (vía ComfyUI: pendiente, todavía no conectado)
@@ -16,7 +16,7 @@ Esto permite que Claude Code, y cualquier otro agente compatible con MCP, pueda:
 
 | Herramienta | Descripción |
 |---|---|
-| `xeiron_list_models` | Lista modelos .xeiron con certificado de calidad |
+| `xeiron_list_models` | Lista modelos .xeiron y el estado de su firma |
 | `xeiron_model_info` | Información de un modelo (bits/peso, SQNR medio, tamaño, SHA-256, arquitectura) |
 | `xeiron_load_model` / `xeiron_unload_model` | Carga un modelo de lenguaje en VRAM / lo descarga. Al cargar, opcionales `variant`, `vision`, `ctx` y `perfil` (recarga si ya estaba cargado con otras opciones) |
 | `xeiron_chat` | Envía un prompt a un modelo LLM local y recibe la respuesta. `imagenes=[rutas]` adjunta imágenes (necesita visión activa) |
@@ -71,7 +71,7 @@ automático o fijados a mano, con perfiles (`auto`, `rapido`, `contexto`, `image
 
 **Modelo ligero y pesado:** cualquier cliente puede pedir `xeiron-light` o `xeiron-heavy`. El servidor termina la
 respuesta en curso, descarga un modelo y carga el otro (~20-35 s). Se eligen en el panel; en automático son el menor y
-el mayor que caben, sin contar los de calidad certificada inferior a 12 dB. Rutas: `/xeiron/ficha/{modelo}`, `/xeiron/plan/{modelo}` y `/xeiron/roles`.
+el mayor que caben, sin contar los de SQNR de pesos inferior a 12 dB. Rutas: `/xeiron/ficha/{modelo}`, `/xeiron/plan/{modelo}` y `/xeiron/roles`.
 
 `scripts-transformer/server/launch_server_auto.bat [modelo]` arranca el servidor con todo en automático.
 
@@ -120,6 +120,9 @@ Al abrirlo (`python -m mcp_server.app`):
 - levanta el panel sin consola y lo enseña en su propia ventana (modo aplicación de Edge o Chrome; sin ellos, en el navegador);
 - enciende el servidor en segundo plano, si hay `XEIRON_VRAM_LIBRE_MIN_MB` de memoria libre. Se quita en Ajustes.
 
+Cuando es el conector MCP quien enciende el servidor (Claude, Codex…) se abre igual: sin terminales y con esa misma ventana, que no se repite si ya
+está abierta. Para ver la salida del servidor en una terminal, lanza `launch_server.bat` a mano.
+
 Cerrar la ventana no apaga nada. El botón de apagado de la cabecera apaga solo el modelo o cierra XEIRON entero.
 Salidas: `logs/xeiron_server_*.txt` y `logs/panel_errores.txt`.
 
@@ -138,25 +141,27 @@ Además de la monitorización:
 |---|---|
 | Chat | Streaming, imágenes (con la visión activada), ficheros de texto adjuntos, editar y repetir mensajes, plantillas, exportar, historial y vista previa aislada de HTML/SVG |
 | Imágenes | Generar con ComfyUI y los flujos de `Plugin_ComfyUI/workflows` (ComfyUI abierto aparte) |
-| Equipo | CPU por hilo, temperaturas, RAM, las dos GPU, PCIe, disco y red; qué ocupa cada zona de VRAM y RAM y cada programa |
-| Motor | Memoria por sección, KV-cache por capa, trozos del contexto y tiempos del prefill por trozo y por capa |
-| Atención | A qué mira el modelo en cada token, en vivo: mapa por capas o por cabezas, congelar, recorrer y guardar momentos |
+| Monitor | Lo que pasa ahora, en una sola página con bloques que se pliegan: la petición en curso y su contexto; la tarjeta y el equipo (GPU, VRAM, CPU, RAM, disco, red y qué ocupa cada programa); el modelo por dentro, capa a capa; y a qué tokens mira. Los dos últimos salen cerrados porque medir cuesta: solo se piden al abrirlos |
 | Modelos | Arrancar, parar y reiniciar el servidor; cargar modelos eligiendo MTP/KV y visión |
 | Agentes | Encargar trabajos, ver los pasos en vivo, continuar, cancelar, y ver o deshacer los cambios de cada fichero |
 | Orquestadores | Conectar Hermes y OpenClaw al modelo local y a las herramientas MCP, encargarles tareas y ver su actividad |
 | Tareas | Preguntar sobre ficheros (ruta o arrastrando) y programar tareas |
 | Aprendizaje | Habilidades que el agente propone tras un encargo y búsqueda en chats e informes |
 | Ajustes | Ajustes generales por grupos (`config.json`), con validación, copia de seguridad y reinicio del servidor |
-| Estadísticas | Por periodo y modelo: tokens, caché, velocidades, dispersión, horas de uso, agentes, energía y temperaturas; CSV |
+| Estadísticas | Lo que ya ha pasado, por periodo y modelo: tokens, caché, velocidades, dispersión, horas de uso, agentes, energía y temperaturas; cada petición desde el arranque; CSV |
 
 - Las órdenes y los datos de `/api/ia/` solo se aceptan desde esta máquina, con `Host` y `Origin` locales.
 - **Bajar modelos** lista los `.xeiron` de la cuenta oficial en Hugging Face, dice si caben en la tarjeta (vacía) y los deja en
   `models-export/<repositorio>/`. Se comprueba el SHA-256 antes de darlos por buenos, se puede pausar y continuar, y nunca
   sustituye un fichero que ya exista. La memoria de cada modelo de lenguaje está en `modelos_publicados.json`: al publicar uno
   nuevo, añade su línea (si falta, se estima por el tamaño).
-- **Benchmark** mide un modelo siempre en las mismas condiciones, con el contexto lleno. La prueba rápida hace 32K sin borrador y con
-  borrador (3 repeticiones); la completa añade 64K (2, o 3 si no coinciden) y visión (2). Carga el modelo para cada prueba, anota lo que
-  no cabe y al acabar deja lo que hubiera. Cada resultado es un JSON en `logs/benchmark/`.
+- **Benchmark** mide un modelo siempre en las mismas condiciones, con el contexto lleno contando la salida, en inglés, sin razonamiento
+  y a temperatura 0. La prueba rápida llena 32K una vez sin borrador, con borrador, con imagen y con las dos cosas, y escribe 2.048 tokens
+  de texto (y 2.048 de JSON con borrador). La completa repite 2 o 3 veces, escribe 8.192 de JSON y añade 64K. Además hace 12 comprobaciones con respuesta conocida (11 si el
+  modelo no ve imágenes), que corrige el programa: sirven para saber si el fichero está entero, no para medir lo listo que es. El código
+  que escribe el modelo no se ejecuta. Carga el modelo para cada prueba, anota lo que no cabe y al acabar deja lo que hubiera. Cada
+  resultado es un JSON en `logs/benchmark/`, con lo que contestó. Textos y preguntas: `benchmark_textos.py`.
+- **Benchmark en directo** se abre al lanzar la prueba: lo que escribe el modelo, la etapa y los monitores de la tarjeta.
 - **Enviar reporte** manda un resultado a la hoja de Google de `PANEL_BENCHMARK_URL`, solo cuando el usuario lo confirma y tras enseñarle
   todo lo que sale. Vacío = sin envío. La hoja se monta con `benchmark_google/LEEME.md`.
 - Los encargos lanzados desde el panel y las tareas programadas viven en el proceso del panel: si lo cierras, paran.

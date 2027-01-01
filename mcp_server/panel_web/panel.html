@@ -47,6 +47,8 @@ main{max-width:1600px;width:100%;margin:0 auto;padding:18px 24px;min-width:0}
 .galeria{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}.galeria img{width:100%;border-radius:10px;display:block}
 .diff .m{color:var(--good)}.diff .q{color:var(--bad)}.diff .c{color:var(--muted)}
 .vista[hidden]{display:none}
+.mando{display:flex;justify-content:space-between;align-items:center;gap:12px 24px;flex-wrap:wrap;padding:12px 16px;margin-bottom:12px}.mando-estado{display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap;min-width:0}.mando .value{margin:0}#modelo{font-weight:600;overflow-wrap:anywhere}
+.bloque{margin-bottom:8px;scroll-margin-top:64px}.bloque>summary{display:flex;gap:4px 12px;align-items:baseline;flex-wrap:wrap;cursor:pointer;padding:10px 4px;list-style:none;border-radius:8px}.bloque>summary::-webkit-details-marker{display:none}.bloque>summary::before{content:"▸";color:var(--muted);width:12px}.bloque[open]>summary::before{content:"▾"}.bloque>summary h2{font-size:16px}.bloque>summary:hover h2{color:var(--s1)}.bloque:not([open])>.dentro{display:none}
 .cuerpo-ficha{padding:14px 16px;display:grid;gap:10px}.cuerpo-ficha [hidden]{display:none}#ficha-campos{display:grid;gap:10px}
 .campo-ficha{display:grid;grid-template-columns:200px minmax(0,300px) minmax(0,1fr);gap:12px;align-items:center}.campo-ficha b{font-weight:500}
 .tapado{display:none!important}#modelos th:last-child,#modelos td:last-child{position:sticky;right:0;background:var(--surface)}.grupo-ficha{margin:8px 0 0;font-size:13px;font-weight:600;border-top:1px solid var(--line);padding-top:12px}.campo-ficha input[type=number]{width:100%}
@@ -59,6 +61,7 @@ main{max-width:1600px;width:100%;margin:0 auto;padding:18px 24px;min-width:0}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted);margin-right:8px}
 .ok .dot{background:var(--good)}.busy .dot{background:var(--warn)}.bad .dot{background:var(--bad)}
 .bar{height:6px;border-radius:3px;background:var(--surface2);margin-top:6px;overflow:hidden}.bar>i{display:block;height:100%;background:var(--s1);width:0}
+#modelos td,#modelos th{padding-left:7px;padding-right:7px}#modelos td button{padding:4px 7px;font-size:12px}#modelos td:first-child .mono{overflow-wrap:anywhere}.vram{height:5px;width:56px;border-radius:3px;background:var(--surface2);margin-top:4px;overflow:hidden}.vram>i{display:block;height:100%}.vram.si>i{background:var(--good)}.vram.just>i{background:var(--warn)}.vram.no>i{background:var(--bad)}
 .notice{margin-bottom:14px;padding:9px 14px;border:1px solid var(--line);background:var(--surface);border-radius:9px;display:flex;gap:12px;align-items:center;justify-content:space-between}.notice[hidden]{display:none}
 #aviso{position:sticky;top:66px;z-index:4;border-color:var(--warn);box-shadow:0 6px 24px #0005}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:12px;margin-bottom:12px}
@@ -74,17 +77,19 @@ th{color:var(--muted);font-weight:500;font-size:11px;text-transform:uppercase;po
 td.mono{font-family:var(--mono);font-size:12px}td.largo{white-space:normal;min-width:260px}
 .tag{font-size:11px;border-radius:5px;padding:2px 7px;background:var(--surface2)}
 .tag.on::before{content:"● ";color:var(--good)}.tag.err::before{content:"▲ ";color:var(--bad)}.tag.av::before{content:"◆ ";color:var(--warn)}
+.firma{display:inline-block;cursor:pointer;white-space:nowrap;border:1px solid var(--line);font-weight:400;letter-spacing:0;text-transform:none;vertical-align:middle}.firma:hover{border-color:var(--s1)}.firma.on{color:var(--good)}.firma.on::before{content:none}
+#modelo-firma:empty,#in-firma:empty,#cab-firma:empty{display:none}#cab-firma{margin-left:8px;flex:none}#in-firma{margin:0 0 12px}#firma-info p{margin:10px 0;overflow-wrap:anywhere}
 .empty{padding:28px;text-align:center;color:var(--muted)}
 pre{margin:0;padding:14px 16px;font:12px/1.45 var(--mono);white-space:pre-wrap;overflow:auto;max-height:560px}
 footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
 @media(max-width:900px){.marco{grid-template-columns:minmax(0,1fr)}nav{position:static;height:auto;min-width:0;display:flex;overflow-x:auto;padding:4px 10px;border-right:0;border-bottom:1px solid var(--line)}nav h3{display:none}nav button{width:auto;white-space:nowrap}}
-@media(max-width:560px){.grid2{grid-template-columns:minmax(0,1fr)}main{padding:12px}header{padding:0 12px;gap:8px}.brand span,#cab-modelo{display:none}.cab-estado{margin-left:0}.portada{padding:22px 18px}.portada h1{font-size:23px}.dato{grid-template-columns:minmax(0,1fr) auto}.dato span{grid-column:1/-1}}
+@media(max-width:560px){.grid2{grid-template-columns:minmax(0,1fr)}main{padding:12px}header{padding:0 12px;gap:8px}.brand span,#cab-modelo,#cab-firma{display:none}.cab-estado{margin-left:0}.portada{padding:22px 18px}.portada h1{font-size:23px}.dato{grid-template-columns:minmax(0,1fr) auto}.dato span{grid-column:1/-1}}
 </style>
 </head>
 <body>
 <header>
  <div class="brand"><div class="logo" aria-hidden="true"></div><span data-notr>XEIRON</span></div>
- <button class="cab-estado" id="cab" title="Ir a Inicio"><span class="dot"></span><span id="cab-estado">Conectando…</span><span id="cab-modelo" data-notr></span></button>
+ <button class="cab-estado" id="cab" title="Ir a Inicio"><span class="dot"></span><span id="cab-estado">Conectando…</span><span id="cab-modelo" data-notr></span><span id="cab-firma"></span></button>
  <div class="opciones">
   <button id="tema" title="Claro / oscuro" aria-label="Claro / oscuro"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/></svg></button>
   <select id="idioma" aria-label="Idioma / Language" data-notr><option value="es">Español</option><option value="en">English</option></select>
@@ -93,47 +98,30 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-co
 </header>
 <div class="marco">
 <nav id="pestanas">
- <button data-v="resumen">Resumen</button><button data-v="peticiones">Peticiones</button>
+ <button data-v="monitor">Monitor</button>
  <button data-v="agentes">Agentes</button><button data-v="modelos">Modelos</button><button data-v="registros">Registros</button>
 </nav>
 <main>
-<div id="aviso" class="notice" role="alert" hidden><span id="aviso-texto"></span><button id="aviso-cerrar">Cerrar</button></div>
+<div id="aviso" class="notice" role="alert" hidden><span id="aviso-texto"></span><button id="aviso-registro" hidden>Ver registro</button><button id="aviso-reintentar" hidden>Reintentar</button><button id="aviso-cerrar">Cerrar</button></div>
 <div id="caido" class="notice" hidden><span id="caido-texto"></span><button id="caido-encender">Encender</button></div>
 
-<div class="vista" id="v-resumen">
+<div class="vista" id="v-monitor">
+ <div class="panel mando"><div class="mando-estado"><div id="c-estado" class="value"><span class="dot"></span><span id="estado">Conectando…</span></div><div><div id="modelo" data-notr>—</div><div id="modelo-sub" class="small">—</div></div><div id="modelo-firma"></div></div><div id="url" class="small" data-notr></div></div>
+ <details class="bloque" id="mt-ahora" open><summary><h2>Qué está haciendo</h2><span class="small">la petición en curso, o la última</span></summary><div class="dentro">
  <div class="cards">
-  <div class="card"><div class="label">Servidor</div><div id="c-estado" class="value"><span class="dot"></span><span id="estado">Conectando…</span></div><div id="url" class="small"></div></div>
-  <div class="card"><div class="label">Modelo</div><div id="modelo" class="value" style="font-size:16px">—</div><div id="modelo-sub" class="small">—</div></div>
-  <div class="card"><div class="label">VRAM</div><div id="vram" class="value">—</div><div class="bar"><i id="vram-bar"></i></div></div>
-  <div class="card"><div class="label">GPU</div><div id="gpu" class="value">—</div><div id="gpu-sub" class="small">—</div></div>
   <div class="card"><div class="label">Generación</div><div id="toks" class="value">—</div><div id="toks-sub" class="small">media de las 10 últimas</div></div>
-  <div class="card"><div class="label">Prefill</div><div id="prefill" class="value">—</div><div class="small">media de las 10 últimas</div></div>
+  <div class="card"><div class="label">Lectura del prompt</div><div id="prefill" class="value">—</div><div class="small">media de las 10 últimas</div></div>
   <div class="card"><div class="label">Primer token</div><div id="ttft" class="value">—</div><div class="small">media de las 10 últimas</div></div>
-  <div class="card"><div class="label">Tokens desde el arranque</div><div id="tokens" class="value">—</div><div id="tokens-sub" class="small">—</div></div>
-  <div class="card"><div class="label">Caché de prefijo</div><div id="cache" class="value">—</div><div id="cache-sub" class="small">—</div></div>
   <div class="card"><div class="label">Borrador</div><div id="mtp" class="value">—</div><div id="mtp-sub" class="small">—</div></div>
+  <div class="card"><div class="label">Caché de prefijo</div><div id="cache" class="value">—</div><div id="cache-sub" class="small">—</div></div>
   <div class="card"><div class="label">En espera</div><div id="cola" class="value">—</div><div id="cola-sub" class="small">—</div></div>
+  <div class="card"><div class="label">Tokens desde el arranque</div><div id="tokens" class="value">—</div><div id="tokens-sub" class="small">—</div></div>
  </div>
- <div class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Petición en curso</h2><span id="activa" class="small">Sin inferencia activa</span></div>
-  <div style="padding:10px 16px"><div class="small" id="ctx-texto">—</div><div class="bar"><i id="ctx-bar"></i></div></div></div>
  <div class="grid2">
-  <section class="panel"><div class="panel-bar"><h2>Memoria y uso de GPU (%)</h2><div class="leyenda"><span><i style="background:var(--s1)"></i>VRAM</span><span><i style="background:var(--s2)"></i>Utilización</span></div></div><div class="grafica" id="g-gpu"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Contexto</h2><span id="activa" class="small">Sin inferencia activa</span></div>
+   <div class="cuerpo"><div class="small" id="ctx-texto">—</div><div class="bar"><i id="ctx-bar"></i></div><div id="mo-trozos-caja"></div></div></section>
   <section class="panel"><div class="panel-bar"><h2>Generación en vivo (tokens/s)</h2></div><div class="grafica" id="g-toks"></div></section>
-  <section class="panel"><div class="panel-bar"><h2>Potencia (W)</h2></div><div class="grafica" id="g-power"></div></section>
-  <section class="panel"><div class="panel-bar"><h2>Temperatura (°C)</h2></div><div class="grafica" id="g-temp"></div></section>
- </div>
-</div>
-
-<div class="vista" id="v-peticiones">
- <div class="grid2">
-  <section class="panel"><div class="panel-bar"><h2>Velocidad de prefill (tokens/s)</h2></div><div class="grafica" id="b-prefill"></div></section>
-  <section class="panel"><div class="panel-bar"><h2>Velocidad de generación (tokens/s)</h2></div><div class="grafica" id="b-decode"></div></section>
-  <section class="panel"><div class="panel-bar"><h2>Tiempo hasta el primer token (s)</h2></div><div class="grafica" id="b-ttft"></div></section>
-  <section class="panel"><div class="panel-bar"><h2>Tokens del prompt</h2><div class="leyenda"><span><i style="background:var(--s1)"></i>Reutilizados</span><span><i style="background:var(--s2)"></i>Procesados</span></div></div><div class="grafica" id="b-prompt"></div></section>
-  <section class="panel"><div class="panel-bar"><h2>Tokens generados</h2></div><div class="grafica" id="b-gen"></div></section>
-  <section class="panel"><div class="panel-bar"><h2>VRAM pico al generar (GiB)</h2></div><div class="grafica" id="b-vram"></div></section>
- </div>
- <section class="panel"><div class="panel-bar"><h2>Peticiones</h2><span class="small">las más recientes primero</span></div><div class="tabla" id="sesiones"></div></section>
+ </div></div></details>
 </div>
 
 <div class="vista" id="v-agentes">
@@ -144,7 +132,7 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-co
 
 <div class="vista" id="v-modelos">
  <section class="panel"><div class="panel-bar"><h2>Modelos .xeiron</h2><span style="margin-left:auto;display:flex;gap:8px;align-items:center;font-size:12px"><input type="text" id="mo-buscar" placeholder="Buscar modelo" aria-label="Buscar modelo"><button id="recargar">Actualizar</button></span></div><div class="tabla" id="modelos"><div class="empty">Leyendo los modelos…</div></div></section>
- <section class="panel" id="ficha" style="margin-top:12px" hidden><div class="panel-bar"><h2 id="ficha-titulo">Ajustes</h2><button id="ficha-cerrar">Volver a los modelos</button></div>
+ <section class="panel" id="ficha" style="margin-top:12px" hidden><div class="panel-bar"><div class="fila" style="align-items:center"><h2 id="ficha-titulo">Ajustes</h2><span id="ficha-firma"></span></div><button id="ficha-cerrar">Volver a los modelos</button></div>
   <div class="cuerpo-ficha"><label class="campo-ficha"><b>Perfil</b><select id="ficha-perfil"></select><span class="small">Al cambiarlo se quitan los ajustes a mano</span></label><div id="ficha-campos"></div>
   <div id="ficha-plan"></div><div class="small" id="ficha-cargado"></div>
   <div class="fila"><button id="ficha-guardar">Guardar</button><button id="ficha-cargar">Guardar y cargar</button><input id="ficha-nombre" maxlength="40" placeholder="Nombre del perfil" aria-label="Nombre del perfil nuevo"><button id="ficha-nuevo">Guardar como perfil</button><button id="ficha-borrar" hidden>Borrar este perfil</button><span class="small" id="ficha-hecho" role="status"></span></div></div></section>
@@ -155,7 +143,7 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-co
 
 <div class="vista" id="v-registros">
  <div class="grid2">
-  <section class="panel"><div class="panel-bar"><h2>Logs recientes (/logs)</h2></div><div class="tabla" id="logs"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Logs recientes (/logs)</h2><span style="margin-left:auto;display:flex;gap:8px;align-items:center;font-size:12px"><input type="text" id="lo-buscar" placeholder="Filtrar líneas" aria-label="Filtrar líneas"><label><input type="checkbox" id="lo-ajuste" checked> Ajustar líneas</label></span></div><div class="tabla" id="logs"></div></section>
   <section class="panel"><div class="panel-bar"><h2>Salidas recientes (/outputs)</h2></div><div class="tabla" id="salidas"></div></section>
  </div>
  <section class="panel"><div class="panel-bar"><h2>Eventos del panel</h2><span class="small">cargas y descargas</span></div><div class="tabla" id="eventos"></div></section>
@@ -164,6 +152,8 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-co
 <footer><span>Historial en memoria hasta reiniciar. Nada sale de esta máquina sin que tú lo envíes.</span><span id="act">Conectando…</span></footer>
 </main>
 </div>
+<dialog id="firma-info" aria-labelledby="firma-titulo"><h2 id="firma-titulo"></h2><p class="mono small" id="firma-modelo" data-notr></p><p id="firma-texto"></p><p class="small" id="firma-clave"></p>
+ <div class="fila" style="justify-content:flex-end"><button id="firma-cerrar">Cerrar</button></div></dialog>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -179,11 +169,46 @@ async function api(ruta, cuerpo) {
   const r = await fetch(ruta, cuerpo ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) } : { cache: "no-store" });
   const v = await r.json(); if (v.error && !v.historial) throw new Error(v.error); return v;   // /api/estado trae "error" con el servidor apagado y aun así hay datos
 }
-function aviso(m) { $("aviso").hidden = !m; $("aviso-texto").textContent = m || ""; }      // se queda hasta que se cierra o se hace otra cosa
+let avisoReintentar = null;   // { accion, cuerpo } del último fallo de carga; null en cualquier otro aviso
+function aviso(m) { $("aviso").hidden = !m; $("aviso-texto").textContent = m || ""; if (!m) avisoReintentar = null; $("aviso-registro").hidden = !avisoReintentar; $("aviso-reintentar").hidden = !avisoReintentar; }      // se queda hasta que se cierra o se hace otra cosa
 $("aviso-cerrar").onclick = () => aviso("");
+$("aviso-registro").onclick = () => abrir("registros");
+$("aviso-reintentar").onclick = () => { const r = avisoReintentar; avisoReintentar = null; if (r) ordenModelo($("aviso-reintentar"), r.accion, r.cuerpo); };
 let cerrado = false;                                          // ya se ha pedido cerrar XEIRON: no hay a quién preguntar
 function caido(m, encender) { $("caido").hidden = !m || vista === "inicio" && encender; if ($("caido-texto").dataset.t !== m) { $("caido-texto").dataset.t = m; $("caido-texto").textContent = m; } $("caido-encender").hidden = !encender; }
 const tabla = (cabeceras, filas, vacio) => filas.length ? `<table><tr>${cabeceras.map(c => `<th>${c}</th>`).join("")}</tr>${filas.join("")}</table>` : `<div class="empty">${vacio}</div>`;
+
+// ── Firma de cada modelo: la calcula el panel (nucleo/common/autenticidad.py) y aquí solo se enseña, igual en todas partes ──
+const CLAVE_OFICIAL = "eea050f4701fc3b2";
+const FIRMAS = new Map(); let firmasLeidas = false, firmasEn = 0;
+function apuntarFirmas(lista) { for (const m of lista) if (m.firma) FIRMAS.set(m.model_id, m.firma); }
+async function leerFirmas() {
+  firmasEn = Date.now();
+  try { const r = await api("/api/modelos"); if (!r.fallo) { FIRMAS.clear(); apuntarFirmas(r.models || []); firmasLeidas = true; } } catch { /* sin panel: ya se avisa arriba */ }
+}
+const sinFirma = explicacion => ({ etiqueta: "Sin comprobar", clase: "", explicacion });
+function botonFirma(f, id) {
+  return f ? `<span class="tag firma ${f.clase}" role="button" tabindex="0" data-firma="${esc(id)}" data-clave="${esc(f.clave || "")}" title="${esc(f.explicacion)}">${esc(f.etiqueta)}</span>` : "";
+}
+// «sha»: el SHA-256 del índice del fichero que se usó; si el del disco es otro, su marca no vale para aquello
+function marca(id, sha) {
+  if (!id) return "";
+  let f = FIRMAS.get(id);
+  if (!f && firmasLeidas) f = sinFirma("Ese modelo no está en el disco de este equipo, así que no se puede comprobar.");
+  else if (f && sha && f.sha256 !== sha) f = sinFirma("El fichero que hay ahora en el disco no es el que se usó aquí.");
+  return botonFirma(f, id);
+}
+const marcaTexto = id => FIRMAS.has(id) ? " · " + IDIOMA.T(FIRMAS.get(id).etiqueta) : "";       // para los desplegables, que no admiten etiquetas
+function ponHTML(n, h) { if (n && n.dataset.h !== h) { n.dataset.h = h; n.innerHTML = h; } }          // sin reescribir lo que no cambia
+function abrirFirma(n) {
+  $("firma-titulo").textContent = n.textContent; $("firma-modelo").textContent = n.dataset.firma; $("firma-texto").textContent = n.title;
+  $("firma-clave").textContent = n.dataset.clave ? `Clave del fichero: ${n.dataset.clave}… · Clave oficial de XEIRON: ${CLAVE_OFICIAL}…` : "";
+  $("firma-info").showModal();
+}
+$("firma-cerrar").onclick = () => $("firma-info").close();
+// En fase de captura: la marca va a veces dentro de un botón o una fila que no deben activarse al pulsarla
+document.addEventListener("click", ev => { const n = ev.target.closest("[data-firma]"); if (n) { ev.preventDefault(); ev.stopPropagation(); abrirFirma(n); } }, true);
+document.addEventListener("keydown", ev => { if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches("[data-firma]")) { ev.preventDefault(); ev.stopPropagation(); abrirFirma(ev.target); } }, true);
 
 // ── Gráficas SVG: un solo eje, rejilla discreta y detalle al pasar el ratón ──
 const ALTO = 180, IZQ = 46, ABAJO = 18;
@@ -253,23 +278,23 @@ function barras(id, filas, series, pie = ["antiguas", "recientes →"]) {
   });
 }
 
-// ── Resumen en vivo ──
+// ── Estado en vivo: cabecera y primer bloque del Monitor ──
 let ultimoEstado = null;
 async function refrescar() {
   try {
     const e = await api("/api/estado"); ultimoEstado = e;
-    const t = e.telemetria || {}, gpu = t.gpu || {}, inf = t.inference || {}, cargados = t.loaded_models || [], mod = (t.models || [])[0] || {};
+    const t = e.telemetria || {}, inf = t.inference || {}, cargados = t.loaded_models || [], mod = (t.models || [])[0] || {};
     const apagado = !!e.error, activo = !!inf.active;
     $("url").textContent = e.xeiron_url;
+    const viejo = Date.now() - firmasEn;                     // tras cargar un modelo su marca puede cambiar: se relee antes
+    if (viejo > 30000 || (cargados[0] && !FIRMAS.has(cargados[0]) && viejo > 5000)) await leerFirmas();
+    for (const n of ["cab-firma", "modelo-firma", "in-firma", "ch-firma"]) ponHTML($(n), marca(cargados[0]));
     $("estado").textContent = apagado ? "Apagado" : activo ? (inf.active_phase === "prefill" ? "Leyendo prompt" : "Generando") : cargados.length ? "Listo" : "Sin modelo";
     $("c-estado").className = "value " + (apagado ? "bad" : activo ? "busy" : cargados.length ? "ok" : "");
+    $("mt-ahora").hidden = apagado;                          // sin servidor serían todo rayas
     caido(apagado ? "El modelo está apagado: solo se muestran los datos de la tarjeta." : "", true); $("caido").title = e.error || "";
     $("modelo").textContent = cargados[0] || "—"; $("modelo").title = cargados[0] || "";
     $("modelo-sub").textContent = mod.variant ? `${mod.variant} · contexto ${corto(mod.ctx)}` : cargados.length ? "cargado" : "ninguno cargado";
-    $("vram").innerHTML = `${fmt(gpu.vram_used_mb / 1024, 2)} <small>de ${fmt(gpu.vram_total_mb / 1024, 1)} GiB</small>`;
-    $("vram-bar").style.width = Math.min(100, gpu.vram_used_pct || 0) + "%";
-    $("gpu").innerHTML = `${fmt(gpu.gpu_utilization)} <small>% · ${fmt(gpu.temperature_c)} °C</small>`;
-    $("gpu-sub").textContent = [num(gpu.power_w) && `${fmt(gpu.power_w)}${num(gpu.power_limit_w) ? " de " + fmt(gpu.power_limit_w) : ""} W`, num(gpu.clock_sm_mhz) && `${fmt(gpu.clock_sm_mhz)} MHz`, num(gpu.fan_pct) && `ventilador ${gpu.fan_pct} %`].filter(Boolean).join(" · ") || gpu.name || "—";
     $("toks").innerHTML = `${fmt(activo && inf.active_tok_s ? inf.active_tok_s : inf.avg_tok_s_last_10, 1)} <small>tok/s</small>`;
     $("toks-sub").textContent = activo && inf.active_tok_s ? "petición en curso" : "media de las 10 últimas";
     $("prefill").innerHTML = `${fmt(inf.avg_prefill_tok_s_last_10)} <small>tok/s</small>`;
@@ -291,17 +316,15 @@ async function refrescar() {
       $("ctx-bar").style.width = mod.ctx ? Math.min(100, 100 * usado / mod.ctx) + "%" : "0";
     } else { $("activa").textContent = "Sin inferencia activa"; $("ctx-texto").textContent = mod.ctx ? `Contexto disponible: ${fmt(mod.ctx)} tokens` : "—"; $("ctx-bar").style.width = "0"; }
     const h = e.historial;
-    lineas("g-gpu", h, [{ k: "vram_pct", color: "--s1", nombre: "VRAM", u: "%" }, { k: "gpu_util", color: "--s2", nombre: "Utilización", u: "%" }], 100);
     lineas("g-toks", h, [{ k: "tok_s", color: "--s1", nombre: "Generación", u: "tok/s", d: 1 }]);
-    lineas("g-power", h, [{ k: "power", color: "--s1", nombre: "Potencia", u: "W" }]);
-    lineas("g-temp", h, [{ k: "temp", color: "--s1", nombre: "Temperatura", u: "°C" }], 100);
-    $("eventos").innerHTML = tabla(["Hora", "Acción", "Modelo", "Estado"], e.eventos.map(v => `<tr><td>${hora(v.t)}</td><td class="mono">${esc(v.accion)}</td><td>${esc(v.modelo)}</td><td><span class="tag ${v.ok ? "on" : "err"}">${v.ok ? "ok" : "error"}</span> ${esc(v.detalle)}</td></tr>`), "Sin eventos todavía.");
+    $("eventos").innerHTML = tabla(["Hora", "Acción", "Modelo", "Estado"], e.eventos.map(v => `<tr><td>${hora(v.t)}</td><td class="mono">${esc(v.accion)}</td><td>${esc(v.modelo)} ${v.modelo ? marca(v.modelo) : ""}</td><td><span class="tag ${v.ok ? "on" : "err"}">${v.ok ? "ok" : "error"}</span> ${esc(v.detalle)}</td></tr>`), "Sin eventos todavía.");
     $("act").textContent = "En vivo · " + new Date().toLocaleTimeString();
   } catch { caido("El panel no responde. Si lo has cerrado, vuelve a abrir XEIRON.", false); $("act").textContent = "Desconectado · reintentando"; }
 }
 
 // ── Peticiones ──
 async function peticiones() {
+  if (!$("es-peticiones").open) return;
   let lista = [];
   try { lista = (await api("/api/sesiones")).sessions || []; } catch (err) { $("sesiones").innerHTML = `<div class="empty">${esc(err.message)}</div>`; return; }
   const ult = lista.slice(-60), una = (nombre, v, d) => [{ nombre, v, d, color: "--s1" }];
@@ -311,8 +334,10 @@ async function peticiones() {
   barras("b-prompt", ult, [{ nombre: "Reutilizados", v: f => f.reused_tokens || 0, color: "--s1" }, { nombre: "Procesados", v: f => f.prompt_tokens - (f.reused_tokens || 0), color: "--s2" }]);
   barras("b-gen", ult, una("Generados", f => f.generated_tokens));
   barras("b-vram", ult, una("VRAM pico (GiB)", f => f.vram_peak_mb / 1024, 2));
+  const busca = $("pe-buscar").value.trim().toLowerCase(), fin = $("pe-fin").value;
+  const filtradas = lista.filter(s => (!busca || (s.model_id || "").toLowerCase().includes(busca) || (s.finish_reason || "").toLowerCase().includes(busca)) && (fin !== "mal" || (s.finish_reason !== "stop" && s.finish_reason !== "tool_calls")));
   $("sesiones").innerHTML = tabla(["Hora", "Modelo", "Prompt", "Reutil.", "Generados", "Prefill tok/s", "Gen. tok/s", "1er token", "Total", "Fin"],
-    lista.slice().reverse().map(s => `<tr><td>${hora(s.t)}</td><td>${esc(s.model_id)}</td><td>${fmt(s.prompt_tokens)}</td><td>${fmt(s.reused_tokens)}</td><td>${fmt(s.generated_tokens)}</td><td>${fmt(s.prefill_tok_s)}</td><td>${fmt(s.tok_per_sec, 1)}</td><td>${fmt(s.ttft_ms / 1000, 2)} s</td><td>${fmt(s.total_time_s, 1)} s</td><td><span class="tag ${s.finish_reason === "length" ? "av" : "on"}">${esc(s.finish_reason || "—")}</span></td></tr>`), "Sin peticiones todavía.");
+    filtradas.slice().reverse().map(s => `<tr><td>${hora(s.t)}</td><td>${esc(s.model_id)} ${marca(s.model_id)}</td><td>${fmt(s.prompt_tokens)}</td><td>${fmt(s.reused_tokens)}</td><td>${fmt(s.generated_tokens)}</td><td>${fmt(s.prefill_tok_s)}</td><td>${fmt(s.tok_per_sec, 1)}</td><td>${fmt(s.ttft_ms / 1000, 2)} s</td><td>${fmt(s.total_time_s, 1)} s</td><td><span class="tag ${s.finish_reason === "length" ? "av" : "on"}">${esc(s.finish_reason || "—")}</span></td></tr>`), lista.length ? "Ninguna petición coincide." : "Sin peticiones todavía.");
 }
 
 // ── Agentes ──
@@ -362,27 +387,52 @@ async function modelos() {
   try {
     const r = await api("/api/modelos"), lista = r.models || [];
     if (r.fallo) throw new Error(r.fallo);
+    apuntarFirmas(lista); firmasLeidas = true;
     const busca = $("mo-buscar").value.trim().toLowerCase(), TIPOS = { llm: "texto", diffusion: "imagen", text_encoder: "codificador" };
-    const vistos = lista.filter(m => m.model_id.toLowerCase().includes(busca)).sort((a, b) => !!b.loaded - !!a.loaded);
-    $("modelos").innerHTML = tabla(["Modelo", "Tipo", "Bits", "SQNR", "Tamaño", "Estado", ""],
-      vistos.map(m => `<tr><td><span class="mono">${esc(m.model_id)}</span>${m.ajustado ? ' <span class="tag">ajustado</span>' : ""}</td><td>${esc(TIPOS[m.type] || m.type)}</td><td>${fmt(m.bits_per_weight, 1)}</td><td>${fmt(m.sqnr_db_avg, 1)} dB ${m.quality_certified ? "📋" : ""}</td><td>${fmt(m.file_size_gb, 2)} GB</td><td><span class="tag ${m.loaded ? "on" : ""}">${m.loaded ? "cargado" : "disponible"}</span></td><td>${m.type === "llm" ? accionModelo(m.model_id, "ficha", "Ajustes") + " " : ""}${m.loaded ? accionModelo(m.model_id, "descargar", "Quitar de la tarjeta") : m.type === "llm" && !r.local ? accionModelo(m.model_id, "cargar", "Cargar", "Con los ajustes de su ficha") : ""}</td></tr>`), lista.length ? "Ningún modelo coincide." : "No hay modelos .xeiron disponibles.");
-    document.querySelectorAll("#modelos [data-m]").forEach(b => b.onclick = () => b.dataset.a === "ficha" ? abrirFicha(b.dataset.m) : ordenModelo(b, b.dataset.a, { model_id: b.dataset.m }));
+    let orden = null;
+    try { const o = JSON.parse(localStorage.getItem("xeiron.orden_modelos")); if (o && ["model_id", "bits_per_weight", "sqnr_db_avg", "file_size_gb"].includes(o.k) && typeof o.asc === "boolean") orden = o; } catch {}
+    const vistos = lista.filter(m => m.model_id.toLowerCase().includes(busca)).sort((a, b) => {
+      const d = !!b.loaded - !!a.loaded; if (d) return d;
+      if (!orden) return 0;
+      const va = a[orden.k], vb = b[orden.k];
+      const c = typeof va === "string" ? va.localeCompare(vb) : (va ?? 0) - (vb ?? 0);
+      return orden.asc ? c : -c;
+    });
+    const barraVram = m => { if (!m.cabida || !num(r.vram_mb) || !num(m.file_size_gb)) return ""; const p = Math.min(100, m.file_size_gb * 1024 / r.vram_mb * 100); const clase = m.cabida.estado === "si" ? "si" : m.cabida.estado === "justo" ? "just" : m.cabida.estado === "no" ? "no" : ""; const texto = m.cabida.estado === "si" ? "Cabe" : m.cabida.estado === "justo" ? "Cabe justo" : m.cabida.estado === "no" ? "No cabe" : ""; return clase ? `<div class="vram ${clase}" title="${fmt(p, 0)} % de la tarjeta · ${texto}"><i style="width:${p}%"></i></div>` : ""; };
+    const cab = (texto, k) => `<button data-orden="${k}" style="all:unset;cursor:pointer"><span>${texto}</span><span>${orden && orden.k === k ? (orden.asc ? " ▲" : " ▼") : ""}</span></button>`;
+    $("modelos").innerHTML = tabla([cab("Modelo", "model_id"), "Tipo", cab("Bits", "bits_per_weight"), cab("SQNR", "sqnr_db_avg"), cab("Tamaño", "file_size_gb"), ""],
+      vistos.map(m => `<tr><td><span class="mono">${esc(m.model_id)}</span>${m.loaded ? ' <span class="tag on">cargado</span>' : ""}${m.ajustado ? ' <span class="tag">ajustado</span>' : ""}<br>${marca(m.model_id)}</td><td>${esc(TIPOS[m.type] || m.type)}</td><td>${fmt(m.bits_per_weight, 1)}</td><td>${fmt(m.sqnr_db_avg, 1)} dB</td><td>${fmt(m.file_size_gb, 2)} GB${barraVram(m)}</td><td>${m.type === "llm" ? accionModelo(m.model_id, "ficha", "Ajustes") + " " : ""}${m.loaded ? accionModelo(m.model_id, "descargar", "Quitar de la tarjeta") : m.type === "llm" && !r.local ? accionModelo(m.model_id, "cargar", "Cargar", "Con los ajustes de su ficha") + " " + accionModelo(m.model_id, "cargar-chat", "▸ Chat", "Cargar y chatear") : ""}${!m.loaded ? ` <button data-borrar="${esc(m.model_id)}" title="Borrar del disco" aria-label="Borrar del disco" style="padding-left:9px;padding-right:9px">×</button>` : ""}</td></tr>`), lista.length ? "Ningún modelo coincide." : "No hay modelos .xeiron disponibles.");
+    document.querySelectorAll("#modelos [data-m]").forEach(b => b.onclick = async () => { if (b.dataset.a === "ficha") return abrirFicha(b.dataset.m); if (b.dataset.a === "cargar-chat") { if (await ordenModelo(b, "cargar", { model_id: b.dataset.m })) abrir("chat"); return; } ordenModelo(b, b.dataset.a, { model_id: b.dataset.m }); });
+    document.querySelectorAll("#modelos [data-orden]").forEach(b => b.onclick = () => { const asc = !(orden && orden.k === b.dataset.orden && orden.asc); localStorage.setItem("xeiron.orden_modelos", JSON.stringify({ k: b.dataset.orden, asc })); modelos(); });
+    document.querySelectorAll("#modelos [data-borrar]").forEach(b => b.onclick = async () => {
+      const model_id = b.dataset.borrar;
+      try {
+        const p = await api("/api/ia/modelos/borrar_previa", { model_id });
+        const gb = (p.total / 1e9).toFixed(2);
+        if (!confirm(IDIOMA.T(`¿Borrar el modelo ${model_id}?`) + "\n\n" + p.ficheros.map(f => f.nombre).join("\n") + "\n\n" + IDIOMA.T(`${gb} GB`) + "\n" + IDIOMA.T("No se puede deshacer."))) return;
+        await api("/api/ia/modelos/borrar", { model_id, ficheros: p.ficheros.map(f => f.nombre) });
+        await modelos();
+      } catch (e) { aviso(e.message); }
+    });
     await roles(lista.filter(m => m.type === "llm").map(m => m.model_id));
   } catch (err) { $("modelos").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
 }
 async function ordenModelo(b, accion, cuerpo) {
   if (cargando) return; cargando = true; const antes = b.textContent; b.disabled = true; b.textContent = accion === "cargar" ? "Cargando…" : "…"; aviso("");
-  try { const r = await api("/api/" + accion, cuerpo); if (r.avisos && r.avisos.length) aviso(r.avisos.join(" ")); } catch (x) {
-    if (accion === "cargar" && x.message.includes("otra versión de transformers") && confirm(`Para usar ${cuerpo.model_id} hay que reiniciar el servidor. Tarda alrededor de un minuto. ¿Seguir?`)) {
+  let ok = false;
+  try { const r = await api("/api/" + accion, cuerpo); if (r.avisos && r.avisos.length) aviso(r.avisos.join(" ")); ok = true; } catch (x) {
+    if (accion === "cargar" && x.message.includes("otra versión de transformers") && confirm(`Para usar ${cuerpo.model_id}${marcaTexto(cuerpo.model_id)} hay que reiniciar el servidor. Tarda alrededor de un minuto. ¿Seguir?`)) {
       cargando = false; b.disabled = false; b.textContent = antes;
       try { await api("/api/ia/servidor/parar", {}); await api("/api/ia/servidor/arrancar", { modelo: cuerpo.model_id }); aviso(`Reiniciando el servidor con ${cuerpo.model_id}.`); } catch (y) { aviso(y.message); }
-      return modelos();
+      await modelos();
+      return ok;
     }
-    aviso(x.message);
     if (accion === "cargar" && !cuerpo.force && x.message.includes("No cabe") && confirm(x.message + "\n\n¿Cargarlo igualmente? Puede fallar o ir muy lento.")) { cargando = false; b.disabled = false; b.textContent = antes; return ordenModelo(b, accion, { ...cuerpo, force: true }); }
+    avisoReintentar = accion === "cargar" ? { accion, cuerpo } : null; aviso(x.message);
   }
   cargando = false; b.disabled = false; b.textContent = antes;
   await modelos(); await refrescar(); if (fichaDe) await abrirFicha(fichaDe);
+  return ok;
 }
 
 // Modelos ligero y pesado: cualquier cliente puede pedir "xeiron-light" o "xeiron-heavy" y el servidor cambia solo
@@ -392,7 +442,7 @@ async function roles(ids) {
   $("roles").hidden = false;
   for (const rol of ["ligero", "pesado"]) {
     const sel = $("rol-" + rol), el = r.elegidos[rol] || "";
-    sel.innerHTML = `<option value="">Automático${rol in r.en_uso ? ` (${esc(r.en_uso[rol] || "ninguno cabe")})` : ""}</option>` + ids.map(i => `<option${i === el ? " selected" : ""}>${esc(i)}</option>`).join("");
+    sel.innerHTML = `<option value="">Automático${rol in r.en_uso ? ` (${esc(r.en_uso[rol] || "ninguno cabe")})` : ""}</option>` + ids.map(i => `<option value="${esc(i)}"${i === el ? " selected" : ""}>${esc(i + marcaTexto(i))}</option>`).join("");
     sel.onchange = async () => { try { await api("/api/ia/roles/guardar", { [rol]: sel.value }); aviso(""); } catch (x) { aviso(x.message); } await roles(ids); };
   }
 }
@@ -421,7 +471,7 @@ function pintarPlan(p) {
 }
 async function abrirFicha(id) {
   let f; try { f = await api("/api/ia/ficha?model_id=" + encodeURIComponent(id)); } catch (x) { aviso(x.message); return; }
-  const nueva = fichaDe !== id; fichaDe = id; soloFicha(true); $("ficha-titulo").textContent = "Ajustes de " + id;
+  const nueva = fichaDe !== id; fichaDe = id; soloFicha(true); $("ficha-titulo").textContent = "Ajustes de " + id; ponHTML($("ficha-firma"), marca(id));
   const base = f.perfiles[f.perfil] || {};
   const admitidos = campos => campos.filter(([k]) => !["vision", "borrador", "kv4", "borrador_k", "esfuerzo", "cache_kv"].includes(k) || (Array.isArray(f.admite[k]) ? f.admite[k].length : f.admite[k]));
   $("ficha-perfil").innerHTML = Object.keys(f.perfiles).filter(p => p !== "imagenes" || f.admite.vision || p === f.perfil).map(p => `<option value="${esc(p)}"${p === f.perfil ? " selected" : ""}>${esc(NOMBRES_PERFIL[p] || p)}</option>`).join("");
@@ -464,18 +514,34 @@ $("mo-buscar").oninput = modelos;
 $("recargar").onclick = modelos;
 
 // ── Registros ──
+let logsCopia = [];   // líneas mostradas por log, en el mismo orden que los botones Copiar
 async function registros() {
   try {
     const f = await api("/api/forge");
-    $("logs").innerHTML = tabla(["Fichero"], f.logs.map(l => `<tr><td class="largo"><span class="mono">${esc(l.nombre)}</span><br><span class="small">${new Date(l.mtime * 1000).toLocaleString()} · ${l.kb} KB</span><pre style="padding:6px 0;max-height:110px">${esc(l.cola.join("\n"))}</pre></td></tr>`), "Sin logs.");
+    const busca = $("lo-buscar").value.trim().toLowerCase(), ajuste = $("lo-ajuste").checked;
+    const estilo = ajuste ? "white-space:pre-wrap" : "white-space:pre;overflow-x:auto";
+    logsCopia = [];
+    const filas = f.logs.map(l => {
+      const lineas = busca ? l.cola.filter(x => x.toLowerCase().includes(busca)) : l.cola;
+      if (!lineas.length) return "";
+      const i = logsCopia.length; logsCopia.push(lineas);
+      return `<tr><td class="largo"><span class="mono">${esc(l.nombre)}</span><br><span class="small">${new Date(l.mtime * 1000).toLocaleString()} · ${l.kb} KB</span><pre style="padding:6px 0;max-height:110px;${estilo}">${esc(lineas.join("\n"))}</pre><button data-copiar-log="${i}">Copiar</button></td></tr>`;
+    }).filter(Boolean);
+    $("logs").innerHTML = tabla(["Fichero"], filas, busca ? "Ninguna línea coincide." : "Sin logs.");
+    $("logs").querySelectorAll("[data-copiar-log]").forEach(b => b.onclick = () => navigator.clipboard.writeText(logsCopia[+b.dataset.copiarLog].join("\n")));
     $("salidas").innerHTML = tabla(["Fichero", "Fecha", "Tamaño"], f.salidas.map(s => `<tr><td class="mono largo">${esc(s.ruta)}</td><td>${new Date(s.mtime * 1000).toLocaleString()}</td><td>${s.kb} KB</td></tr>`), "Sin salidas.");
   } catch (err) { $("logs").innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
 }
+$("lo-buscar").oninput = registros;
+$("lo-ajuste").onchange = registros;
 
 // ── Pestañas y refresco: solo se pide lo de la vista abierta ──
-const CARGADORES = { resumen: refrescar, peticiones, agentes, modelos: () => cargando || modelos(), registros };
-let vista = location.hash.slice(1) in CARGADORES ? location.hash.slice(1) : "resumen";
+const CARGADORES = { monitor: ya => ya || refrescar(), agentes, modelos: () => cargando || modelos(), registros };
+// Vistas que había antes y ahora son un bloque de otra: [vista, bloque]
+const ANTES = { resumen: ["monitor"], equipo: ["monitor", "mt-equipo"], motor: ["monitor", "mt-motor"], atencion: ["monitor", "mt-atencion"], peticiones: ["estadisticas", "es-peticiones"] };
+let vista = location.hash.slice(1) in CARGADORES ? location.hash.slice(1) : "monitor";
 function abrir(v) {
+  if (ANTES[v]) { const [w, b] = ANTES[v]; if (b && $(b)) $(b).open = true; abrir(w); if (b && $(b)) $(b).scrollIntoView(); return; }
   if (v !== vista) scrollTo(0, 0);
   vista = v; location.hash = v;
   document.querySelectorAll(".vista").forEach(d => d.hidden = d.id !== "v-" + v);
@@ -483,14 +549,14 @@ function abrir(v) {
   CARGADORES[v]();
 }
 document.querySelectorAll("#pestanas button").forEach(b => b.onclick = () => abrir(b.dataset.v));
-addEventListener("hashchange", () => { const v = location.hash.slice(1); if (v !== vista && v in CARGADORES) abrir(v); });
+addEventListener("hashchange", () => { const v = location.hash.slice(1); if (v !== vista && (v in CARGADORES || v in ANTES)) abrir(v); });
 let vuelta = 0;
 const RITMO = { modelos: 6, registros: 6 };      // cada cuántas vueltas de 2 s se refresca cada vista
 async function bucle() {
   if (cerrado) return;
   vuelta++;
   await refrescar();
-  if (vista !== "resumen" && vuelta % (RITMO[vista] || 2) === 0) await CARGADORES[vista]();
+  if (vuelta % (RITMO[vista] || 2) === 0) await CARGADORES[vista](true);      // true: el estado ya está al día
   setTimeout(bucle, 2000);
 }
 const pedidaAlAbrir = location.hash.slice(1);   // las pestañas de panel_ia.js aún no existen
@@ -500,7 +566,16 @@ abrir(vista); bucle();
 </script>
 <script src="/panel_ia.js"></script>
 <script src="/panel_modelos.js"></script>
+<script src="/panel_vivo.js"></script>
 <script src="/panel_inicio.js"></script>
 <script src="/panel_monitor.js"></script>
+<script>
+// Si algún fichero no ha llegado, la página se queda a medias: se vuelve a pedir, como mucho tres veces seguidas
+(() => {
+  const n = +sessionStorage.getItem("recargas") || 0, falta = !(window.PANEL && window.PANEL.completo && window.BENCH);
+  if (!falta) sessionStorage.removeItem("recargas");
+  else if (n < 3) { sessionStorage.setItem("recargas", n + 1); setTimeout(() => location.reload(), 1000); }
+})();
+</script>
 </body>
 </html>

@@ -11,6 +11,7 @@ XEIRON como aplicación: levanta el panel sin consola, lo abre en su propia vent
 
     python -m mcp_server.app             abrir XEIRON (lo que hace el acceso directo)
     python -m mcp_server.app --acceso    crear el acceso directo en el escritorio
+    ... --sin-modelo                     lo mismo, con el servidor encendido pero sin cargar ningún modelo en la GPU
 
 Si ya está abierto, solo trae otra ventana. La ventana es la del modo aplicación de Edge o Chrome; sin ellos, el navegador.
 Se cierra del todo con el botón de apagado del panel: cerrar la ventana deja el servidor en marcha para otros programas.
@@ -22,6 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
 from pathlib import Path
@@ -53,12 +55,47 @@ def _navegador() -> str | None:
     return next(filter(None, map(shutil.which, ("google-chrome", "chromium", "chromium-browser", "microsoft-edge"))), None)
 
 
+def _ventanas() -> set:
+    """Ventanas visibles de Edge o Chrome cuyo título empieza por XEIRON."""
+    import ctypes
+    from ctypes import wintypes
+    u, vistas = ctypes.WinDLL("user32"), set()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def mira(h, _):
+        titulo, clase = ctypes.create_unicode_buffer(64), ctypes.create_unicode_buffer(64)
+        u.GetWindowTextW(wintypes.HWND(h), titulo, 64)
+        u.GetClassNameW(wintypes.HWND(h), clase, 64)
+        if clase.value.startswith("Chrome_WidgetWin") and titulo.value.startswith("XEIRON") and u.IsWindowVisible(wintypes.HWND(h)):
+            vistas.add(h)
+        return True
+    u.EnumWindows(mira, 0)
+    return vistas
+
+
+def _maximizar_nueva(antes: set, espera: float = 15.0) -> None:
+    """Si el navegador ya estaba en marcha no hace caso del tamaño que se le pide: se maximiza la ventana en cuanto aparece."""
+    import ctypes
+    from ctypes import wintypes
+    limite = time.time() + espera
+    while time.time() < limite:
+        nuevas = _ventanas() - antes
+        if nuevas:
+            for h in nuevas:
+                ctypes.WinDLL("user32").ShowWindow(wintypes.HWND(h), 3)            # SW_MAXIMIZE
+            return
+        time.sleep(0.1)
+
+
 def abrir_ventana(url: str) -> None:
     nav = _navegador()
     if nav:
         try:
-            subprocess.Popen([nav, f"--app={url}", "--window-size=1380,900", "--no-first-run", "--no-default-browser-check"],
+            antes = _ventanas() if os.name == "nt" else set()
+            subprocess.Popen([nav, f"--app={url}", "--start-maximized", "--no-first-run", "--no-default-browser-check"],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if os.name == "nt":
+                threading.Thread(target=_maximizar_nueva, args=(antes,)).start()
             return
         except OSError:
             pass
@@ -74,8 +111,8 @@ def _lanzar_panel(puerto: int, url_servidor: str) -> None:
                          start_new_session=os.name != "nt")
 
 
-def _orden(url: str, ruta: str) -> None:
-    urlrequest.urlopen(urlrequest.Request(url + ruta, data=b"{}", headers={"Content-Type": "application/json"}), timeout=15).close()
+def _orden(url: str, ruta: str, datos: dict | None = None) -> None:
+    urlrequest.urlopen(urlrequest.Request(url + ruta, data=json.dumps(datos or {}).encode(), headers={"Content-Type": "application/json"}), timeout=15).close()
 
 
 def _avisar(texto: str) -> None:
@@ -86,7 +123,7 @@ def _avisar(texto: str) -> None:
         print(texto)
 
 
-def abrir(espera: float = 30.0) -> bool:
+def abrir(espera: float = 30.0, sin_modelo: bool = False) -> bool:
     puerto = int(os.environ.get("PANEL_PORT") or 8765)
     url = f"http://127.0.0.1:{puerto}/"
     if panel_auto._version_abierta(url) is None:
@@ -99,23 +136,23 @@ def abrir(espera: float = 30.0) -> bool:
                 return False
             time.sleep(0.25)
     abrir_ventana(url)
-    if panel_auto.leer_config()["encender"]:
+    if sin_modelo or panel_auto.leer_config()["encender"]:
         try:
-            _orden(url, "api/ia/servidor/arrancar")          # si ya está en marcha no hace nada; si la GPU está ocupada, se niega y el panel lo dice
+            _orden(url, "api/ia/servidor/arrancar", {"modelo": "ninguno"} if sin_modelo else None)          # si ya está en marcha no hace nada; si la GPU está ocupada, se niega y el panel lo dice
         except OSError:
             pass                                             # el panel enseña el estado y tiene el botón de encender
     return True
 
 
 _PS_ACCESO = """
-$s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $env:X_CARPETA 'XEIRON.lnk'))
-$s.TargetPath = $env:X_PROGRAMA; $s.Arguments = '-m mcp_server.app'; $s.WorkingDirectory = $env:X_RAIZ
-$s.IconLocation = $env:X_ICONO; $s.Description = 'XEIRON'; $s.Save(); $s.FullName
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $env:X_CARPETA ($env:X_NOMBRE + '.lnk')))
+$s.TargetPath = $env:X_PROGRAMA; $s.Arguments = $env:X_ARGUMENTOS; $s.WorkingDirectory = $env:X_RAIZ
+$s.IconLocation = $env:X_ICONO; $s.Description = $env:X_NOMBRE; $s.Save(); $s.FullName
 """
 
 
-def crear_acceso(carpeta: str = "") -> str:
-    """Crea (o renueva) el acceso directo «XEIRON» y devuelve su ruta. Sin carpeta, en el escritorio."""
+def crear_acceso(carpeta: str = "", sin_modelo: bool = False) -> str:
+    """Crea (o renueva) el acceso directo «XEIRON» (o «XEIRON sin modelo») y devuelve su ruta. Sin carpeta, en el escritorio."""
     if os.name != "nt":
         raise ValueError("el acceso directo solo se crea en Windows")
     ps = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'\n"
@@ -123,17 +160,19 @@ def crear_acceso(carpeta: str = "") -> str:
         ps += "$env:X_CARPETA = [Environment]::GetFolderPath('Desktop')\n"
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps + _PS_ACCESO], capture_output=True, text=True, encoding="utf-8",
                        timeout=30, stdin=subprocess.DEVNULL, creationflags=_NO_VENTANA,
-                       env={**os.environ, "X_CARPETA": carpeta, "X_PROGRAMA": _python(False), "X_RAIZ": str(_RAIZ), "X_ICONO": str(ICONO)})
+                       env={**os.environ, "X_CARPETA": carpeta, "X_PROGRAMA": _python(False), "X_RAIZ": str(_RAIZ), "X_ICONO": str(ICONO),
+                            "X_NOMBRE": "XEIRON sin modelo" if sin_modelo else "XEIRON", "X_ARGUMENTOS": "-m mcp_server.app" + (" --sin-modelo" if sin_modelo else "")})
     if r.returncode or not r.stdout.strip():
         raise ValueError("no se ha podido crear el acceso directo: " + (r.stderr.strip() or "sin detalle")[:300])
     return r.stdout.strip()
 
 
 def main() -> None:
+    sin_modelo = "--sin-modelo" in sys.argv[1:]
     if "--acceso" in sys.argv[1:]:
-        print("Acceso directo creado: " + crear_acceso())
+        print("Acceso directo creado: " + crear_acceso(sin_modelo=sin_modelo))
         return
-    raise SystemExit(0 if abrir() else 1)
+    raise SystemExit(0 if abrir(sin_modelo=sin_modelo) else 1)
 
 
 if __name__ == "__main__":

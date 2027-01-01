@@ -60,6 +60,7 @@ from nucleo.transformer.server.telemetry import TelemetryMonitor
 from nucleo.transformer.server.registro import RegistroPeticiones
 from nucleo.transformer.server.model_manager import ModelManager
 from nucleo.transformer.server.inference_queue import InferenceQueue
+from nucleo.transformer.server.inactividad import vigilar
 from nucleo.transformer.server import api_openai, api_ollama, api_xeiron, api_websocket
 
 
@@ -106,7 +107,7 @@ def create_app(config: ServerConfig) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         # Startup
-        if config.auto_load_model:
+        if config.auto_load_model and config.auto_load_model.lower() != "ninguno":      # «ninguno»: encendido sin modelo
             model_id = config.auto_load_model
             if manager.get_model_info(model_id):
                 print(f"\n[*] Auto-cargando modelo: {model_id}")
@@ -116,9 +117,18 @@ def create_app(config: ServerConfig) -> FastAPI:
                     print(f"[!] Error en auto-carga: {e}")
             else:
                 print(f"[!] Modelo para auto-carga no encontrado: {model_id}")
+        tarea = None
+        if config.descarga_min > 0:
+            tarea = asyncio.create_task(vigilar(manager, queue, config.descarga_min))
         yield
         # Shutdown
         print("[*] Apagando servidor XEIRON...")
+        if tarea is not None:
+            tarea.cancel()
+            try:
+                await tarea
+            except asyncio.CancelledError:
+                pass
         for mid in list(manager.loaded.keys()):
             await manager.unload_model(mid)
         telemetry.shutdown()

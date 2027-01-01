@@ -760,7 +760,7 @@ def compilar_modelo_clifford_variante(
                   "linear_attn.in_proj_b": "attn_in", "linear_attn.out_proj": "attn_out_in"}
 
     # Torre de vision de un Qwen3-VL completo (capturar_h_vision.py): un fichero por bloque con los mismos grupos; los mergers tienen dos entradas.
-    _RE_GRUPO_VIS = re.compile(r"^(visual\.(?:blocks\.\d+|deepstack_merger_list\.\d+|merger))\.(attn\.qkv|attn\.proj|mlp\.linear_fc[12]|linear_fc[12])\.weight$")
+    _RE_GRUPO_VIS = re.compile(r"^(?:model\.)?(visual\.(?:blocks\.\d+|deepstack_merger_list\.\d+|merger))\.(attn\.qkv|attn\.proj|mlp\.linear_fc[12]|linear_fc[12])\.weight$")
     _GRUPO_VIS = {"attn.qkv": "attn_in", "attn.proj": "attn_out_in", "mlp.linear_fc1": "ffn_in", "mlp.linear_fc2": "ffn_hid_in",
                   "linear_fc1": "merger_fc1_in", "linear_fc2": "merger_fc2_in"}
     # Torre de vision de Muse-Glimmer (vision_muse.py): q/k/v comparten la entrada; adaptador y proyeccion llevan su propio grupo.

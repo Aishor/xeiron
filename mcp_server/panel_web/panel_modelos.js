@@ -41,7 +41,7 @@ function pintarBajar() {
   $("ba-nota").textContent = `${gigas(d.disco_libre)} libres en el disco` + (d.vram_mb ? ` · tarjeta de ${fmt(d.vram_mb / 1024)} GB` : "");
   $("ba-lista").innerHTML = d.repos.map(r => `<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>${esc(r.repo.replace(/-xeiron$/, ""))}</h2>
    <span class="small">${TIPO[r.tipo] || TIPO.otro} · <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit">ficha y licencia</a>${r.licencia && r.licencia !== "other" ? ` (<span data-notr>${esc(r.licencia)}</span>)` : ""}</span></div><div class="tabla">` +
-   tabla(["Modelo", "Tamaño", "En tu tarjeta", ""], r.ficheros.map(f => `<tr><td class="mono" data-notr title="SHA-256 ${esc(f.sha256)}">${esc(f.nombre.replace(/\.xeiron$/, ""))}</td><td>${gigas(f.bytes)}</td><td>${etiquetaCabida(f.cabida)}</td><td>${accionBajar(r, f, d.descarga)}</td></tr>`), "Sin modelos.") + "</div></section>").join("");
+   tabla(["Modelo", "Tamaño", "En tu tarjeta", ""], r.ficheros.map(f => `<tr><td><span class="mono" data-notr title="SHA-256 ${esc(f.sha256)}">${esc(f.nombre.replace(/\.xeiron$/, ""))}</span><br>${f.firma ? botonFirma(f.firma, f.nombre) : '<span class="small">La firma se comprueba al bajarlo</span>'}</td><td>${gigas(f.bytes)}</td><td>${etiquetaCabida(f.cabida)}</td><td>${accionBajar(r, f, d.descarga)}</td></tr>`), "Sin modelos.") + "</div></section>").join("");
   document.querySelectorAll("[data-ba]").forEach(b => b.onclick = () => seguro(async () => {
     const f = d.repos.find(r => r.repo === b.dataset.r).ficheros.find(f => f.nombre === b.dataset.n);
     if (b.dataset.ba === "descartar" && !confirm(`¿Borrar lo bajado a medias de ${f.nombre}?`)) return;
@@ -78,13 +78,16 @@ $("ba-pausar").onclick = ev => seguro(() => escribe("descargas/pausar", {}), ev.
 
 // ═══ Benchmark ═══
 vistaNueva("benchmark", "Benchmark", `
-<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Benchmark</h2><div class="fila"><select id="be-modelo" aria-label="Modelo" data-notr></select>
- <button data-be-ir="rapida">Prueba rápida</button><button data-be-ir="completa">Prueba completa</button><button id="be-parar" hidden>Cancelar</button></div></div>
- <div class="cuerpo"><div class="small">Mide el modelo siempre igual, con el contexto lleno, para poder comparar tarjetas. La rápida prueba 32K sin borrador y con borrador. La completa añade 64K y visión, y tarda bastante más. Carga el modelo varias veces y al acabar deja lo que tuvieras. No uses la tarjeta mientras tanto.</div>
+<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Benchmark</h2><div class="fila"><select id="be-modelo" aria-label="Modelo" data-notr multiple size="5"></select>
+ <button data-be-ir="rapida">Prueba rápida</button><button data-be-ir="completa">Prueba completa</button><button id="be-vivo" hidden>Ver en directo</button><button id="be-parar" hidden>Cancelar</button></div></div>
+ <div class="cuerpo"><div class="small">Mide el modelo siempre igual, con el contexto lleno, para poder comparar tarjetas. La rápida llena 32K una vez sin borrador y con borrador, sin imagen y con imagen, y comprueba con preguntas que el modelo contesta bien. La completa repite cada medida, añade 64K y tarda bastante más. Carga el modelo varias veces y al acabar deja lo que tuvieras. No uses la tarjeta mientras tanto.</div>
+ <div class="small">Para medir varios seguidos, márcalos con Ctrl o Mayús.</div>
+ <div id="be-lote" hidden style="margin-top:8px"><span class="small" id="be-lote-texto"></span> <button id="be-seguir">Reanudar lote</button> <button id="be-olvidar">Descartar lote</button></div>
  <div id="be-texto" role="status" style="margin-top:8px"></div><div class="bar" id="be-marco" style="height:10px" hidden><i id="be-bar"></i></div></div></section>
-<section class="panel" style="margin-bottom:12px" id="be-detalle" hidden><div class="panel-bar"><h2 id="be-titulo" data-notr></h2><span class="small" id="be-equipo" data-notr></span></div>
- <div class="cuerpo small" id="be-avisos"></div><div class="tabla" id="be-pruebas"></div><div class="cuerpo small"><span>Fichero JSON:</span> <span class="mono" id="be-fichero" data-notr></span></div></section>
-<section class="panel"><div class="panel-bar"><h2>Resultados guardados</h2><span class="small">tokens por segundo · mediana de las repeticiones</span></div><div class="tabla" id="be-tabla"></div></section>
+<section class="panel" style="margin-bottom:12px" id="be-detalle" hidden><div class="panel-bar"><div class="fila" style="align-items:center"><h2 id="be-titulo" data-notr></h2><span id="be-firma"></span></div><span class="small" id="be-equipo" data-notr></span></div>
+ <div class="cuerpo small" id="be-avisos"></div><div class="tabla" id="be-pruebas"></div><div class="cuerpo" id="be-salud"></div><div class="cuerpo small"><span>Fichero JSON:</span> <span class="mono" id="be-fichero" data-notr></span></div></section>
+<section class="panel"><div class="panel-bar"><h2>Resultados guardados</h2><span class="small">tokens por segundo · mediana de las repeticiones</span><button id="be-informe">Crear informe</button></div>
+ <div class="cuerpo small" id="be-informe-hecho" hidden><a id="be-informe-ver" target="_blank" rel="noopener">Descargar el informe</a> · <span class="mono" id="be-informe-ruta" data-notr></span></div><div class="tabla" id="be-tabla"></div></section>
 <dialog id="be-dialogo" style="max-width:720px;width:92vw;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:18px">
  <h2 style="margin-top:0">Enviar reporte</h2><p class="small">Esto es todo lo que se envía a XEIRON, a una hoja de cálculo de Google. No lleva conversaciones, rutas ni datos personales.</p>
  <pre id="be-json" class="mono" data-notr style="max-height:45vh;overflow:auto;font-size:12px;white-space:pre-wrap"></pre>
@@ -92,43 +95,64 @@ vistaNueva("benchmark", "Benchmark", `
  <div class="fila" style="margin-top:12px;justify-content:flex-end"><button id="be-no">Cancelar</button><button id="be-si">Enviar</button></div></dialog>`, benchmark);
 const PRUEBA = { base_32k: "32K sin borrador", borrador_32k: "32K con borrador", base_64k: "64K sin borrador", borrador_64k: "64K con borrador",
   vision_32k: "32K con visión", borrador_vision_32k: "32K con borrador y visión" };
+const COMPROBACION = { dato: "Encontrar un dato", cruce: "Unir dos datos lejanos", extraer: "Extraer datos a JSON", ordenar: "Ordenar y quitar repetidos", cuentas: "Cálculo en varios pasos",
+  logica: "Lógica", python: "Función en Python", formato: "Seguir cuatro reglas", revisar: "Encontrar errores", herramienta: "Usar una herramienta", largo: "Textos largos sin bucles", imagen: "Entender una imagen" };
+// [clase, explicación] según lo que haya fallado. Un fallo suelto no significa que el fichero esté mal
+function salud(c) {
+  const mal = c.filter(x => !x.ok);
+  return !mal.length ? ["on", "Contesta bien a todo: no hay señales de que el fichero esté dañado."]
+    : mal.length > 2 || mal.some(x => x.clave === "largo") ? ["err", "Fallan varias comprobaciones o escribe texto roto: el fichero puede estar dañado. Comprueba su firma o bájalo otra vez."]
+    : ["av", "Algún fallo suelto: puede pasar en modelos pequeños o muy comprimidos y no significa que el fichero esté dañado."];
+}
+window.BENCH = { PRUEBA, COMPROBACION, salud };
 const ESTADO = { ok: ["on", "medida"], no_cabe: ["av", "no cabe"], no_admite: ["", "no disponible"], error: ["err", "error"] };
 const cifra = (r, u = "") => { const f = x => fmt(x, !u && x < 1000 ? 1 : 0); return r ? `${f(r.mediana)}${u}<br><span class="small">${f(r.min)}–${f(r.max)}</span>` : "—"; };
+const viejo = r => r.esquema === "xeiron-benchmark/1";             // aquella prueba medía código en vez de JSON, con 256 tokens de salida
+const notaDe = r => { const c = r.comprobaciones || []; return c.length ? `${c.filter(x => x.ok).length}/${c.length}` : "—"; };
 let beVisto = null, beEnviar = null, beHecho = null;
 
 function detalleBench(d) {
   $("be-detalle").hidden = !d; if (!d) return;
   const r = d.reporte, e = r.equipo;
-  $("be-titulo").textContent = r.modelo.id; $("be-equipo").textContent = [e.gpu, e.vram_gb ? fmt(e.vram_gb) + " GB" : "", e.cpu, e.ram_gb ? "RAM " + fmt(e.ram_gb) + " GB" : "", e.so].filter(Boolean).join(" · ");
-  $("be-avisos").textContent = r.fiable ? "Resultado fiable: las repeticiones se parecen." : r.avisos.join(" ");
+  $("be-titulo").textContent = r.modelo.id; ponHTML($("be-firma"), marca(r.modelo.id, r.modelo.sha256)); $("be-equipo").textContent = [e.gpu, e.vram_gb ? fmt(e.vram_gb) + " GB" : "", e.cpu, e.ram_gb ? "RAM " + fmt(e.ram_gb) + " GB" : "", e.so].filter(Boolean).join(" · ");
+  $("be-avisos").textContent = r.fiable ? r.tipo === "rapida" && !viejo(r) ? "Medido una sola vez. Para un resultado más seguro, haz la completa." : "Resultado fiable: las repeticiones se parecen." : r.avisos.join(" ");
   $("be-fichero").textContent = d.fichero;
-  $("be-pruebas").innerHTML = tabla(["Prueba", "Estado", "Texto", "Código", "Leer", "Imagen", "VRAM pico"], r.pruebas.map(p => {
+  $("be-pruebas").innerHTML = tabla(["Prueba", "Estado", "Texto", viejo(r) ? "Código" : "JSON", "Leer", "Imagen", "VRAM pico"], r.pruebas.map(p => {
     const [c, t] = ESTADO[p.estado] || ESTADO.error;
-    return `<tr><td>${PRUEBA[p.prueba] || esc(p.prueba)}</td><td><span class="tag ${c}" title="${esc(IDIOMA.T(d.detalles[p.prueba] || ""))}">${t}</span></td><td>${cifra(p.texto || p.con_imagen)}${p.tras_imagen ? `<br><span class="small">tras la imagen: ${fmt(p.tras_imagen.mediana, 1)}</span>` : ""}</td><td>${cifra(p.codigo)}</td><td>${cifra(p.lectura)}</td><td>${cifra(p.imagen_ms, " ms")}</td><td>${p.vram_mb ? fmt(p.vram_mb / 1024, 1) + " GiB" : "—"}</td></tr>`;
+    return `<tr><td>${PRUEBA[p.prueba] || esc(p.prueba)}</td><td><span class="tag ${c}" title="${esc(IDIOMA.T(d.detalles[p.prueba] || ""))}">${t}</span></td><td>${cifra(p.texto || p.con_imagen)}${p.tras_imagen ? `<br><span class="small">tras la imagen: ${fmt(p.tras_imagen.mediana, 1)}</span>` : ""}</td><td>${cifra(p.json || p.codigo)}</td><td>${cifra(p.lectura)}</td><td>${cifra(p.imagen_ms, " ms")}</td><td>${p.vram_mb ? fmt(p.vram_mb / 1024, 1) + " GiB" : "—"}</td></tr>`;
   }), "Sin datos.");
+  const c = r.comprobaciones || [], [clase, texto] = salud(c); $("be-salud").hidden = !c.length;
+  ponHTML($("be-salud"), `<div style="margin-bottom:8px"><span class="tag ${clase}" data-notr>${notaDe(r)}</span> <span>${texto}</span></div><div class="fila">${c.map(x => `<span class="tag ${x.ok ? "on" : "err"}">${COMPROBACION[x.clave] || esc(x.clave)}</span>`).join("")}</div>`);
 }
+const elegidos = () => [...$("be-modelo").selectedOptions].map(o => o.value);
 async function modelosBench() {
-  const s = $("be-modelo"), l = (await lee("benchmark/modelos")).modelos, antes = s.value || ((ultimoEstado.telemetria || {}).loaded_models || [])[0];
-  s.innerHTML = l.map(m => `<option>${esc(m)}</option>`).join(""); if (l.includes(antes)) s.value = antes;
+  const s = $("be-modelo"), l = (await lee("benchmark/modelos")).modelos, marcados = elegidos();
+  const antes = marcados.length ? marcados : [((ultimoEstado.telemetria || {}).loaded_models || [])[0]];
+  s.innerHTML = l.map(m => `<option value="${esc(m)}">${esc(m + marcaTexto(m))}</option>`).join(""); [...s.options].forEach(o => { o.selected = antes.includes(o.value); });
+  if (!s.selectedOptions.length && s.options.length) s.options[0].selected = true;
 }
 async function benchmark() {
   let e; try { e = await lee("benchmark"); } catch (x) { aviso(x.message); return; }
   const vivo = !!(ultimoEstado && ultimoEstado.xeiron_ok), s = $("be-modelo");
   if (vivo && !s.options.length && !e.en_curso) { try { await modelosBench(); } catch (x) { aviso(x.message); } }
   s.disabled = !!e.en_curso; s.hidden = !s.options.length;
+  for (const o of s.options) { const t = o.value + marcaTexto(o.value); if (o.textContent !== t) o.textContent = t; }      // también al cambiar de idioma
   document.querySelectorAll("[data-be-ir]").forEach(b => { b.disabled = !!e.en_curso || !vivo || !s.value; b.hidden = !!e.en_curso; });
-  $("be-parar").hidden = $("be-marco").hidden = !e.en_curso; $("be-parar").disabled = !!e.cancelando;
+  $("be-parar").hidden = $("be-vivo").hidden = $("be-marco").hidden = !e.en_curso; $("be-parar").disabled = !!e.cancelando;
   $("be-bar").style.width = (e.total ? 100 * e.hechas / e.total : 0) + "%";
+  const l = !e.en_curso && e.lote && e.lote.pendientes.length ? e.lote : null;
+  $("be-lote").hidden = !l; $("be-seguir").disabled = !vivo;
+  if (l) $("be-lote-texto").textContent = `${IDIOMA.T("Lote a medias: modelos sin medir")}: ${l.pendientes.length} / ${l.modelos.length}`;
   $("be-texto").textContent = e.en_curso ? (e.fase === "restaurando" ? "Dejando el modelo como estaba…" : e.cancelando ? "Cancelando: termina la petición en curso…"
-      : `${IDIOMA.T(PRUEBA[e.prueba])}: ${IDIOMA.T(e.fase === "cargando" ? "cargando el modelo" : "midiendo")}… ${Math.round(100 * e.hechas / e.total)} %`)
+      : `${e.modelos > 1 ? `${e.posicion}/${e.modelos} · ${e.modelo}${marcaTexto(e.modelo)} · ` : ""}${IDIOMA.T(PRUEBA[e.prueba])}: ${IDIOMA.T(e.fase === "cargando" ? "cargando el modelo" : e.fase === "comprobando" ? "comprobando que contesta bien" : "midiendo")}… ${Math.round(100 * e.hechas / e.total)} %`)
     : e.fase === "error" ? `Error: ${e.error}` : e.fase === "cancelada" ? "Prueba cancelada: no se guarda nada." : e.fase === "lista" ? "Prueba terminada y guardada."
     : vivo ? "Elige un modelo y una prueba." : "Arranca antes el servidor en Modelos.";
   if (e.resultado && e.resultado !== beHecho) beHecho = beVisto = e.resultado;            // el recién medido se enseña solo
   const visto = e.resultados.find(d => d.reporte.id === beVisto) || e.resultados[0]; detalleBench(visto);
   const de = (d, k, c) => { const p = d.reporte.pruebas.find(p => p.prueba === k); return p && p[c] ? fmt(p[c].mediana, p[c].mediana < 1000 ? 1 : 0) : "—"; };
-  const html = tabla(["Fecha", "Modelo", "Prueba", "Sin borrador", "Con borrador", "Leer", ""], e.resultados.map(d => { const r = d.reporte;
-    return `<tr><td>${new Date(r.fecha).toLocaleString(IDIOMA.region, { dateStyle: "short", timeStyle: "short" })}</td><td class="mono" data-notr>${esc(r.modelo.id)}</td><td><span>${r.tipo === "completa" ? "completa" : "rápida"}</span>${r.fiable ? "" : ' <span class="tag av">dudoso</span>'}</td><td>${de(d, "base_32k", "texto")}</td><td>${de(d, "borrador_32k", "texto")}</td><td>${de(d, "base_32k", "lectura")}</td>
-     <td class="fila"><button data-be="ver" data-id="${r.id}">Ver</button> ${d.enviado ? '<span class="tag on">Enviado</span>' : `<button data-be="enviar" data-id="${r.id}" ${e.envio ? "" : 'disabled title="El envío todavía no está configurado"'}>Enviar reporte</button>`} <button data-be="borrar" data-id="${r.id}">Borrar</button></td></tr>`; }), "Todavía no hay pruebas.");
+  const html = tabla(["Fecha", "Modelo", "Prueba", "Sin borrador", "Con borrador", "Leer", "Correctas", ""], e.resultados.map(d => { const r = d.reporte;
+    return `<tr><td>${new Date(r.fecha).toLocaleString(IDIOMA.region, { dateStyle: "short", timeStyle: "short" })}</td><td><span class="mono" data-notr>${esc(r.modelo.id)}</span> ${marca(r.modelo.id, r.modelo.sha256)}</td><td><span>${r.tipo === "completa" ? "completa" : "rápida"}</span>${r.fiable ? "" : ' <span class="tag av">dudoso</span>'}${viejo(r) ? ' <span class="tag">versión anterior</span>' : ""}</td><td>${de(d, "base_32k", "texto")}</td><td>${de(d, "borrador_32k", "texto")}</td><td>${de(d, "base_32k", "lectura")}</td><td data-notr>${notaDe(r)}</td>
+     <td class="fila"><button data-be="ver" data-id="${r.id}">Ver</button> ${d.enviado ? '<span class="tag on">Enviado</span>' : `<button data-be="enviar" data-id="${r.id}" ${viejo(r) ? 'disabled title="Es de una versión anterior de la prueba: repítela para enviarla"' : e.envio ? "" : 'disabled title="El envío todavía no está configurado"'}>Enviar reporte</button>`} <button data-be="borrar" data-id="${r.id}">Borrar</button></td></tr>`; }), "Todavía no hay pruebas.");
   if ($("be-tabla").dataset.html === html + IDIOMA.actual) return;                        // sin cambios: no se rehacen los botones bajo el ratón
   $("be-tabla").dataset.html = html + IDIOMA.actual; $("be-tabla").innerHTML = html;
   document.querySelectorAll("[data-be]").forEach(b => b.onclick = () => seguro(async () => {
@@ -138,8 +162,17 @@ async function benchmark() {
     beEnviar = id; $("be-json").textContent = JSON.stringify(d.reporte, null, 2); $("be-dialogo").showModal();
   }, b));
 }
-document.querySelectorAll("[data-be-ir]").forEach(b => b.onclick = () => seguro(async () => { await escribe("benchmark/probar", { modelo: $("be-modelo").value, tipo: b.dataset.beIr }); await benchmark(); }));
+document.querySelectorAll("[data-be-ir]").forEach(b => b.onclick = () => seguro(async () => { await escribe("benchmark/probar", { modelos: elegidos(), tipo: b.dataset.beIr }); abrir("vivo"); }));
 $("be-parar").onclick = () => seguro(async () => { await escribe("benchmark/cancelar", {}); await benchmark(); });
+$("be-seguir").onclick = () => seguro(async () => { await escribe("benchmark/probar", { reanudar: true }); abrir("vivo"); });
+$("be-vivo").onclick = () => abrir("vivo");
+$("be-olvidar").onclick = () => seguro(async () => { if (!confirm("¿Descartar el lote a medias? Lo ya medido se conserva.")) return; await escribe("benchmark/descartar-lote", {}); await benchmark(); });
+$("be-informe").onclick = ev => seguro(async () => {
+  const r = await escribe("benchmark/informe", {}), a = $("be-informe-ver");
+  if (a.href) URL.revokeObjectURL(a.href);
+  a.href = URL.createObjectURL(new Blob([r.html], { type: "text/html" })); a.download = r.nombre;
+  $("be-informe-ruta").textContent = r.ruta; $("be-informe-hecho").hidden = false;
+}, ev.target);
 $("be-no").onclick = () => $("be-dialogo").close();
 $("be-si").onclick = ev => seguro(async () => {
   try { await escribe("benchmark/enviar", { id: beEnviar, nombre: $("be-nombre").value }); } finally { $("be-dialogo").close(); }

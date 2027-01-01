@@ -29,7 +29,7 @@ from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 
-from mcp_server import ajustes, analisis, app, benchmark, descargas, equipo, estadisticas, fichas, imagenes, orquestadores
+from mcp_server import ajustes, analisis, app, benchmark, descargas, equipo, estadisticas, fichas, imagenes, informe_bench, orquestadores
 
 RAIZ = Path(__file__).resolve().parent.parent
 DATOS = RAIZ / "logs" / "panel"
@@ -175,8 +175,11 @@ def chat_guardar(datos: dict) -> dict:
             isinstance(m, dict) and m.get("role") in ("system", "user", "assistant") for m in mensajes):
         raise ErrorPanel("mensajes no válidos")
     primero = next((_texto_de(m.get("content")) for m in mensajes if m.get("role") == "user"), "")
-    _escribir(CHATS / f"{ident}.json", json.dumps(
-        {"titulo": str(datos.get("titulo") or primero or ident)[:80], "messages": mensajes}, ensure_ascii=False))
+    registro = {"titulo": str(datos.get("titulo") or primero or ident)[:80], "messages": mensajes}
+    sistema = datos.get("sistema")
+    if isinstance(sistema, str) and sistema.strip():
+        registro["sistema"] = sistema[:20000]
+    _escribir(CHATS / f"{ident}.json", json.dumps(registro, ensure_ascii=False))
     return {"ok": True}
 
 
@@ -210,7 +213,7 @@ def servidor_arrancar(datos: dict | None = None) -> dict:
 
     def tarea():
         try:
-            _arranque["error"] = _mcp()._asegurar_servidor(oculto=True, **({"modelo": modelo} if modelo else {})) or ""
+            _arranque["error"] = _mcp()._asegurar_servidor(mostrar_panel=False, **({"modelo": modelo} if modelo else {})) or ""
         except Exception as e:  # se enseña en el panel
             _arranque["error"] = str(e)
         finally:
@@ -268,6 +271,7 @@ ESPEC = {
     "XEIRON_THINKING": ("bool", None), "XEIRON_GEMM_INT8": ("bool", None), "XEIRON_FUSION_Q35": ("bool", None),
     "XEIRON_MONITOR_ATENCION": ("bool", None),
     "XEIRON_KV_DTYPE": ("enum", ["bf16", "int8", "k8v4", "int4", "enr5", "enr4"]), "XEIRON_PREFIJO_RAM_GB": ("float", (0, 256)),
+    "XEIRON_DESCARGA_MIN": ("int", (0, 1440)),
     "XEIRON_REPETICION": ("bool", None), "XEIRON_TENSOR": ("bool", None), "XEIRON_KV_TRANSF": ("bool", None),
     "PANEL_COMFYUI_URL": ("url", None),
     "PANEL_BENCHMARK_URL": ("fijo", None),       # adonde van los reportes: solo editando el fichero a mano
@@ -283,7 +287,7 @@ ESPEC = {
 
 _SIN_USO = {"XEIRON_MAX_VRAM_GB"}                 # siguen en ficheros antiguos, pero ningún programa los mira
 # Del motor 1.1. Se ofrecen aunque el config.json sea de una versión anterior, con lo que hace el motor si no están
-_MOTOR_11 = {"XEIRON_KV_DTYPE": "", "XEIRON_PREFIJO_RAM_GB": 3, "XEIRON_REPETICION": True, "XEIRON_TENSOR": True, "XEIRON_KV_TRANSF": True}
+_MOTOR_11 = {"XEIRON_KV_DTYPE": "", "XEIRON_PREFIJO_RAM_GB": 3, "XEIRON_REPETICION": True, "XEIRON_TENSOR": True, "XEIRON_KV_TRANSF": True, "XEIRON_DESCARGA_MIN": 0}
 
 
 def ajustes_leer() -> dict:
@@ -800,6 +804,17 @@ def _reescanear() -> None:
     _al_servidor("/xeiron/rescan", {})
 
 
+def _modelo_borrar(d: dict) -> dict:
+    if apagado(_url_servidor()):
+        cargados = set()
+    else:
+        try:
+            cargados = {m["model_id"] for m in _al_servidor("/xeiron/models").get("models", []) if m.get("loaded")}
+        except SinServidor:
+            cargados = set()
+    return descargas.borrar(d, cargados, _reescanear)
+
+
 # ── Rutas ──────────────────────────────────────────────────────────────────
 
 def _ctx(q: dict) -> int:
@@ -836,7 +851,8 @@ GET = {
     "motor": motor,
     "descargas": lambda q: descargas.lista(_vram_total(), q.get("refrescar") == "1"),
     "descargas/estado": lambda q: descargas.estado(),
-    "benchmark": lambda q: dict(benchmark.estado(), resultados=benchmark.resultados(), envio=bool(benchmark.destino())),
+    "benchmark": lambda q: dict(benchmark.estado(), resultados=benchmark.resultados(), envio=bool(benchmark.destino()), lote=benchmark.lote()),
+    "benchmark/vivo": lambda q: benchmark.vivo(int(q.get("n") or 0), int(q.get("desde") or 0)),
     "benchmark/modelos": lambda q: {"modelos": [m["model_id"] for m in benchmark.modelos()]},
     "orquestadores": lambda q: orquestadores.estado(str(q.get("modelo") or ""), _ctx(q)),
     "orquestadores/salida": lambda q: orquestadores.salida(str(q.get("id") or "")),
@@ -867,8 +883,10 @@ POST = {
     "imagen/generar": imagenes.generar,
     "descargas/bajar": lambda d: descargas.descargar(d, _reescanear),
     "descargas/pausar": descargas.pausar, "descargas/descartar": descargas.descartar,
+    "modelos/borrar_previa": descargas.borrar_previa, "modelos/borrar": _modelo_borrar,
     "benchmark/probar": benchmark.probar, "benchmark/cancelar": benchmark.cancelar, "benchmark/borrar": benchmark.borrar,
     "benchmark/enviar": benchmark.enviar,
+    "benchmark/descartar-lote": benchmark.descartar_lote, "benchmark/informe": informe_bench.crear,
     "tarea": tarea_ficheros,
     "habilidades/guardar": habilidad_guardar, "habilidades/borrar": habilidad_borrar,
     "habilidades/destilar": lambda d: destilar_habilidad(d.get("id")),

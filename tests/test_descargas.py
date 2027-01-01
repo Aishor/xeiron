@@ -202,3 +202,62 @@ def test_cabida_por_tamano_y_sin_tarjeta():
     assert descargas.cabida("imagen", "x.xeiron", 12 * 2 ** 30, 12288)["estado"] == "no"
     assert descargas.cabida("llm", "nuevo.xeiron", 30 * 2 ** 30, 16303)["estado"] == "no"
     assert descargas.cabida("llm", NOMBRE, 1, None) == {"estado": "nose"}
+
+
+@pytest.fixture
+def modelos(tmp_path, monkeypatch):
+    """MODELOS de mentira: un modelo con su .sha_ok y ficheros ajenos que no deben tocarse."""
+    monkeypatch.setattr(descargas, "MODELOS", tmp_path)
+    carpeta = tmp_path / "repo"
+    carpeta.mkdir()
+    (carpeta / "modelo.xeiron").write_bytes(b"0123456789")
+    (carpeta / "modelo.xeiron.sha_ok").write_bytes(b"12345")
+    (carpeta / "otro.xeiron").write_bytes(b"otro")
+    (carpeta / "modelo.xeiron2").write_bytes(b"no")
+    return carpeta
+
+
+def test_borrar_previa(modelos):
+    r = descargas.borrar_previa({"model_id": "modelo"})
+    assert r == {"ficheros": [{"nombre": "modelo.xeiron", "bytes": 10},
+                              {"nombre": "modelo.xeiron.sha_ok", "bytes": 5}],
+                 "total": 15, "carpeta": str(modelos)}
+
+
+def test_borrar_borra_solo_lo_del_modelo(modelos):
+    avisado = []
+
+    def al_acabar():
+        avisado.append(1)
+        raise RuntimeError("fallo al avisar")
+
+    r = descargas.borrar({"model_id": "modelo", "ficheros": ["modelo.xeiron.sha_ok", "modelo.xeiron"]},
+                         set(), al_acabar)
+    assert r == {"ok": True, "borrados": ["modelo.xeiron", "modelo.xeiron.sha_ok"]}
+    assert avisado == [1]
+    assert not (modelos / "modelo.xeiron").exists()
+    assert not (modelos / "modelo.xeiron.sha_ok").exists()
+    assert (modelos / "otro.xeiron").read_bytes() == b"otro"
+    assert (modelos / "modelo.xeiron2").read_bytes() == b"no"
+
+
+def test_borrar_no_borra_si_esta_cargado(modelos):
+    with pytest.raises(descargas.ErrorDescarga):
+        descargas.borrar({"model_id": "modelo", "ficheros": ["modelo.xeiron", "modelo.xeiron.sha_ok"]},
+                         {"modelo"}, lambda: None)
+    assert (modelos / "modelo.xeiron").exists()
+
+
+@pytest.mark.parametrize("malo", ["../modelo", "a/b", "a..b", "", None, 123, "modelo/xeiron", "modelo xeiron"])
+def test_borrar_id_malicioso(modelos, malo):
+    with pytest.raises(ValueError):
+        descargas.borrar_previa({"model_id": malo})
+    with pytest.raises(ValueError):
+        descargas.borrar({"model_id": malo, "ficheros": []}, set(), lambda: None)
+
+
+def test_borrar_lista_distinta(modelos):
+    with pytest.raises(descargas.ErrorDescarga):
+        descargas.borrar({"model_id": "modelo", "ficheros": ["modelo.xeiron"]}, set(), lambda: None)
+    assert (modelos / "modelo.xeiron").exists()
+    assert (modelos / "modelo.xeiron.sha_ok").exists()

@@ -31,6 +31,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from nucleo.common import autenticidad
 from nucleo.transformer.server.model_manager import muestreo
 from nucleo.transformer.server.api_openai import ChatMessage, _normalizar_mensajes, vision_activa
 from nucleo.transformer.vision_runtime import ErrorImagen
@@ -151,6 +152,7 @@ async def show_model(req: OllamaShowRequest):
             "general.parameter_count": info.num_params,
             "xeiron.bits_per_weight": info.bits_per_weight,
             "xeiron.sqnr_db": info.sqnr_db_avg,
+            "xeiron.firma": autenticidad.estado(info.xeiron_path)["estado"],
             "xeiron.quality_certified": bool(info.quality_report),
             # contexto real del decodificador si el modelo esta cargado (si no, el maximo configurado)
             f"{info.arch_model_type or 'xeiron'}.context_length": cargado.ctx if cargado else _manager.config.ctx or _manager.config.max_seq_len,

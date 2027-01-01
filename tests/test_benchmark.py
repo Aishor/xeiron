@@ -5,6 +5,7 @@
 # Licencia comercial: xeiron.forge@gmail.com
 
 """Benchmark del panel y su envío. Servidor XEIRON y hoja de Google de mentira: sin GPU ni red."""
+import base64
 import json
 import shutil
 import subprocess
@@ -19,10 +20,31 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from mcp_server import benchmark, descargas
+from mcp_server import benchmark, benchmark_textos as textos, descargas, informe_bench
 
 GS = ROOT / "mcp_server" / "benchmark_google" / "Codigo.gs"
 INFO = {"model_id": "Muse-A3-L", "type": "llm", "sha256": "12e45678", "file_size_gb": 14.7}
+
+
+PROSA = " ".join(textos.documento(9000, 77).split())
+PRODUCTOS = ", ".join(json.dumps({"id": i, "name": f"Tool {i}", "price": 1.5, "description": f"Good for job {i}."}) for i in range(1, 60))
+LLAMADA = [{"index": 0, "id": "c1", "type": "function", "function": {"name": "get_weather", "arguments": '{"city": "Lisbon", "unit": "celsius"}'}}]
+BUENAS = {"dato": "ANSWER: QUARTZ-4718", "cruce": "Pier 7.\n**ANSWER: Ilse Moreau**", "extraer": "```json\n" + json.dumps(textos.ESTACIONES) + "\n```",
+          "ordenar": "ANSWER: apple, cherry, date, fig, kiwi, pear, plum", "cuentas": "48 x 6 = 288...\nANSWER: 630 euros", "logica": "ANSWER: Bruno.",
+          "python": "```python\ndef merge_intervals(intervals):\n    return sorted(intervals)\n```", "formato": "* The sea is wide\n* It moves\n* It sings\n* This is the END",
+          "revisar": "ANSWER: 2, 5, 7, 9", "herramienta": ""}
+
+
+def _contesta(texto, png):
+    """Lo que diría un modelo sano: (texto, llamadas, motivo del final)."""
+    for clave, pregunta in textos.PREGUNTAS.items():
+        if texto.endswith(pregunta):
+            return BUENAS[clave], LLAMADA if clave == "herramienta" else [], "tool_calls" if clave == "herramienta" else "stop"
+    if texto.endswith(textos.PIDE_LADO):
+        return f"ANSWER: yellow, {next(textos.lado_del_sol(x) for x in range(501, 1000) if textos.lado_del_sol(x) and textos.imagen(x) == png).upper()}", [], "stop"
+    if texto.endswith(textos.PIDE_JSON):
+        return "[" + PRODUCTOS + ', {"id": 60, "na', [], "length"
+    return PROSA, [], "length"
 
 
 class _Base(BaseHTTPRequestHandler):
@@ -51,7 +73,7 @@ def _servir(m):
 @pytest.fixture
 def xeiron(tmp_path, monkeypatch):
     op = {"cargado": [], "cargas": [], "bajas": [], "peticiones": [], "sesiones": [], "ritmo": lambda c, n: 100.0, "max_ctx": 65536, "borrador": True,
-          "falla_carga": False, "ajena": False, "uso": 0, "activo": False, "espera": 0.0, "gen": 256, "car_token": 3.2, "muere": False, "sin_memoria": None}
+          "falla_carga": False, "ajena": False, "uso": 0, "activo": False, "espera": 0.0, "gen": 2048, "cambia": {}, "car_token": 3.6, "plantilla": 150, "muere": False, "sin_memoria": None}
 
     class M(_Base):
         def do_GET(self):
@@ -87,19 +109,30 @@ def xeiron(tmp_path, monkeypatch):
             img = isinstance(t, list)
             texto = t[1]["text"] if img else t
             ctx = op["cargado"][0]["ctx"]
-            tokens = int(len(texto) / op["car_token"]) + (800 if img else 0)
-            if tokens + 257 > ctx:
-                return self.da({"detail": "context_length_exceeded: demasiado"}, 400)
+            tokens = int(len(texto) / op["car_token"]) + op["plantilla"] + (800 if img else 0)
+            if tokens + 17 > ctx:
+                return self.trozos([{"error": {"message": "context_length_exceeded: demasiado"}}])
             if op["sin_memoria"] == (ctx, op["cargado"][0]["variant"]):
                 op["sesiones"].append({"request_id": f"e{len(op['sesiones'])}", "t": time.time(), "finish_reason": "error"})
-                return self.da({"detail": "CUDA driver error: out of memory"}, 500)
+                return self.trozos([{"error": {"message": "Inferencia fallida: CUDA driver error: out of memory"}}])
             n = len(op["peticiones"])
-            op["peticiones"].append({"tokens": tokens, "ctx": ctx, "texto": texto, "img": t[0]["image_url"]["url"] if img else None, "max": c["max_tokens"]})
+            op["peticiones"].append({"tokens": tokens, "ctx": ctx, "texto": texto, "img": t[0]["image_url"]["url"] if img else None, "max": c["max_tokens"], "tools": c.get("tools"),
+                                     "directo": c["stream"], "temperatura": c["temperature"], "piensa": c["chat_template_kwargs"]["enable_thinking"]})
             op["sesiones"].append({"request_id": f"r{n}", "t": time.time(), "prompt_tokens": tokens, "reused_tokens": 0, "generated_tokens": op["gen"],
                                    "tok_per_sec": op["ritmo"](ctx, n), "prefill_tok_s": 2000.0, "vram_peak_mb": 15000, "vision_ms": 420.0 if img else 0})
             if op["ajena"] and n == 4:
                 op["sesiones"].append({"request_id": "otro", "t": time.time()})
-            self.da({"id": f"r{n}"})
+            texto, llamadas, fin = _contesta(texto, base64.b64decode(t[0]["image_url"]["url"].split(",")[1]) if img else None)
+            texto = next((v for k, v in op["cambia"].items() if op["peticiones"][-1]["texto"].endswith(k)), texto)
+            deltas = [{"content": texto[i:i + 3000]} for i in range(0, len(texto), 3000)] + [{"tool_calls": [x]} for x in llamadas]
+            self.trozos([{"id": f"r{n}", "choices": [{"delta": d, "finish_reason": None}]} for d in [{"role": "assistant"}, *deltas]]
+                        + [{"id": f"r{n}", "choices": [{"delta": {}, "finish_reason": fin}]}])
+
+        def trozos(self, lista):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b": keep-alive\n\n" + b"".join(b"data: " + json.dumps(d).encode() + b"\n\n" for d in lista) + b"data: [DONE]\n\n")
 
     s, url = _servir(M)
     monkeypatch.setenv("XEIRON_SERVER_URL", url)
@@ -135,12 +168,16 @@ def test_rapida_llena_el_contexto_repite_y_guarda_el_json(xeiron):
     d = benchmark.leer(e["resultado"])
     r = d["reporte"]
     assert Path(d["fichero"]).is_file() and r["esquema"] == benchmark.ESQUEMA and r["fiable"]
-    base, borr = r["pruebas"]
-    assert (base["prueba"], base["texto"]["n"], base["lectura"]["n"], base["variante"]) == ("base_32k", 3, 3, "normal")
-    assert (borr["prueba"], borr["texto"]["n"], borr["codigo"]["n"], borr["variante"]) == ("borrador_32k", 3, 3, "dflash")
-    assert "codigo" not in base
-    llenas = [p for p in xeiron["peticiones"] if p["tokens"] > 5000]
-    assert len(llenas) == 9 and all(0.95 * 32768 < p["tokens"] < 32768 - 256 for p in llenas)
+    assert [p["prueba"] for p in r["pruebas"]] == ["base_32k", "borrador_32k", "vision_32k", "borrador_vision_32k"]
+    base, borr, vis, bvis = r["pruebas"]
+    assert (base["prueba"], base["texto"]["n"], base["lectura"]["n"], base["variante"]) == ("base_32k", 1, 1, "normal")
+    assert (borr["prueba"], borr["texto"]["n"], borr["json"]["n"], borr["variante"]) == ("borrador_32k", 1, 1, "dflash")
+    assert "json" not in base and vis["con_imagen"]["n"] == bvis["con_imagen"]["n"] == 1 and "tras_imagen" not in bvis
+    llenas = [p for p in xeiron["peticiones"] if p["max"] > 256]
+    assert len(llenas) == 1 + 2 + 10 + 2 + 1 and all(32768 - 450 < p["tokens"] + p["max"] <= 32768 - 17 for p in llenas)       # con la salida, 32K justos
+    assert {p["max"] for p in llenas} == {2048} and all((p["directo"], p["temperatura"], p["piensa"]) == (True, 0, False) for p in llenas)
+    assert [c["clave"] for c in r["comprobaciones"]] == list(textos.COMPROBACIONES) and all(c["ok"] for c in r["comprobaciones"])
+    assert (e["etapa"], e["etapas"]) == (5, 5)
     q = r["equipo"]
     assert q["cpu"] and q["hilos"] and q["ram_gb"] and q["vram_otros_gb"] == 0.5
     assert set(q) == {"gpu", "vram_gb", "vram_otros_gb", "limite_w", "gpu_temp", "pcie", "cpu", "hilos", "ram_gb", "driver", "so"}
@@ -156,7 +193,7 @@ def test_completa_hace_las_seis_y_cada_imagen_es_distinta(xeiron):
     vis = r["pruebas"][5]
     assert vis["imagen_ms"]["n"] == 2 and vis["tras_imagen"]["n"] == 2 and vis["con_imagen"]["n"] == 2
     imgs = [p["img"] for p in xeiron["peticiones"] if p["img"]]
-    assert len(set(imgs[:3])) == 3                                   # calentamiento y dos repeticiones
+    assert len(set(imgs[:4])) == 4                                   # calentamiento, dos repeticiones y la pregunta
 
 
 def test_a_64k_repite_una_tercera_vez_si_no_coinciden(xeiron):
@@ -180,7 +217,7 @@ def test_lo_que_no_cabe_o_falla_se_anota_y_se_sigue(xeiron):
 def test_modelo_sin_borrador(xeiron):
     xeiron["borrador"] = False
     r = benchmark.leer(_hacer()["resultado"])["reporte"]
-    assert [p["estado"] for p in r["pruebas"]] == ["ok", "no_admite"]
+    assert [p["estado"] for p in r["pruebas"]] == ["ok", "no_admite", "ok", "no_admite"]
 
 
 @pytest.mark.parametrize("antes", [[], [{"model_id": "Muse-A3-L", "variant": "dflash", "ctx": 65536, "vision": "off"}],
@@ -192,13 +229,14 @@ def test_deja_cargado_lo_que_habia(xeiron, antes):
 
 
 def test_corrige_si_el_texto_se_pasa_del_contexto(xeiron, monkeypatch):
-    original = benchmark._Medidor.pedir
+    original = benchmark._Medidor.ajustar
 
-    def pedir(self, texto, png=None):
-        s = original(self, texto, png)
-        return dict(s, prompt_tokens=int(s["prompt_tokens"] * 0.96)) if s["prompt_tokens"] < 5000 else s        # estimación optimista
-    monkeypatch.setattr(benchmark._Medidor, "pedir", pedir)
-    assert _hacer()["fase"] == "lista"
+    def ajustar(self, ctx, vision):
+        original(self, ctx, vision)
+        self.fijos = -3000                                                                   # se cree que cabe más de lo que cabe
+    monkeypatch.setattr(benchmark._Medidor, "ajustar", ajustar)
+    e = _hacer()
+    assert e["fase"] == "lista" and e["hechas"] == e["total"]
 
 
 @pytest.mark.parametrize("cambio,texto", [({"ajena": True}, "Otro programa"), ({"uso": 60}, "ya estaba trabajando")])
@@ -234,8 +272,9 @@ def test_cancelar_y_errores_no_guardan_nada(xeiron):
 
 def test_los_textos_no_cambian_sin_cambiar_el_esquema():
     import hashlib
-    h = hashlib.sha256((benchmark.documento(5000, 1) + benchmark.PIDE_TEXTO + benchmark.PIDE_CODIGO + benchmark.PIDE_IMAGEN).encode()).hexdigest()[:16]
-    assert (benchmark.ESQUEMA, h) == ("xeiron-benchmark/1", "0a7f25c79414748b")
+    h = hashlib.sha256((textos.documento(90000, 1) + textos.PIDE_TEXTO + textos.PIDE_JSON + textos.PIDE_IMAGEN + textos.PIDE_LADO + json.dumps(textos.PREGUNTAS)
+                        + json.dumps(textos.HERRAMIENTAS)).encode() + textos.imagen(1)).hexdigest()[:16]
+    assert (benchmark.ESQUEMA, h) == ("xeiron-benchmark/2", "9fc8d5f26b421acc")
 
 
 def test_version_de_xeiron(tmp_path, monkeypatch):
@@ -311,6 +350,7 @@ const fs = require("fs"), hojas = {}, props = {};
 class Rango { constructor(h, f, c, n, m) { Object.assign(this, { h, f, c, n, m }); }
   setValues(v) { if (v.length !== this.n || v.some(x => x.length !== this.m)) throw Error("tamaño"); v.forEach((x, i) => { const y = this.h.d[this.f - 1 + i] = this.h.d[this.f - 1 + i] || []; x.forEach((z, j) => y[this.c - 1 + j] = z); }); return this; }
   setFontWeight() { return this; }
+  setNumberFormat(f) { this.h.formato = [this.f, this.c, this.n, this.m, f]; return this; }
   createTextFinder(t) { const d = this.h.d.slice(1).map(x => x[this.c - 1]); return { matchEntireCell() { return this; }, findNext: () => d.some(x => String(x).replace(/^'/, "") === t) ? {} : null }; } }
 class Hoja { constructor() { this.d = []; } getLastRow() { return this.d.length; } getRange(f, c, n, m) { return new Rango(this, f, c, n, m); } setFrozenRows() {} }
 global.SpreadsheetApp = { getActiveSpreadsheet: () => ({ getSheetByName: n => hojas[n], insertSheet: n => hojas[n] = new Hoja() }), flush() {} };
@@ -319,7 +359,7 @@ global.PropertiesService = { getScriptProperties: () => ({ getProperty: k => pro
 global.ContentService = { MimeType: { JSON: 1 }, createTextOutput: t => ({ t, setMimeType() { return this; } }) };
 (0, eval)(fs.readFileSync(process.argv[2], "utf8"));
 const casos = JSON.parse(fs.readFileSync(0, "utf8"));
-console.log(JSON.stringify({ res: casos.map(c => JSON.parse(doPost({ postData: { contents: typeof c === "string" ? c : JSON.stringify(c) } }).t)), hojas: Object.fromEntries(Object.entries(hojas).map(([k, h]) => [k, h.d])) }));
+console.log(JSON.stringify({ res: casos.map(c => JSON.parse(doPost({ postData: { contents: typeof c === "string" ? c : JSON.stringify(c) } }).t)), hojas: Object.fromEntries(Object.entries(hojas).map(([k, h]) => [k, h.d])), formatos: Object.fromEntries(Object.entries(hojas).map(([k, h]) => [k, h.formato])) }));
 """
 
 
@@ -340,7 +380,8 @@ def test_el_script_de_google_valida_y_guarda(xeiron, tmp_path):
               cambia(equipo=dict(r["equipo"], vram_gb=0))]
     casos += [cambia(pruebas=[p]) for p in (
         dict(base, texto=dict(m, min=m["max"] + 1)), dict(base, texto=dict(m, n=1.7)), dict(base, texto=dict(m, mediana=99999, max=99999)),
-        dict(base, texto=None), dict(base, texto={"mediana": 5}), dict(base, estado="no_cabe"), dict(base, codigo=m), dict(vision, texto=m))]
+        dict(base, texto=None), dict(base, texto={"mediana": 5}), dict(base, estado="no_cabe"), dict(base, tras_imagen=m), dict(vision, texto=m))]
+    casos += [cambia(comprobaciones=c) for c in (None, [], [{"clave": "otra", "ok": True}], [{"clave": "dato", "ok": "=1"}], [{"clave": "dato", "ok": True}] * 2)]
     malos = len(casos)
     casos += [cambia(id=f"{i:032d}") for i in range(61)]                                         # solo cifras: Sheets los haría número
     casos.insert(malos + 1, casos[malos])
@@ -351,22 +392,27 @@ def test_el_script_de_google_valida_y_guarda(xeiron, tmp_path):
     assert all(x["ok"] is False and x["error"] != "error interno" for x in d["res"][2:malos]), d["res"][2:malos]
     assert d["res"][malos + 1] == {"ok": True, "repetido": True}
     assert sum(x["ok"] for x in d["res"][malos:]) == 60 and "demasiados" in d["res"][-1]["error"]
-    filas, pruebas = d["hojas"]["Reportes"], d["hojas"]["Pruebas"]
+    filas, pruebas = d["hojas"]["Reportes 2"], d["hojas"]["Pruebas 2"]
     assert len(filas) == 61 and len(pruebas) == 1 + 60 * 6 and len(set(map(len, pruebas))) == 1
-    assert filas[1][-1].startswith("'+") and "=" not in filas[1][-1]                             # nunca como fórmula
+    assert d["formatos"] == {"Reportes 2": [2, 1, 60, 1, "dd/mm/yyyy hh:mm:ss"], "Pruebas 2": [2, 1, 360, 1, "dd/mm/yyyy hh:mm:ss"]}      # se ve la hora
     f = dict(zip(filas[0], filas[1]))
+    assert f["gb"] == 15.78                                                                      # 14,7 GiB, en GB
+    assert f["nombre"].startswith("'+") and "=" not in f["nombre"]                               # nunca como fórmula
+    assert (f["correctas"], f["preguntas"], f["fallos"]) == (12, 12, "")
     assert len(filas[0]) == len(filas[1]) and f["cpu"] and f["ram_gb"] and f["hilos"] and f["so"]
-    assert filas[1][5] == "'12e45678" and filas[2][1] == pruebas[7][0] == "'" + "0" * 32
+    assert f["sha256"] == "'12e45678" and filas[2][2] == pruebas[7][2] == "'" + "0" * 32
+    assert filas[0][:3] == pruebas[0][:3] == ["recibido", "nombre", "id"] and filas[1][:3] == pruebas[1][:3]      # se ve de quién es cada prueba
+    assert filas[2][1] == pruebas[7][1] == "(sin nombre)"
     fila = dict(zip(pruebas[0], pruebas[1]))
-    assert fila["prueba"] == "base_32k" and fila["texto"] == 100 and fila["lectura_n"] == 3
+    assert fila["prueba"] == "base_32k" and fila["texto"] == 100 and fila["lectura_n"] == 3 and fila["json"] == 100 and fila["tokens_json"] == 2048
 
 
 def test_con_borrador_se_admite_mas_variacion_al_escribir_pero_no_al_leer():
     def p(borrador, **medidas):
         return {"prueba": "x", "borrador": borrador, **{k: {"variacion": v} for k, v in medidas.items()}}
-    assert not benchmark._inestable(p(True, lectura=0.8, texto=3.1, codigo=10.1))     # medido con Muse A3-L el 2026-12-26
+    assert not benchmark._inestable(p(True, lectura=0.8, texto=3.1, json=10.1))     # medido con Muse A3-L el 2026-12-26
     assert benchmark._inestable(p(True, lectura=10.1, texto=3.1))
-    assert benchmark._inestable(p(True, codigo=25.1))
+    assert benchmark._inestable(p(True, json=25.1))
     assert benchmark._inestable(p(False, texto=10.1))
     assert not benchmark._inestable(p(False, con_imagen=0.4, imagen_ms=19.2)) and benchmark._inestable(p(False, imagen_ms=25.1))
 
@@ -394,3 +440,109 @@ def test_una_consulta_perdida_se_repite_pero_una_orden_no(monkeypatch):
     with pytest.raises(benchmark._SinServidor):
         benchmark._pide("/x", {"a": 1})
     assert len(llamadas) == 1
+
+
+def test_informe_compara_el_ultimo_de_cada_modelo(tmp_path, monkeypatch):
+    monkeypatch.setattr(benchmark, "CARPETA", tmp_path)
+    with pytest.raises(benchmark.ErrorBenchmark):
+        informe_bench.crear()
+
+    def rep(i, modelo, fecha, v, esquema=benchmark.ESQUEMA):
+        benchmark._escribir({"reporte": {"esquema": esquema, "comprobaciones": [{"clave": "dato", "ok": True}, {"clave": "logica", "ok": False}], "id": f"{i:032x}", "fecha": fecha, "tipo": "rapida", "xeiron": "x", "modelo": {"id": modelo, "gb": 9.5},
+                                         "equipo": {"gpu": "G"}, "fiable": True, "avisos": [],
+                                         "pruebas": [{"prueba": "base_32k", "estado": "ok", "vram_mb": 2048, "texto": {"mediana": v}}]},
+                             "detalles": {"base_32k": "C:\\Users\\alguien"}, "enviado": None})
+    rep(1, "A<b>", "2026-01-01", 11.1)
+    rep(2, "A<b>", "2026-02-01", 22.2)
+    rep(3, "B", "2026-01-15", 33.3)
+    rep(4, "B", "2026-03-15", 44.4, "xeiron-benchmark/1")                                         # la prueba anterior no se mezcla
+    r = informe_bench.crear()
+    h = Path(r["ruta"]).read_text(encoding="utf-8")
+    assert h == r["html"] and "22,2" in h and "33.3" in h and "11,1" not in h and "44,4" not in h and "<td>1/2</td>" in h
+    assert "A&lt;b&gt;" in h and "A<b>" not in h and "alguien" not in h and "http" not in h
+
+
+def test_lote_se_cancela_y_se_reanuda(tmp_path, monkeypatch):
+    medidos, parar_en = [], {"B"}
+    monkeypatch.setattr(benchmark, "CARPETA", tmp_path)
+    monkeypatch.setattr(benchmark, "modelos", lambda: [{"model_id": m} for m in "ABC"])
+    monkeypatch.setattr(benchmark, "_pide", lambda *a, **k: {"models": [], "gpu": {}})
+    monkeypatch.setattr(benchmark, "_dejar_como_estaba", lambda *a: None)
+    monkeypatch.setattr(descargas, "estado", lambda: {})
+
+    def medir(info, tipo, tel):
+        if info["model_id"] in parar_en:
+            return "cancelada", ""
+        medidos.append(info["model_id"])
+        return "lista", ""
+    monkeypatch.setattr(benchmark, "_medir", medir)
+
+    def espera():
+        for _ in range(500):
+            if not benchmark.estado()["en_curso"]:
+                return benchmark.estado()
+            time.sleep(0.01)
+        raise AssertionError("no acaba")
+
+    benchmark.probar({"modelos": ["A", "B", "C"], "tipo": "rapida"})
+    assert espera()["fase"] == "cancelada"
+    assert medidos == ["A"] and benchmark.lote()["pendientes"] == ["B", "C"] and benchmark.resultados() == []
+    parar_en.clear()
+    benchmark.probar({"reanudar": True})
+    e = espera()
+    assert e["fase"] == "lista" and e["posicion"] == 3 and medidos == ["A", "B", "C"] and benchmark.lote() is None
+    with pytest.raises(benchmark.ErrorBenchmark):
+        benchmark.probar({"reanudar": True})
+
+
+# ── Comprobaciones y directo ──
+
+def test_un_modelo_roto_se_nota_pero_la_velocidad_se_guarda(xeiron):
+    bucle = "the river the river the river " * 400
+    xeiron["cambia"] = {textos.PIDE_TEXTO: bucle, textos.PREGUNTAS["cuentas"]: "ANSWER: 7", textos.PIDE_LADO: "ANSWER: green, UP"}
+    e = _hacer()
+    d = benchmark.leer(e["resultado"])
+    assert e["fase"] == "lista" and e["hechas"] == e["total"]
+    assert [c["clave"] for c in d["reporte"]["comprobaciones"] if not c["ok"]] == ["cuentas", "largo", "imagen"]
+    assert d["respuestas"]["cuentas"] == ["ANSWER: 7"] and "respuestas" not in d["reporte"]        # lo que contestó no sale del equipo
+
+
+@pytest.mark.parametrize("clave,mala", [
+    ("dato", "ANSWER: QUARTZ-4781"), ("cruce", "ANSWER: Tobias Renn"), ("extraer", '{"Alder": 412}'), ("extraer", "no lo sé"),
+    ("ordenar", "ANSWER: apple, apple, cherry, date, fig, kiwi, pear, plum"), ("cuentas", "ANSWER: 63"), ("cuentas", ""), ("logica", "ANSWER: Carla"),
+    ("python", "```python\ndef merge_intervals(intervals:\n```"), ("python", "def otra(x): pass"), ("formato", "* a\n* b\n* c, d\n* END"),
+    ("formato", "* a\n* b\n* END"), ("revisar", "ANSWER: 2, 5, 9"), ("herramienta", "Hace sol")])
+def test_las_respuestas_malas_no_cuelan(clave, mala):
+    assert textos.corregir(clave, mala) is False
+
+
+def test_las_respuestas_buenas_si():
+    assert all(textos.corregir(k, v, LLAMADA if k == "herramienta" else []) for k, v in BUENAS.items())
+    otra = [{"function": {"name": "send_message", "arguments": "{}"}}]
+    assert not textos.corregir("herramienta", "", otra) and not textos.corregir("herramienta", "", LLAMADA * 2)
+    assert 48 * 6 * 7 // 8 // 14 * 35 == 630 and 48 * 6 * 7 // 8 % 14 == 0
+
+
+def test_textos_largos():
+    assert textos.texto_sano(PROSA) and not textos.texto_sano("la la la " * 500) and not textos.texto_sano("corto") and not textos.texto_sano("海 " * 900)
+    assert textos.json_sano("```json\n[" + PRODUCTOS + "]\n```", False) and textos.json_sano("[" + PRODUCTOS + ', {"id"', True)
+    assert not textos.json_sano("[" + PRODUCTOS + ', {"id"', False) and not textos.json_sano("[" + PRODUCTOS.replace("1.5", "1.5.2") + "]", True)
+    igual = '{"id": 1, "name": "a", "price": 1, "description": "b"}'
+    assert not textos.json_sano("[" + ", ".join([igual] * 100) + "]", False)
+
+
+def test_el_directo_se_lee_a_trozos(xeiron):
+    _hacer()
+    t = benchmark.vivo()
+    assert t["estado"]["fase"] == "lista" and [p["n"] for p in t["peticiones"]] == sorted(p["n"] for p in t["peticiones"])
+    u = t["peticiones"][-2]
+    r = benchmark.vivo(u["n"], 100)["peticiones"]
+    assert len(r) == 2 and r[0]["texto"] == u["texto"][100:] and r[1]["texto"] == t["peticiones"][-1]["texto"]
+    assert u["estado"] == "hecho" and u["tok_s"] == 100.0 and [p["bien"] for p in t["peticiones"] if p["que"] == "pregunta_imagen"] == [True]
+
+
+def test_no_se_envia_un_reporte_de_la_prueba_anterior(google):
+    benchmark._escribir({"reporte": {"esquema": "xeiron-benchmark/1", "id": "a" * 32, "fecha": "2026-01-01", "modelo": {"id": "A"}}, "enviado": None})
+    with pytest.raises(benchmark.ErrorBenchmark, match="versión anterior"):
+        benchmark.enviar({"id": "a" * 32})
+    assert google["recibidos"] == []

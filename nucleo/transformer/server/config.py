@@ -101,6 +101,9 @@ class ServerConfig:
     # Mapa de atención en vivo del panel: copia ~10 KB por capa y token dentro del grafo, y calcula solo mientras alguien mira.
     monitor_atencion: bool = field(default_factory=lambda: os.environ.get("XEIRON_MONITOR_ATENCION", "0").lower() in ("1", "true"))
 
+    # Minutos sin uso tras los que se descarga un modelo cargado (0 = nunca).
+    descarga_min: float = field(default_factory=lambda: float(os.environ.get("XEIRON_DESCARGA_MIN") or 0))
+
     # ── Modelo auto-cargado al arranque (opcional) ──
     # Si se especifica, el servidor carga este modelo antes de aceptar peticiones.
     auto_load_model: Optional[str] = field(default_factory=lambda: os.environ.get("XEIRON_AUTO_LOAD"))

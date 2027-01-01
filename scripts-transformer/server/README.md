@@ -10,7 +10,7 @@ Se arranca **siempre con el lanzador** de esta carpeta:
 | `launch_panel.bat` | Panel web de monitorización (GPU, VRAM, tok/s, modelos) en `http://127.0.0.1:8765/` |
 | `create_shortcut.bat` | Crea en el escritorio el acceso directo «XEIRON»: panel en su propia ventana y modelo encendido |
 
-Parar el servidor: `Ctrl+C` en su ventana, o matar el proceso que escucha en el puerto 8080.
+Parar el servidor: el botón de apagado del panel, `Ctrl+C` en su terminal si lo lanzaste a mano, o matar el proceso que escucha en el puerto 8080.
 
 ## Cline (VS Code) con el 27B local
 

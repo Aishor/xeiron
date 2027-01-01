@@ -33,6 +33,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from nucleo.common import autenticidad
 from nucleo.transformer.server.model_manager import ajustes_de_respuesta, defecto_de, muestreo, muestreo_por_defecto
 from nucleo.transformer.server.tool_calls import ToolStreamSplitter, parse_tool_calls
 from nucleo.transformer.server.inference_queue import ColaLlena
@@ -228,6 +229,7 @@ async def list_models():
             "meta": {
                 "bits_per_weight": info.bits_per_weight,
                 "sqnr_db": info.sqnr_db_avg,
+                "firma": autenticidad.estado(info.xeiron_path)["estado"],
                 "loaded": cargado is not None,
                 "file_size_gb": round(info.file_size_bytes / (1024**3), 2),
                 # Solo con el modelo cargado: lo que hay que poner como "context window" en Cline / Open WebUI

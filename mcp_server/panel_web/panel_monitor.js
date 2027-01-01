@@ -4,7 +4,7 @@
 // Parte de XEIRON. Software libre bajo GNU GPL v3, sin ninguna garantía (ver LICENSE).
 // Licencia comercial: xeiron.forge@gmail.com
 
-// Panel XEIRON — monitor del equipo y del motor, atención en vivo, estadísticas, orquestadores e imágenes.
+// Panel XEIRON — Monitor (equipo, modelo por dentro y atención; su primer bloque está en panel.html), estadísticas, orquestadores e imágenes.
 // Se carga después de panel_ia.js, que deja en window.PANEL las utilidades compartidas.
 "use strict";
 (() => {
@@ -83,7 +83,7 @@ function dispersion(id, puntos, ejes, grupos) {
     let mejor = null, d = 144;
     if (i !== j && i < n && j < n) puntos.forEach(p => { const q = (X(j, ejes[j].v(p)) + j * lado - px) ** 2 + (Y(i, ejes[i].v(p)) + i * altoC - py) ** 2; if (q < d) { d = q; mejor = p; } });
     if (!mejor) { tip.style.display = "none"; return; }
-    tip.innerHTML = `${esc(mejor.modelo || "")}${mejor.t ? " · " + new Date(mejor.t * 1000).toLocaleString() : ""}` + ejes.map(e => `<br>${e.nombre}: <b>${fmt(e.v(mejor), e.d || 0)}</b>`).join(""); tip.style.display = "block";
+    tip.innerHTML = `${esc(mejor.modelo ? mejor.modelo + marcaTexto(mejor.modelo) : "")}${mejor.t ? " · " + new Date(mejor.t * 1000).toLocaleString() : ""}` + ejes.map(e => `<br>${e.nombre}: <b>${fmt(e.v(mejor), e.d || 0)}</b>`).join(""); tip.style.display = "block";
     tip.style.left = Math.min(px + 24, cont.clientWidth - tip.offsetWidth - 6) + "px"; tip.style.top = Math.min(py + 10, h - 60) + "px";
   };
   c.onmouseleave = () => tip.style.display = "none";
@@ -91,37 +91,83 @@ function dispersion(id, puntos, ejes, grupos) {
 const CAPAS = ["primera capa", "última capa"], TRAMOS = l => l.length ? [fmt(l[0].desde, 1), fmt(l[l.length - 1].hasta, 1)] : ["", ""];
 const porNombre = (id, filas, series, vacio, pie) => filas.length ? barras(id, filas, series, pie) : visible(id) && ($(id).innerHTML = `<div class="empty">${vacio}</div>`);
 
-// ═══ Equipo ═══
-vistaNueva("equipo", "Equipo", `
-<div class="cards">${ficha("CPU", "eq-cpu")}${ficha("Temperatura CPU", "eq-ct")}${ficha("RAM", "eq-ram")}${ficha("GPU 0", "eq-g0")}${ficha("GPU 1", "eq-g1")}${ficha("PCIe GPU 0", "eq-pcie")}${ficha("Disco", "eq-disco")}${ficha("Red", "eq-red")}</div>
-<div class="grid2">${caja("VRAM de la GPU 0: qué hay en cada zona", "eq-vram0")}${caja("VRAM de la GPU 1", "eq-vram1")}${caja("RAM: qué hay en cada zona", "eq-zram")}${caja("Carga de cada núcleo (%)", "eq-nucleos")}</div>
-<div class="grid2">${caja("CPU y RAM (%)", "eq-h1", leyenda([["CPU", "--s1"], ["RAM", "--s2"]]))}${caja("Temperaturas (°C)", "eq-h2", leyenda([["CPU", "--s1"], ["GPU 0", "--s2"], ["GPU 1", "--s3"]]))}
-${caja("Consumo de las GPU (W)", "eq-h3", leyenda([["GPU 0", "--s1"], ["GPU 1", "--s2"]]))}${caja("Uso de las GPU (%)", "eq-h4", leyenda([["GPU 0", "--s1"], ["GPU 1", "--s2"]]))}
-${caja("Disco (MB/s)", "eq-h5", leyenda([["Lee", "--s1"], ["Escribe", "--s2"]]))}${caja("PCIe de la GPU 0 (MB/s)", "eq-h6", leyenda([["Recibe", "--s1"], ["Envía", "--s2"]]))}</div>
+// ═══ Bloques que se pliegan: cada uno recuerda si estaba abierto y, cerrado, no pide nada ═══
+const plegados = (() => { try { return JSON.parse(localStorage.getItem("xeiron.bloques")) || {}; } catch { return {}; } })();
+const bloque = (id, titulo, nota, html, abierto = true) => `<details class="bloque" id="${id}"${abierto ? " open" : ""}><summary><h2>${titulo}</h2><span class="small">${nota}</span></summary><div class="dentro">${html}</div></details>`;
+function recordar(vistaId, alAbrir) {
+  document.querySelectorAll(`#v-${vistaId} .bloque`).forEach(b => {
+    const defecto = b.open;
+    if (typeof plegados[b.id] === "boolean") b.open = plegados[b.id];
+    b.ontoggle = () => { if ((plegados[b.id] ?? defecto) === b.open) return; plegados[b.id] = b.open; localStorage.setItem("xeiron.bloques", JSON.stringify(plegados)); if (b.open && vista === vistaId) alAbrir(); };
+  });
+}
+
+// ═══ Monitor: el equipo ═══
+$("mo-trozos-caja").innerHTML = `<div class="trozos" id="mo-trozos" style="margin-top:12px"></div><div class="small" id="mo-trozos-n" style="margin:8px 0"></div>${leyenda([["Reutilizado", "--s3"], ["Leído", "--s1"], ["Generado", "--s2"], ["Libre", "--surface2"]])}`;
+$("v-monitor").insertAdjacentHTML("beforeend", bloque("mt-equipo", "Tarjeta gráfica y equipo", "memoria, uso, temperatura y consumo", `
+<div class="cards">${ficha("GPU 0", "eq-g0")}${ficha("VRAM de la GPU 0", "eq-v0")}${ficha("GPU 1", "eq-g1")}${ficha("CPU", "eq-cpu")}${ficha("RAM", "eq-ram")}${ficha("PCIe GPU 0", "eq-pcie")}${ficha("Disco", "eq-disco")}${ficha("Red", "eq-red")}</div>
+<div class="grid2">${caja("VRAM de la GPU 0: qué hay en cada zona", "eq-vram0")}${caja("RAM: qué hay en cada zona", "eq-zram")}
+${caja("Uso (%)", "eq-h4", leyenda([["GPU 0", "--s1"], ["CPU", "--s2"], ["GPU 1", "--s3"]]))}${caja("Memoria (%)", "eq-h1", leyenda([["VRAM GPU 0", "--s1"], ["RAM", "--s2"]]))}
+${caja("Temperaturas (°C)", "eq-h2", leyenda([["GPU 0", "--s1"], ["CPU", "--s2"], ["GPU 1", "--s3"]]))}${caja("Consumo de las GPU (W)", "eq-h3", leyenda([["GPU 0", "--s1"], ["GPU 1", "--s3"]]))}
+${caja("Disco (MB/s)", "eq-h5", leyenda([["Lee", "--s1"], ["Escribe", "--s2"]]))}${caja("PCIe de la GPU 0 (MB/s)", "eq-h6", leyenda([["Recibe", "--s1"], ["Envía", "--s2"]]))}
+${caja("Carga de cada núcleo (%)", "eq-nucleos")}${caja("VRAM de la GPU 1", "eq-vram1")}</div>
 <div class="grid2"><section class="panel"><div class="panel-bar"><h2>Memoria por programa</h2></div><div class="tabla" id="eq-proc"></div></section>
-<section class="panel"><div class="panel-bar"><h2>Discos</h2></div><div class="tabla" id="eq-discos"></div></section></div>`, equipo);
+<section class="panel"><div class="panel-bar"><h2>Discos</h2></div><div class="tabla" id="eq-discos"></div></section></div>`)
++ bloque("mt-motor", "El modelo por dentro", "capa por capa; al abrirlo mide tiempos mientras lee un prompt", `
+<div id="mo-vacio" class="panel empty" hidden></div><div id="mo-cuerpo">
+<div class="cards">${ficha("Pesos", "mo-pesos")}${ficha("KV-cache", "mo-kv")}${ficha("Última lectura", "mo-pre")}</div>
+<div class="grid2">${caja("Memoria por sección", "mo-zonas")}${caja("KV-cache por capa (MiB)", "mo-kvc", leyenda([["Ocupado", "--s1"], ["Reservado y libre", "--s4"]]))}
+${caja("Tiempo de cada trozo del prefill (ms)", "mo-tt", "", "El último trozo no se mide hasta que sale el primer token.")}${caja("Tiempo de cada capa en el prefill (ms)", "mo-tc", "", "Se mide con este bloque abierto mientras se lee un prompt.")}
+${caja("Pesos de cada capa (MiB)", "mo-pc", leyenda([["Atención", "--s1"], ["MLP", "--s2"], ["Normas", "--s3"]]))}${caja("Bits por peso de cada capa", "mo-bc")}</div>
+<section class="panel"><div class="panel-bar"><h2>Capas</h2></div><div class="tabla" id="mo-tabla"></div></section></div>`, false)
++ bloque("mt-atencion", "A qué mira el modelo", "atención en vivo; abierto frena la generación alrededor de un 10 %", `
+<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><div class="fila">
+ <label class="small">Ver <select id="at-capa"><option value="">todas las capas</option></select></label>
+ <label class="small">Capturar <select id="at-cada"><option value="0">automático</option><option value="1">cada token</option><option value="4">cada 4 tokens</option><option value="16">cada 16 tokens</option></select></label>
+ <button id="at-parar">Congelar</button><button id="at-png">Guardar imagen</button><button id="at-json">Guardar datos</button></div><span class="small" id="at-estado"></span></div>
+ <div class="cuerpo"><input type="range" id="at-barra" min="0" max="0" value="0" style="width:100%" aria-label="Momento"><div id="at-titulo" class="small"></div></div>
+ <div class="grafica" id="at-mapa"></div><div class="nota small">Cada columna es un tramo del contexto, del principio (izquierda) al token actual (derecha). Más intenso, más atención. En automático la captura frena la generación un 10 % aproximadamente; las demás opciones, bastante más.</div></section>
+<div class="grid2"><section class="panel"><div class="panel-bar"><h2>A qué tokens mira más</h2></div><div class="tabla" id="at-top"></div></section>
+${caja("Dispersión de la atención (bits de entropía)", "at-ent", "", "Baja: mira a pocos tokens. Alta: reparte la atención.")}
+${caja("Entropía media a lo largo de la respuesta", "at-hist")}</div>`, false));
+
+/** Todo el monitor con una sola consulta al motor; lo que cuesta medir solo se pide si su bloque está abierto. */
+async function monitor() {
+  const at = $("mt-atencion").open, mt = $("mt-motor").open; let m = null, fallo = "";
+  if ($("mt-ahora").open || $("mt-equipo").open || mt || at) {
+    try { m = (await interior(at ? `mirar=1&mapas=1&capa=${$("at-capa").value}&cada=${$("at-cada").value}&desde=${ultimoT}` : mt ? "mirar=1" : "")).modelos[0]; if (!m) fallo = "No hay ningún modelo cargado."; }
+    catch (e) { fallo = e.message; }
+  }
+  $("mo-trozos-caja").hidden = !m; if (m && $("mt-ahora").open) pintarTrozos(m.kv, m.trozos);
+  if ($("mt-equipo").open) await equipo(m);
+  if (mt) motor(m, fallo);
+  if (at) atencion(m, fallo);
+}
 let ultimoReparto = null, repartoT = 0;
-async function equipo() {
+async function equipo(m) {
   const e = ultimoEstado; if (!e) return;
   const p = e.equipo || {}, r = p.ram || {}, [g0 = {}, g1 = {}] = p.gpus || [], h = e.historial;
-  pon("eq-cpu", num(p.cpu) ? `${fmt(p.cpu)} <small>%</small>` : "—", p.aviso || `${(p.nucleos || []).length} hilos · ${fmt(p.cpu_mhz)} MHz`);
-  pon("eq-ct", num(p.cpu_temp) ? `${fmt(p.cpu_temp)} <small>°C</small>` : "—", p.cpu_temp_fuente ? "leída de " + p.cpu_temp_fuente : "abre MSI Afterburner para verla");
+  const dos = !!g1.nombre; for (const id of ["eq-g1", "eq-vram1"]) $(id).parentElement.hidden = !dos;      // con una sola tarjeta no se enseña una segunda vacía
+  const v0 = num(g0.usada_mb) ? g0.usada_mb : ((e.telemetria || {}).gpu || {}).vram_used_mb, t0 = g0.total_mb || ((e.telemetria || {}).gpu || {}).vram_total_mb;
+  pon("eq-v0", num(v0) ? `${fmt(v0 / 1024, 1)} <small>de ${fmt(t0 / 1024, 1)} GiB</small>` : "—", num(v0) ? `${gb(t0 - v0)} libres` : "");
+  pon("eq-cpu", num(p.cpu) ? `${fmt(p.cpu)} <small>%${num(p.cpu_temp) ? ` · ${fmt(p.cpu_temp)} °C` : ""}</small>` : "—", p.aviso || `${(p.nucleos || []).length} hilos · ${fmt(p.cpu_mhz)} MHz`);
+  $("eq-cpu").title = p.cpu_temp_fuente ? "Temperatura leída de " + p.cpu_temp_fuente : "Abre MSI Afterburner para ver la temperatura";
   pon("eq-ram", num(r.pct) ? `${fmt(r.usada_mb / 1024, 1)} <small>de ${fmt(r.total_mb / 1024, 1)} GiB</small>` : "—", num(r.swap_usada_mb) ? `en disco: ${gb(r.swap_usada_mb)}` : "");
   for (const [g, id] of [[g0, "eq-g0"], [g1, "eq-g1"]])
-    pon(id, num(g.uso) ? `${fmt(g.uso)} <small>% · ${fmt(g.temp)} °C</small>` : "—", g.nombre ? `${g.nombre.replace("NVIDIA GeForce ", "")} · ${fmt(g.vatios)} de ${fmt(g.limite_w)} W · ventilador ${fmt(g.ventilador)} %` : "no hay");
+    pon(id, num(g.uso) ? `${fmt(g.uso)} <small>% · ${fmt(g.temp)} °C</small>` : "—", g.nombre ? `${g.nombre.replace("NVIDIA GeForce ", "")} · ${fmt(g.vatios)} de ${fmt(g.limite_w)} W${num(g.mhz) ? ` · ${fmt(g.mhz)} MHz` : ""} · ventilador ${fmt(g.ventilador)} %` : "no hay");
   pon("eq-pcie", num(g0.pcie_rx_mb) ? `${corto(g0.pcie_rx_mb)} <small>MB/s recibe</small>` : "—", g0.pcie ? `envía ${mbs(g0.pcie_tx_mb)} · Gen${g0.pcie[0]} x${g0.pcie[1]}` : "");
   pon("eq-disco", mbs(p.disco_lee), `lee · escribe ${mbs(p.disco_escribe)}`); pon("eq-red", mbs(p.red_baja), `baja · sube ${mbs(p.red_sube)}`);
   const s = (k, c, nombre, u, d) => ({ k, color: c, nombre, u, d });
-  lineas("eq-h1", h, [s("cpu", "--s1", "CPU", "%"), s("ram_pct", "--s2", "RAM", "%")], 100);
-  lineas("eq-h2", h, [s("cpu_temp", "--s1", "CPU", "°C"), s("temp", "--s2", "GPU 0", "°C"), s("gpu2_temp", "--s3", "GPU 1", "°C")], 100);
-  lineas("eq-h3", h, [s("power", "--s1", "GPU 0", "W"), s("vatios2", "--s2", "GPU 1", "W")]);
-  lineas("eq-h4", h, [s("gpu_util", "--s1", "GPU 0", "%"), s("gpu2_uso", "--s2", "GPU 1", "%")], 100);
+  lineas("eq-h1", h, [s("vram_pct", "--s1", "VRAM GPU 0", "%"), s("ram_pct", "--s2", "RAM", "%")], 100);
+  lineas("eq-h2", h, [s("temp", "--s1", "GPU 0", "°C"), s("cpu_temp", "--s2", "CPU", "°C"), s("gpu2_temp", "--s3", "GPU 1", "°C")], 100);
+  lineas("eq-h3", h, [s("power", "--s1", "GPU 0", "W"), s("vatios2", "--s3", "GPU 1", "W")]);
+  lineas("eq-h4", h, [s("gpu_util", "--s1", "GPU 0", "%"), s("cpu", "--s2", "CPU", "%"), s("gpu2_uso", "--s3", "GPU 1", "%")], 100);
   lineas("eq-h5", h, [s("disco_lee", "--s1", "Lee", "MB/s", 1), s("disco_escribe", "--s2", "Escribe", "MB/s", 1)]);
   lineas("eq-h6", h, [s("pcie_rx", "--s1", "Recibe", "MB/s"), s("pcie_tx", "--s2", "Envía", "MB/s")]);
   if (visible("eq-nucleos")) $("eq-nucleos").innerHTML = `<div class="nucleos">${(p.nucleos || []).map((v, i) => `<div title="Hilo ${i}: ${fmt(v)} %"><i style="height:${Math.max(v, 1)}%"></i><span>${i}</span></div>`).join("")}</div>`;
   try {
     if (Date.now() - repartoT > 5000) { repartoT = Date.now(); ultimoReparto = await lee("equipo/reparto"); }
-    const m = await interior().catch(() => null), rep = ultimoReparto || {}, v = rep.vram || {};
+    const rep = ultimoReparto || {}, v = rep.vram || {};
     pintarVram(g0, v[0] || [], m, e); zonas("eq-vram1", (v[1] || []).map(x => ({ nombre: x.nombre, mb: x.mb })), g1.total_mb);
     pintarRam(r, rep.ram || [], m);
     const gpu = n => Object.entries(v).map(([i, l]) => { const x = l.find(y => y.nombre === n); return x ? `GPU ${i}: ${gb(x.mb)}` : ""; }).filter(Boolean).join(" · ");
@@ -132,7 +178,7 @@ async function equipo() {
 // Lo que ocupa el modelo lo dice el servidor; el resto del proceso y los demás programas, Windows
 function pintarVram(g, procesos, m, e) {
   const nuestro = procesos.find(x => x.nombre === "Servidor XEIRON"), otros = procesos.filter(x => x !== nuestro).reduce((a, x) => a + x.mb, 0), partes = [];
-  const mod = m && m.modelos[0];
+  const mod = m;
   if (mod) {
     const pesos = mod.memoria.vram_mb, kv = mod.kv.reservado_mb, t = mod.memoria.torch_mb || {};
     partes.push({ nombre: "Pesos", mb: pesos }, { nombre: "KV-cache", mb: kv }, { nombre: "Grafos y cálculo", mb: t.trabajo }, { nombre: "Reserva de PyTorch", mb: t.cache });
@@ -144,7 +190,7 @@ function pintarVram(g, procesos, m, e) {
 }
 function pintarRam(r, procesos, m) {
   if (!r.total_mb) return zonas("eq-zram", [], 0);
-  const mios = procesos.filter(x => /XEIRON|Conector|Panel|Basalt|Hermes|OpenClaw|ComfyUI/.test(x.nombre)), otros = procesos.filter(x => !mios.includes(x)).reduce((a, x) => a + x.mb, 0), mod = m && m.modelos[0], partes = [];
+  const mios = procesos.filter(x => /XEIRON|Conector|Panel|Basalt|Hermes|OpenClaw|ComfyUI/.test(x.nombre)), otros = procesos.filter(x => !mios.includes(x)).reduce((a, x) => a + x.mb, 0), mod = m, partes = [];
   for (const x of mios.slice(0, 4)) {
     if (x.nombre === "Servidor XEIRON" && mod) {
       const enRam = mod.memoria.ram_mb, pre = mod.memoria.prefijo_ram_mb || 0;
@@ -156,7 +202,7 @@ function pintarRam(r, procesos, m) {
   zonas("eq-zram", partes, r.total_mb);
 }
 
-// ═══ Motor: secciones, KV-cache y trozos ═══
+// ═══ Monitor: el modelo por dentro (secciones, KV-cache y trozos) ═══
 let cacheInterior = { t: 0, v: null };
 async function interior(opciones = "") {
   if (ultimoEstado && !ultimoEstado.xeiron_ok) throw new Error("El servidor está apagado.");
@@ -164,32 +210,20 @@ async function interior(opciones = "") {
   const v = await lee("motor?" + opciones); cacheInterior = { t: Date.now(), v };
   return v;
 }
-vistaNueva("motor", "Motor", `
-<div id="mo-vacio" class="panel empty" hidden></div><div id="mo-cuerpo">
-<div class="cards">${ficha("Modelo", "mo-modelo")}${ficha("Pesos", "mo-pesos")}${ficha("KV-cache", "mo-kv")}${ficha("Contexto ocupado", "mo-ctx")}${ficha("Prefill", "mo-pre")}</div>
-<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Trozos del contexto</h2>${leyenda([["Reutilizado", "--s3"], ["Leído", "--s1"], ["Generado", "--s2"], ["Libre", "--surface2"]])}</div><div class="cuerpo"><div class="trozos" id="mo-trozos"></div><div class="small" id="mo-trozos-n" style="margin-top:8px"></div></div></section>
-<div class="grid2">${caja("Memoria por sección", "mo-zonas")}${caja("KV-cache por capa (MiB)", "mo-kvc", leyenda([["Ocupado", "--s1"], ["Reservado y libre", "--s4"]]))}
-${caja("Tiempo de cada trozo del prefill (ms)", "mo-tt", "", "El último trozo no se mide hasta que sale el primer token.")}${caja("Tiempo de cada capa en el prefill (ms)", "mo-tc", "", "Se mide con esta vista abierta mientras se lee un prompt.")}
-${caja("Pesos de cada capa (MiB)", "mo-pc", leyenda([["Atención", "--s1"], ["MLP", "--s2"], ["Normas", "--s3"]]))}${caja("Bits por peso de cada capa", "mo-bc")}</div>
-<section class="panel"><div class="panel-bar"><h2>Capas</h2></div><div class="tabla" id="mo-tabla"></div></section></div>`, motor);
-async function motor() {
-  let m; try { m = (await interior("mirar=1")).modelos[0]; if (!m) throw new Error("No hay ningún modelo cargado."); }
-  catch (e) { $("mo-vacio").hidden = false; $("mo-vacio").textContent = e.message; $("mo-cuerpo").hidden = true; return; }
-  $("mo-vacio").hidden = true; $("mo-cuerpo").hidden = false;
+function motor(m, fallo) {
+  $("mo-vacio").hidden = !!m; $("mo-cuerpo").hidden = !m;
+  if (!m) { $("mo-vacio").textContent = fallo; return; }
   const mem = m.memoria, kv = m.kv, t = m.trozos, capas = mem.capas, tm = m.tiempos_capa_ms || [];
-  pon("mo-modelo", `<span style="font-size:16px">${esc(m.model_id)}</span>`, `${capas.length} capas`);
-  pon("mo-pesos", gb(mem.vram_mb), mem.ram_mb ? `más ${gb(mem.ram_mb)} en RAM` : "todo en VRAM");
+  pon("mo-pesos", gb(mem.vram_mb), `${capas.length} capas · ` + (mem.ram_mb ? `más ${gb(mem.ram_mb)} en RAM` : "todo en VRAM"));
   const det = (((ultimoEstado && ultimoEstado.telemetria) || {}).models || []).find(x => x.model_id === m.model_id) || {}, formato = (kv.capas.find(c => c.tipo === "global") || {}).formato;
   pon("mo-kv", gb(kv.reservado_mb), [`${gb(kv.usado_mb)} con datos`, formato, det.chats && det.chats.count && `${det.chats.count} chats en RAM`].filter(Boolean).join(" · "));
-  pon("mo-ctx", `${fmt(kv.ctx ? 100 * kv.tokens / kv.ctx : 0, 1)} <small>%</small>`, `${fmt(kv.tokens)} de ${fmt(kv.ctx)} tokens`);
   const medidos = t.lista.filter(x => x.ms), nTok = medidos.reduce((a, x) => a + x.n, 0), nMs = medidos.reduce((a, x) => a + x.ms, 0);
   pon("mo-pre", nMs ? `${corto(1000 * nTok / nMs)} <small>tok/s</small>` : "—", t.lista.length ? `${t.lista.length} trozos de hasta ${fmt(t.tamano || t.lista[0].n)}` : "sin prompt todavía");
-  pintarTrozos(kv, t);
   zonas("mo-zonas", [...mem.grupos.map(g => ({ nombre: g.parte + (g.vram_mb ? "" : " (en RAM)"), mb: g.vram_mb })), { nombre: "KV-cache", mb: kv.reservado_mb, color: "var(--muted)" }].filter(x => x.mb), 0);
   const cap = x => ({ ...x, etiqueta: `Capa ${x.capa}${x.tipo ? " · " + x.tipo.replace("_attention", "").replace("full", "global").replace("sliding", "ventana").replace("linear", "lineal") : ""}` });
   porNombre("mo-kvc", kv.capas.map(cap), [{ nombre: "Ocupado", v: f => f.usado_mb, color: "--s1", d: 2 }, { nombre: "Libre", v: f => f.mb - f.usado_mb, color: "--s4", d: 2 }], "Sin KV-cache.", CAPAS);
   porNombre("mo-tt", medidos.map(x => ({ ...x, etiqueta: `Tokens ${fmt(x.desde)} a ${fmt(x.desde + x.n)}` })), [{ nombre: "ms", v: f => f.ms, color: "--s1" }], "Los prompts de un solo trozo no dan tiempos por trozo.", ["principio del prompt", "final"]);
-  porNombre("mo-tc", tm.map((v, i) => cap({ capa: i, tipo: (capas[i] || {}).tipo, v })), [{ nombre: "ms", v: f => f.v, color: "--s1", d: 2 }], "Manda un prompt con esta vista abierta.", CAPAS);
+  porNombre("mo-tc", tm.map((v, i) => cap({ capa: i, tipo: (capas[i] || {}).tipo, v })), [{ nombre: "ms", v: f => f.v, color: "--s1", d: 2 }], "Manda un prompt con este bloque abierto.", CAPAS);
   porNombre("mo-pc", capas.map(cap), [{ nombre: "Atención", v: f => f.atencion_mb, color: "--s1", d: 1 }, { nombre: "MLP", v: f => f.mlp_mb, color: "--s2", d: 1 }, { nombre: "Normas", v: f => f.normas_mb, color: "--s3", d: 2 }], "Sin datos.", CAPAS);
   porNombre("mo-bc", capas.map(cap), [{ nombre: "Bits", v: f => f.bits, color: "--s1", d: 2 }], "Sin datos.", CAPAS);
   $("mo-tabla").innerHTML = tabla(["Capa", "Tipo", "Bits", "Pesos", "KV formato", "KV reservado", "KV ocupado", "Prefill"], capas.map((c, i) => { const k = kv.capas[i] || {}; return `<tr><td>${c.capa}</td><td>${esc(k.tipo || c.tipo)}</td><td>${fmt(c.bits, 2)}</td><td>${fmt(c.mb, 1)} MiB</td><td>${esc(k.formato || "—")}</td><td>${fmt(k.mb, 1)} MiB</td><td>${k.capacidad ? fmt(100 * k.tokens / k.capacidad) + " %" : "fijo"}</td><td>${num(tm[i]) ? fmt(tm[i], 2) + " ms" : "—"}</td></tr>`; }), "Sin capas.");
@@ -203,25 +237,14 @@ function pintarTrozos(kv, t) {
     s += `<i class="${vivo ? "vivo" : ""}" title="Tokens ${fmt(a)} a ${fmt(b)}: ${fmt(r + l + g)} % ocupado" style="background:linear-gradient(90deg,var(--s3) ${r}%,var(--s1) ${r}% ${r + l}%,var(--s2) ${r + l}% ${r + l + g}%,var(--surface2) ${r + l + g}%)"></i>`;
   }
   $("mo-trozos").innerHTML = s;
-  $("mo-trozos-n").textContent = `Cada casilla son ${fmt(tam)} tokens. Prompt ${fmt(t.prompt)} (${fmt(t.reutilizados)} reutilizados) · generados ${fmt(t.generados)} · ${t.activa ? "en curso" : "última petición"}.`;
+  $("mo-trozos-n").textContent = `Cada casilla son ${fmt(tam)} tokens.` + (t.activa ? "" : ` Prompt ${fmt(t.prompt)} (${fmt(t.reutilizados)} reutilizados) · generados ${fmt(t.generados)} · última petición.`);
 }
 
-// ═══ Atención en vivo ═══
+// ═══ Monitor: atención en vivo ═══
 let recibidos = [], momentos = [], elegido = -1, congelada = false, ultimoT = 0;   // cada momento llega una sola vez
-vistaNueva("atencion", "Atención", `
-<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><div class="fila">
- <label class="small">Ver <select id="at-capa"><option value="">todas las capas</option></select></label>
- <label class="small">Capturar <select id="at-cada"><option value="0">automático</option><option value="1">cada token</option><option value="4">cada 4 tokens</option><option value="16">cada 16 tokens</option></select></label>
- <button id="at-parar">Congelar</button><button id="at-png">Guardar imagen</button><button id="at-json">Guardar datos</button></div><span class="small" id="at-estado"></span></div>
- <div class="cuerpo"><input type="range" id="at-barra" min="0" max="0" value="0" style="width:100%" aria-label="Momento"><div id="at-titulo" class="small"></div></div>
- <div class="grafica" id="at-mapa"></div><div class="nota small">Cada columna es un tramo del contexto, del principio (izquierda) al token actual (derecha). Más intenso, más atención. En automático la captura frena la generación un 10 % aproximadamente; las demás opciones, bastante más.</div></section>
-<div class="grid2"><section class="panel"><div class="panel-bar"><h2>A qué tokens mira más</h2></div><div class="tabla" id="at-top"></div></section>
-${caja("Dispersión de la atención (bits de entropía)", "at-ent", "", "Baja: mira a pocos tokens. Alta: reparte la atención.")}
-${caja("Entropía media a lo largo de la respuesta", "at-hist")}</div>`, atencion);
-async function atencion() {
-  let a;
-  try { const m = (await interior(`mirar=1&mapas=1&capa=${$("at-capa").value}&cada=${$("at-cada").value}&desde=${ultimoT}`)).modelos[0]; if (!m) throw new Error("No hay ningún modelo cargado."); a = m.atencion; }
-  catch (e) { $("at-estado").textContent = e.message; if (!momentos.length) $("at-mapa").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+function atencion(modelo, fallo) {
+  if (!modelo) { $("at-estado").textContent = fallo; if (!momentos.length) $("at-mapa").innerHTML = `<div class="empty">${esc(fallo)}</div>`; return; }
+  const a = modelo.atencion;
   if ($("at-capa").options.length !== a.capas.length + 1) $("at-capa").innerHTML = '<option value="">todas las capas</option>' + a.capas.map(i => `<option value="${i}">capa ${i}, por cabezas</option>`).join("");
   if (!a.activa) { $("at-estado").textContent = "apagada"; $("at-mapa").innerHTML = '<div class="empty">Para ver la atención, activa XEIRON_MONITOR_ATENCION en Ajustes y reinicia el servidor.</div>'; return; }
   const capa = $("at-capa").value === "" ? null : +$("at-capa").value, nuevos = a.momentos.filter(m => m.t > ultimoT);
@@ -233,7 +256,7 @@ async function atencion() {
 }
 function pintarMomento() {
   const m = momentos[elegido], b = $("at-barra"); b.max = Math.max(momentos.length - 1, 0); b.value = Math.max(elegido, 0);
-  if (!m) { $("at-mapa").innerHTML = '<div class="empty">Deja esta vista abierta y pide algo al modelo desde el chat.</div>'; return; }
+  if (!m) { $("at-mapa").innerHTML = '<div class="empty">Deja este bloque abierto y pide algo al modelo desde el chat.</div>'; return; }
   const tramo = j => [Math.ceil(j * (m.posicion + 1) / m.columnas), Math.ceil((j + 1) * (m.posicion + 1) / m.columnas) - 1];
   $("at-titulo").innerHTML = `Token ${fmt(m.token)} de la respuesta: <b>${esc(JSON.stringify(m.texto))}</b> · posición ${fmt(m.posicion)} · ${m.capa === null ? "media de las cabezas de cada capa" : "capa " + m.capa} · ${hora(m.t)}`;
   calor("at-mapa", m.mapa, { nombres: m.filas, eje: ["inicio", m.prompt <= m.posicion ? `respuesta desde el ${fmt(100 * m.prompt / (m.posicion + 1))} %` : "", "ahora"], gamma: 0.45,
@@ -243,8 +266,8 @@ function pintarMomento() {
   lineas("at-hist", momentos.map(x => ({ t: x.t, e: x.entropia.reduce((p, q) => p + q, 0) / x.entropia.length })), [{ k: "e", color: "--s1", nombre: "Entropía", u: "bits", d: 2 }]);
 }
 $("at-barra").oninput = ev => { elegido = +ev.target.value; congelada = true; $("at-parar").textContent = "Seguir en vivo"; pintarMomento(); };
-$("at-parar").onclick = () => { congelada = !congelada; $("at-parar").textContent = congelada ? "Seguir en vivo" : "Congelar"; if (!congelada) atencion(); };
-$("at-capa").onchange = () => { recibidos = momentos = []; congelada = false; $("at-parar").textContent = "Congelar"; atencion(); };
+$("at-parar").onclick = () => { congelada = !congelada; $("at-parar").textContent = congelada ? "Seguir en vivo" : "Congelar"; if (!congelada) monitor(); };
+$("at-capa").onchange = () => { recibidos = momentos = []; congelada = false; $("at-parar").textContent = "Congelar"; monitor(); };
 const bajar = (nombre, blob) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nombre; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
 $("at-json").onclick = () => momentos[elegido] && bajar(`atencion_token${momentos[elegido].token}.json`, new Blob([JSON.stringify(momentos[elegido])], { type: "application/json" }));
 $("at-png").onclick = () => { const c = $("at-mapa").querySelector("canvas"); if (c) c.toBlob(b => bajar(`atencion_token${momentos[elegido].token}.png`, b)); };
@@ -255,25 +278,37 @@ vistaNueva("estadisticas", "Estadísticas", `
 <div class="fila" style="margin-bottom:12px"><label class="small">Periodo <select id="es-dias"><option value="1">Último día</option><option value="7">7 días</option><option value="30" selected>30 días</option><option value="0">Todo</option></select></label>
  <label class="small">Modelo <select id="es-modelo"><option value="">todos</option></select></label><label class="small">Precio kWh <input type="number" id="es-kwh" step="0.01" min="0" style="width:80px"> €</label>
  <span class="small" style="margin-left:auto">CSV:</span><button data-csv="peticiones">Peticiones</button><button data-csv="usos">Usos</button><button data-csv="equipo">Equipo</button></div>
-<div class="cards">${ficha("Peticiones", "es-n")}${ficha("Tokens generados", "es-g")}${ficha("Tokens de entrada", "es-p")}${ficha("Reutilizado de la caché", "es-r")}${ficha("Lectura ahorrada", "es-a")}${ficha("Tiempo de trabajo", "es-h")}${ficha("Velocidad", "es-v")}${ficha("Primer token", "es-t")}${ficha("Electricidad de las GPU", "es-w")}</div>
+${bloque("es-totales", "Totales y día a día", "", `<div class="cards">${ficha("Peticiones", "es-n")}${ficha("Tokens generados", "es-g")}${ficha("Tokens de entrada", "es-p")}${ficha("Reutilizado de la caché", "es-r")}${ficha("Lectura ahorrada", "es-a")}${ficha("Tiempo de trabajo", "es-h")}${ficha("Velocidad", "es-v")}${ficha("Primer token", "es-t")}${ficha("Electricidad de las GPU", "es-w")}</div>
 <div class="grid2">${caja("Tokens de entrada por día", "es-d1", leyenda([["Leídos", "--s1"], ["Reutilizados", "--s3"]]))}${caja("Tokens generados por día", "es-d2")}${caja("Peticiones por día", "es-d3")}${caja("Horas de trabajo por día", "es-d4")}</div>
-<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Matriz de dispersión</h2><div class="fila"><span id="es-ley"></span><label class="small">Datos <select id="es-dis"><option value="p">peticiones</option><option value="e">equipo en vivo</option></select></label></div></div><div class="grafica" id="es-matriz"></div><div class="nota small">Cada punto es una petición o una lectura; el punto grande con borde es el último. En la diagonal, cómo se reparte cada medida.</div></section>
+<section class="panel"><div class="panel-bar"><h2>Modelos</h2><span class="small">velocidades: mediana</span></div><div class="tabla" id="es-modelos"></div></section>`)}
+${bloque("es-peticiones", "Petición a petición", "desde que arrancó el servidor; no depende del periodo", `
+ <div class="grid2">
+  <section class="panel"><div class="panel-bar"><h2>Velocidad de prefill (tokens/s)</h2></div><div class="grafica" id="b-prefill"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Velocidad de generación (tokens/s)</h2></div><div class="grafica" id="b-decode"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Tiempo hasta el primer token (s)</h2></div><div class="grafica" id="b-ttft"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Tokens del prompt</h2><div class="leyenda"><span><i style="background:var(--s1)"></i>Reutilizados</span><span><i style="background:var(--s2)"></i>Procesados</span></div></div><div class="grafica" id="b-prompt"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>Tokens generados</h2></div><div class="grafica" id="b-gen"></div></section>
+  <section class="panel"><div class="panel-bar"><h2>VRAM pico al generar (GiB)</h2></div><div class="grafica" id="b-vram"></div></section>
+ </div>
+ <section class="panel"><div class="panel-bar"><h2>Peticiones</h2><span class="small">las más recientes primero</span><span style="margin-left:auto;display:flex;gap:8px;align-items:center;font-size:12px"><input type="text" id="pe-buscar" placeholder="Buscar modelo o fin" aria-label="Buscar modelo o fin"><select id="pe-fin"><option value="">Todas</option><option value="mal">Terminadas con fallo o cortadas</option></select></span></div><div class="tabla" id="sesiones"></div></section>`)}
+${bloque("es-reparto", "Cómo se reparte", "a qué horas, a qué velocidad y cómo acaban", `<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Matriz de dispersión</h2><div class="fila"><span id="es-ley"></span><label class="small">Datos <select id="es-dis"><option value="p">peticiones</option><option value="e">equipo en vivo</option></select></label></div></div><div class="grafica" id="es-matriz"></div><div class="nota small">Cada punto es una petición o una lectura; el punto grande con borde es el último. En la diagonal, cómo se reparte cada medida.</div></section>
 <div class="grid2">${caja("Cuándo se usa (peticiones por hora)", "es-calor")}${caja("Velocidad de generación (peticiones por tramo de tok/s)", "es-hv")}${caja("Primer token (peticiones por tramo de segundos)", "es-ht")}
-<section class="panel"><div class="panel-bar"><h2>Cómo acaban las peticiones</h2></div><div class="tabla" id="es-fin"></div></section></div>
-<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Modelos</h2><span class="small">velocidades: mediana</span></div><div class="tabla" id="es-modelos"></div></section>
-<h2 class="seccion">Trabajo de los agentes</h2>
+<section class="panel"><div class="panel-bar"><h2>Cómo acaban las peticiones</h2></div><div class="tabla" id="es-fin"></div></section></div>`)}
+${bloque("es-agentes", "Trabajo de los agentes", "encargos, herramientas y órdenes", `
 <div class="grid2">${caja("Pasos por encargo", "es-ap")}${caja("Tokens por encargo", "es-at", leyenda([["Entrada", "--s1"], ["Salida", "--s2"]]))}
 <section class="panel"><div class="panel-bar"><h2>Herramientas del agente</h2><span class="small" id="es-ae"></span></div><div class="tabla" id="es-ah"></div></section>
-<section class="panel"><div class="panel-bar"><h2>Herramientas MCP y órdenes del panel</h2></div><div class="tabla" id="es-acciones"></div></section></div>
-<h2 class="seccion">Equipo a lo largo del periodo <span class="small" id="es-eq-n"></span></h2>
-<div class="grid2">${caja("Temperaturas máximas (°C)", "es-e1", leyenda([["CPU", "--s1"], ["GPU 0", "--s2"], ["GPU 1", "--s3"]]))}${caja("Consumo de las GPU (W)", "es-e2", leyenda([["GPU 0", "--s1"], ["GPU 1", "--s2"]]))}${caja("Uso (%)", "es-e3", leyenda([["CPU", "--s1"], ["GPU 0", "--s2"], ["GPU 1", "--s3"]]))}${caja("Memoria (GiB)", "es-e4", leyenda([["RAM", "--s1"], ["VRAM GPU 0", "--s2"], ["VRAM GPU 1", "--s3"]]))}</div>`, estadisticas);
+<section class="panel"><div class="panel-bar"><h2>Herramientas MCP y órdenes del panel</h2></div><div class="tabla" id="es-acciones"></div></section></div>`)}
+${bloque("es-equipo", "Equipo a lo largo del periodo", '<span id="es-eq-n"></span>', `
+<div class="grid2">${caja("Temperaturas máximas (°C)", "es-e1", leyenda([["CPU", "--s1"], ["GPU 0", "--s2"], ["GPU 1", "--s3"]]))}${caja("Consumo de las GPU (W)", "es-e2", leyenda([["GPU 0", "--s1"], ["GPU 1", "--s2"]]))}${caja("Uso (%)", "es-e3", leyenda([["CPU", "--s1"], ["GPU 0", "--s2"], ["GPU 1", "--s3"]]))}${caja("Memoria (GiB)", "es-e4", leyenda([["RAM", "--s1"], ["VRAM GPU 0", "--s2"], ["VRAM GPU 1", "--s3"]]))}</div>`)}`, async ya => { await peticiones(); if (!ya || !datosEs || Date.now() - esT > 15000) await estadisticas(); });
+$("pe-buscar").oninput = $("pe-fin").onchange = peticiones;
 $("es-kwh").value = localStorage.getItem("xeiron.kwh") || "0.20";
-let datosEs = null;
+let datosEs = null, esT = 0;      // las peticiones van al día; el resto, que cuesta más, cada 15 s
 const cambio = (a, b) => a > 0 && b > 0 ? ` · ${b >= a ? "+" : "−"}${fmt(Math.abs(100 * (b - a) / a))} % que antes` : "";
 async function estadisticas() {
+  esT = Date.now();
   await seguro(async () => {
     const dias = $("es-dias").value, d = datosEs = await lee(`estadisticas?dias=${dias}&modelo=${encodeURIComponent($("es-modelo").value)}`), t = d.total, a = d.anterior || {}, v = d.velocidad;
-    const sel = $("es-modelo").value; $("es-modelo").innerHTML = '<option value="">todos</option>' + d.modelos_vistos.map(m => `<option ${m === sel ? "selected" : ""}>${esc(m)}</option>`).join("");
+    const sel = $("es-modelo").value; $("es-modelo").innerHTML = '<option value="">todos</option>' + d.modelos_vistos.map(m => `<option value="${esc(m)}" ${m === sel ? "selected" : ""}>${esc(m + marcaTexto(m))}</option>`).join("");
     pon("es-n", fmt(t.peticiones), "servidas" + cambio(a.peticiones, t.peticiones)); pon("es-g", corto(t.generados), (t.peticiones ? `${fmt(t.generados / t.peticiones)} por petición` : "") + cambio(a.generados, t.generados));
     pon("es-p", corto(t.prompt), (t.peticiones ? `${corto(Math.round(t.prompt / t.peticiones))} por petición` : "") + cambio(a.prompt, t.prompt)); pon("es-r", `${fmt(t.prompt ? 100 * t.reutilizados / t.prompt : 0)} <small>%</small>`, corto(t.reutilizados) + " tokens sin releer");
     pon("es-a", dura(t.ahorro_s), "estimado, por la caché de prefijo"); pon("es-h", dura(t.horas * 3600), "leyendo y generando" + cambio(a.horas, t.horas));
@@ -287,7 +322,7 @@ async function estadisticas() {
     const hist = (id, l, u, dec) => barras(id, l.map(x => ({ ...x, etiqueta: `De ${fmt(x.desde, dec)} a ${fmt(x.hasta, dec)} ${u}` })), una("Peticiones", "n"), TRAMOS(l).map(x => `${x} ${u}`));
     hist("es-hv", d.histogramas.tok_s, "tok/s", 0); hist("es-ht", d.histogramas.ttft_s, "s", 1);
     $("es-fin").innerHTML = tabla(["Final", "Peticiones", "Parte"], d.finales.map(f => `<tr><td><span class="tag ${f.fin === "stop" ? "on" : f.fin === "error" ? "err" : "av"}">${esc(FIN[f.fin] || f.fin)}</span></td><td>${fmt(f.n)}</td><td style="min-width:150px"><div class="bar"><i style="width:${100 * f.n / t.peticiones}%"></i></div><span class="small">${fmt(100 * f.n / t.peticiones, 1)} %</span></td></tr>`), "Sin peticiones en este periodo.");
-    $("es-modelos").innerHTML = tabla(["Modelo", "Peticiones", "Entrada", "Reutilizado", "Generados", "Tiempo", "Generación", "Lectura", "Primer token"], d.modelos.map(m => `<tr><td class="mono">${esc(m.modelo)}</td><td>${fmt(m.peticiones)}</td><td>${corto(m.prompt)}</td><td>${fmt(m.prompt ? 100 * m.reutilizados / m.prompt : 0)} %</td><td>${corto(m.generados)}</td><td>${dura(m.horas * 3600)}</td><td>${fmt(m.tok_s, 1)} tok/s</td><td>${num(m.prefill_tok_s) ? fmt(m.prefill_tok_s) + " tok/s" : "—"}</td><td>${fmt(m.ttft_ms / 1000, 2)} s</td></tr>`), "Sin peticiones en este periodo.");
+    $("es-modelos").innerHTML = tabla(["Modelo", "Peticiones", "Entrada", "Reutilizado", "Generados", "Tiempo", "Generación", "Lectura", "Primer token"], d.modelos.map(m => `<tr><td><span class="mono">${esc(m.modelo)}</span> ${marca(m.modelo)}</td><td>${fmt(m.peticiones)}</td><td>${corto(m.prompt)}</td><td>${fmt(m.prompt ? 100 * m.reutilizados / m.prompt : 0)} %</td><td>${corto(m.generados)}</td><td>${dura(m.horas * 3600)}</td><td>${fmt(m.tok_s, 1)} tok/s</td><td>${num(m.prefill_tok_s) ? fmt(m.prefill_tok_s) + " tok/s" : "—"}</td><td>${fmt(m.ttft_ms / 1000, 2)} s</td></tr>`), "Sin peticiones en este periodo.");
     $("es-acciones").innerHTML = tabla(["Qué", "Desde", "Veces", "Fallos", "Tiempo medio", "Último uso"], d.usos.map(u => `<tr><td class="mono">${esc(u.accion)}</td><td>${esc(u.origen)}</td><td>${fmt(u.veces)}</td><td>${u.errores ? `<span class="tag err">${fmt(u.errores)}</span>` : "0"}</td><td>${u.ms_medio ? dura(u.ms_medio / 1000) : "—"}</td><td>${new Date(u.ultima * 1000).toLocaleString()}</td></tr>`), "Nada registrado en este periodo.");
     const e = d.equipo.map(x => ({ ...x, ram: x.ram_mb / 1024, v0: x.vram_mb / 1024, v1: x.vram2_mb / 1024 })), s = (k, c, nombre, u, dec) => ({ k, color: c, nombre, u, d: dec });
     $("es-eq-n").textContent = d.lecturas ? `${fmt(d.lecturas)} minutos medidos` : "se guarda una lectura por minuto con el panel abierto";
@@ -306,7 +341,7 @@ function pintarMatriz() {
   }
   if (!datosEs) return;
   const orden = datosEs.modelos.map(m => m.modelo);
-  $("es-ley").innerHTML = leyenda(orden.slice(0, 5).map((m, i) => [esc(m), COLORES[i]]).concat(orden.length > 5 ? [["otros", COLORES[5]]] : []));
+  $("es-ley").innerHTML = leyenda(orden.slice(0, 5).map((m, i) => [esc(m + marcaTexto(m)), COLORES[i]]).concat(orden.length > 5 ? [["otros", COLORES[5]]] : []));
   dispersion("es-matriz", datosEs.puntos.filter(p => p.tok_s > 0), [{ nombre: "Entrada (tokens)", v: p => p.prompt }, { nombre: "Generados", v: p => p.generados }, { nombre: "Generación (tok/s)", v: p => p.tok_s, d: 1 }, { nombre: "Primer token (s)", v: p => p.ttft_ms / 1000, d: 2 }, { nombre: "Total (s)", v: p => p.total_s, d: 1 }], p => orden.indexOf(p.modelo));
 }
 $("es-dis").onchange = pintarMatriz; $("es-dias").onchange = $("es-modelo").onchange = estadisticas;
@@ -328,7 +363,7 @@ async function orquestadores() {
     $("or-lista").innerHTML = d.orquestadores.map(o => `<section class="panel"><div class="panel-bar"><h2>${esc(o.nombre)} <span class="small">${esc(o.version || "")}</span></h2>${o.instalado ? si(o.pasarela === "en marcha", "en marcha", "parado") : '<span class="tag">no instalado</span>'}</div>` + (!o.instalado ? '<div class="cuerpo small">Cuando lo instales aparecerá aquí.</div>' : `<div class="cuerpo col">
       <div class="fila">${si(o.modelo_local, "usa el modelo local", "sin el modelo local")}${si(o.mcp, "herramientas XEIRON", "sin herramientas XEIRON")}</div>
       ${o.sesiones && o.sesiones[0] ? `<div class="small">${fmt(o.sesiones[0].n)} sesiones · ${fmt(o.sesiones[0].mensajes)} mensajes · ${fmt(o.agentes_activos)} agentes trabajando</div>` : ""}
-      ${(o.uso || []).length ? tabla(["Modelo", "Llamadas", "Entrada", "Salida"], o.uso.map(u => `<tr><td class="mono">${esc(u.modelo)}</td><td>${fmt(u.llamadas)}</td><td>${corto(u.entrada)}</td><td>${corto(u.salida)}</td></tr>`), "") : ""}
+      ${(o.uso || []).length ? tabla(["Modelo", "Llamadas", "Entrada", "Salida"], o.uso.map(u => `<tr><td><span class="mono">${esc(u.modelo)}</span> ${marca(u.modelo)}</td><td>${fmt(u.llamadas)}</td><td>${corto(u.entrada)}</td><td>${corto(u.salida)}</td></tr>`), "") : ""}
       ${(o.tareas || []).length ? tabla(["Tarea", "Estado", "Agente"], o.tareas.map(t => `<tr><td class="largo">${esc(t.titulo)}</td><td>${esc(t.estado)}</td><td>${esc(t.agente || "—")}</td></tr>`), "") : ""}
       <div class="fila"><label class="small"><input type="checkbox" data-pd="${o.id}"> Usarlo por defecto</label><button data-conectar="${o.id}">Conectar a XEIRON</button></div></div>`) + "</section>").join("");
     $("or-trabajos").innerHTML = d.trabajos.length ? tabla(["Empezó", "Con", "Estado", "Tarea", ""], d.trabajos.map(t => `<tr data-o="${esc(t.id)}" style="cursor:pointer"><td>${hora(t.inicio)}</td><td>${esc(t.orquestador)}</td><td><span class="tag ${t.estado === "terminado" ? "on" : t.estado.startsWith("error") ? "err" : "av"}">${esc(t.estado)}</span></td><td class="largo">${esc(t.tarea)}</td><td>${t.fin ? dura(t.fin - t.inicio) : `<button data-cancela="${esc(t.id)}">Cancelar</button>`}</td></tr>`), "") : "";
@@ -344,7 +379,7 @@ $("v-orquestadores").onclick = ev => {
   if (b.dataset.cancela) return seguro(async () => { await escribe("orquestadores/cancelar", { id: b.dataset.cancela }); await orquestadores(); }, b);
   const m = modeloActual(), pd = document.querySelector(`[data-pd=${b.dataset.conectar}]`).checked;
   if (!m.modelo) return aviso("Carga antes un modelo: se conecta con el que esté cargado.");
-  if (!confirm(`Se añadirá ${m.modelo} y las herramientas XEIRON a la configuración de ${b.dataset.conectar}${pd ? ", y será su modelo por defecto" : ""}. Se guarda una copia antes. ¿Seguir?`)) return;
+  if (!confirm(`Se añadirá ${m.modelo}${marcaTexto(m.modelo)} y las herramientas XEIRON a la configuración de ${b.dataset.conectar}${pd ? ", y será su modelo por defecto" : ""}. Se guarda una copia antes. ¿Seguir?`)) return;
   seguro(async () => { const r = await escribe("orquestadores/conectar", { cual: b.dataset.conectar, por_defecto: pd, ...m }); await orquestadores(); aviso(r.detalle + (r.copia ? " Copia: " + r.copia : "")); }, b);
 };
 $("or-enviar").onclick = ev => seguro(async () => { encargoVisto = (await escribe("orquestadores/encargar", { cual: $("or-cual").value, tarea: $("or-tarea").value, carpeta: $("or-carpeta").value, modelo: modeloActual().modelo })).id; $("or-tarea").value = ""; await orquestadores(); }, ev.target);
@@ -368,6 +403,9 @@ async function imagenes() {
 $("im-ir").onclick = ev => seguro(async () => { imagenId = (await escribe("imagen/generar", { flujo: $("im-flujo").value, prompt: $("im-prompt").value, negativo: $("im-neg").value, ancho: $("im-an").value, alto: $("im-al").value, pasos: $("im-pa").value, semilla: $("im-se").value })).id; await imagenes(); }, ev.target);
 
 window.PANEL.ordenar();
-Object.assign(RITMO, { equipo: 1, motor: 1, atencion: 1, estadisticas: 8, orquestadores: 3 });
-abrir(pedidaAlAbrir in CARGADORES ? pedidaAlAbrir : "inicio");
+recordar("monitor", monitor); recordar("estadisticas", () => { peticiones(); estadisticas(); });
+CARGADORES.monitor = async ya => { if (!ya) await refrescar(); await monitor(); };
+Object.assign(RITMO, { monitor: 1, estadisticas: 2, orquestadores: 3 });
+abrir(pedidaAlAbrir in CARGADORES || pedidaAlAbrir in ANTES ? pedidaAlAbrir : "inicio");
+window.PANEL.completo = true;
 })();

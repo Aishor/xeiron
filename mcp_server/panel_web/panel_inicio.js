@@ -17,7 +17,7 @@ vistaNueva("inicio", "Inicio", `
 <section class="portada panel" id="in-portada">
  <div class="portada-marca" aria-hidden="true"></div>
  <div class="portada-estado" role="status"><span class="dot"></span><span id="in-estado">Conectando…</span></div>
- <h1 id="in-titulo">XEIRON</h1><p id="in-sub"></p>
+ <h1 id="in-titulo">XEIRON</h1><div id="in-firma"></div><p id="in-sub"></p>
  <div class="progreso" id="in-progreso" hidden><i></i></div>
  <div class="fila" id="in-acciones"></div>
  <form id="in-pregunta" hidden><textarea id="in-texto" rows="1" placeholder="Pregunta algo al modelo…" aria-label="Pregunta algo al modelo…"></textarea><button class="pri">Preguntar</button></form>
@@ -28,6 +28,7 @@ vistaNueva("inicio", "Inicio", `
  <div class="card"><div class="label">Velocidad de respuesta</div><div class="value" id="in-toks" data-notr>—</div><div class="small">media de las 10 últimas</div></div>
  <div class="card"><div class="label">Peticiones desde el arranque</div><div class="value" id="in-pet" data-notr>—</div><div class="small" id="in-cola"></div></div>
 </div>
+<div class="fila" style="justify-content:flex-end;margin:-4px 0 0"><button data-ir="monitor">Ver todo en el Monitor</button></div>
 <h2 class="seccion">Qué puedes hacer</h2>
 <div class="accesos">${[["chat", "Chatear", "Preguntas, código e imágenes"], ["agentes", "Encargar un trabajo", "El agente lee, edita y prueba en una carpeta"],
   ["tareas", "Trabajar con ficheros", "Resumir, extraer o comparar"], ["imagenes", "Generar imágenes", "Con ComfyUI abierto"],
@@ -122,7 +123,6 @@ refrescar = async () => {
   if (arranque.en_curso || (ultimoEstado && !ultimoEstado.xeiron_ok)) { try { arranque = await lee("servidor"); } catch { /* sin panel: ya se avisa arriba */ } }
   pintarEstado();
 };
-CARGADORES.resumen = refrescar;
 $("caido-encender").onclick = ev => seguro(encender, ev.target);
 document.body.appendChild(el(`<dialog id="apagar" aria-labelledby="apagar-t"><h2 id="apagar-t">Apagar</h2>
  <p>Cerrar la ventana no apaga nada: el modelo sigue disponible para otros programas.</p>
@@ -141,7 +141,7 @@ $("apagar-todo").onclick = ev => seguro(async () => {
 $("v-ajustes").prepend(el(`<section class="panel" style="margin-bottom:12px"><div class="panel-bar"><h2>Al abrir XEIRON</h2><span class="small" id="cfg-nota"></span></div><div class="cuerpo col">
  <label><input type="checkbox" id="cfg-encender"> Encender el modelo al abrir XEIRON con su acceso directo</label>
  <label><input type="checkbox" id="cfg-activar"> Abrir también el panel al arrancar el servidor a mano</label>
- <label><input type="checkbox" id="cfg-navegador"> En ese caso, mostrarlo en el navegador</label>
+ <label><input type="checkbox" id="cfg-navegador"> En ese caso, mostrar su ventana</label>
  <div class="fila"><button id="cfg-acceso">Crear acceso directo en el escritorio</button></div></div></section>`));
 async function configuracion(cambios) {
   const c = await api("/api/config", cambios);

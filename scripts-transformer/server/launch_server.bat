@@ -27,7 +27,7 @@ REM -- Red: solo local por defecto. Para exponerlo en la red: XEIRON_HOST=0.0.0.
 if not defined XEIRON_HOST set "XEIRON_HOST=127.0.0.1"
 if not defined XEIRON_PORT set "XEIRON_PORT=8080"
 
-REM -- Modelo que se carga al arrancar (ids en GET /v1/models). Vacio = no cargar nada hasta la primera peticion --
+REM -- Modelo que se carga al arrancar (ids en GET /v1/models). ninguno = no cargar nada hasta que se pida --
 REM    Qwen3.8-27B-A3-G16 : produccion (MTP en 4b dentro del fichero)     qwen3.8-27b-vbr2p5-2b : mas pequeno y rapido
 if not defined XEIRON_AUTO_LOAD set "XEIRON_AUTO_LOAD=Qwen3.8-27B-A3-G16"
 

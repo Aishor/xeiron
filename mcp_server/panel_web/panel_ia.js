@@ -25,6 +25,7 @@ textarea{width:100%;resize:vertical}input[type=text]{min-width:220px}input[type=
 .chat{display:grid;grid-template-columns:230px minmax(0,1fr);gap:12px}
 .chat aside [data-x]{width:auto;flex:none}.chat aside [data-c]{flex:1;min-width:0}
 .chat aside{max-height:72vh;overflow:auto}.chat aside button{display:block;width:100%;text-align:left;margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cola .txt{flex:1;white-space:pre-wrap;word-wrap:break-word}
 .hilo{height:56vh;overflow:auto;padding:14px 16px}
 .msg{margin:0 0 14px}.msg .quien{font-size:11px;color:var(--muted);text-transform:uppercase}
 .msg .txt{white-space:pre-wrap;word-wrap:break-word}.msg.user .txt{background:var(--surface2);border-radius:10px;padding:8px 12px;display:inline-block}
@@ -50,7 +51,7 @@ function vistaNueva(id, titulo, html, cargador, primero) {
 }
 
 // ═══ Chat ═══
-let chat = { id: null, messages: [] }, imagenes = [], documentos = [], corte = null;
+let chat = { id: null, messages: [] }, imagenes = [], documentos = [], corte = null, cola = [];
 vistaNueva("chat", "Chat", `
 <div class="chat">
  <aside class="panel cuerpo"><button id="ch-nuevo">＋ Chat nuevo</button><div id="ch-lista"></div></aside>
@@ -59,12 +60,13 @@ vistaNueva("chat", "Chat", `
     <label class="small">Pensar antes de responder <select id="ch-razonar"><option value="">Según el modelo</option><option value="si">Sí</option><option value="no">No</option></select></label>
     <label class="small">Temperatura <input type="number" id="ch-temp" placeholder="auto" title="Vacío: la que tenga el modelo en su ficha, o 0,7" min="0" max="2" step="0.1"></label>
     <label class="small">Máx. tokens <input type="number" id="ch-max" placeholder="auto" title="Vacío: la que tenga el modelo en su ficha, o 2048" min="1" max="262144"></label>
-    <select id="ch-plantilla" aria-label="Plantillas"></select><button id="ch-exportar">Exportar</button>
-  </div><span class="small" id="ch-estado"></span></div>
+    <select id="ch-plantilla" aria-label="Plantillas"></select><button id="ch-exportar">Exportar</button><button id="ch-compactar">Compactar</button>
+  </div><span class="fila"><span id="ch-firma"></span><span class="small" id="ch-estado"></span></span></div>
   <div class="hilo" id="ch-hilo"></div>
   <div class="cuerpo col" id="ch-pie">
    <details><summary class="small">Instrucciones de sistema</summary><textarea id="ch-sistema" rows="2" placeholder="Opcional"></textarea></details>
    <textarea id="ch-texto" rows="3" placeholder="Escribe o arrastra aquí imágenes y ficheros de texto. Intro envía, Mayús+Intro salta de línea."></textarea>
+   <div id="ch-cola" class="cola"></div>
    <div class="fila"><input type="file" id="ch-ficheros" multiple><span class="small" id="ch-adj"></span>
      <button id="ch-parar" hidden>Parar</button><button id="ch-enviar">Enviar</button></div>
   </div>
@@ -127,17 +129,17 @@ async function listaChats() {
   $("ch-lista").innerHTML = l.map(c => `<div class="fila" style="flex-wrap:nowrap"><button data-c="${esc(c.id)}" title="${esc(c.titulo)}">${esc(c.titulo)}</button><button data-x="${esc(c.id)}" title="Borrar" style="width:auto">×</button></div>`).join("") || '<div class="small">Sin conversaciones.</div>';
 }
 async function abrirChat(id) {
-  const d = await lee("chat?id=" + encodeURIComponent(id)); chat = { id, messages: d.messages }; pintarHilo();
+  const d = await lee("chat?id=" + encodeURIComponent(id)); chat = { id, messages: d.messages }; $("ch-sistema").value = d.sistema || ""; vaciarCola(); pintarHilo();
 }
 $("ch-lista").onclick = ev => seguro(async () => {
   const b = ev.target.closest("button"); if (!b || corte) return;
   if (b.dataset.c) return abrirChat(b.dataset.c);
   if (!confirm("¿Borrar esta conversación? No se puede deshacer.")) return;
   await escribe("chat/borrar", { id: b.dataset.x });
-  if (chat.id === b.dataset.x) chat = { id: null, messages: [] };
+  if (chat.id === b.dataset.x) { chat = { id: null, messages: [] }; $("ch-sistema").value = ""; vaciarCola(); }
   pintarHilo(); await listaChats();
 });
-$("ch-nuevo").onclick = () => { if (corte) return; chat = { id: null, messages: [] }; pintarHilo(); };
+$("ch-nuevo").onclick = () => { if (corte) return; chat = { id: null, messages: [] }; $("ch-sistema").value = ""; vaciarCola(); pintarHilo(); };
 
 const verAdjuntos = () => { $("ch-adj").textContent = [...imagenes, ...documentos].map(i => i.nombre).join(", "); };
 function adjuntar(ficheros) {
@@ -159,9 +161,19 @@ $("ch-texto").onkeydown = ev => { if (ev.key === "Enter" && !ev.shiftKey) { ev.p
 $("ch-enviar").onclick = () => enviar();
 $("ch-parar").onclick = () => corte && corte.abort();
 
+function pintarCola() {
+  const c = $("ch-cola");
+  c.innerHTML = cola.length ? `<div class="small">${IDIOMA.T("En cola")}</div>` + cola.map((t, i) => `<div class="fila"><span class="txt">${esc(t)}</span><button data-q="${i}">${IDIOMA.T("Quitar")}</button></div>`).join("") : "";
+}
+function vaciarCola() { cola = []; pintarCola(); }
+$("ch-cola").onclick = ev => { const b = ev.target.closest("button[data-q]"); if (!b) return; cola.splice(+b.dataset.q, 1); pintarCola(); };
 async function enviar() {
   let texto = $("ch-texto").value.trim();
-  if (corte || (!texto && !imagenes.length && !documentos.length)) return;
+  if (!texto && !imagenes.length && !documentos.length) return;
+  if (corte) {
+    if (imagenes.length || documentos.length) return aviso("Con adjuntos no se puede encolar: espera a que termine la respuesta.");
+    cola.push(texto); $("ch-texto").value = ""; pintarCola(); return;
+  }
   if (!modeloCargado()) return aviso("No hay ningún modelo cargado: ve a Modelos y carga uno.");
   texto = documentos.map(d => `Fichero ${d.nombre}:\n\`\`\`\n${d.texto}\n\`\`\`\n\n`).join("") + texto;
   const contenido = imagenes.length ? [{ type: "text", text: texto }, ...imagenes.map(i => ({ type: "image_url", image_url: { url: i.url } }))] : texto;
@@ -179,8 +191,8 @@ async function responder() {
   const resp = { role: "assistant", content: "" }; let salida = "", aparte = "", usados = 0, motivo = "";
   const separar = () => aparte ? [aparte.trim(), salida.trim()] : partir(salida, pensar);     // Cascade-3 manda el razonamiento aparte
   const nodo = burbuja(resp), h = $("ch-hilo"); h.appendChild(nodo);
-  corte = new AbortController(); $("ch-parar").hidden = false; $("ch-enviar").disabled = true;
-  const t0 = performance.now(); let primero = 0, pintado = 0;
+  corte = new AbortController(); $("ch-parar").hidden = false; $("ch-enviar").disabled = false;
+  const t0 = performance.now(); let primero = 0, pintado = 0, error = false;
   try {
     const r = await fetch("/api/ia/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: corte.signal,
       body: JSON.stringify({ model: modelo, messages, razonar: pensar, temperature: $("ch-temp").value === "" ? null : +$("ch-temp").value, max_tokens: +$("ch-max").value || null }) });
@@ -207,13 +219,16 @@ async function responder() {
         h.scrollTop = h.scrollHeight;
       }
     }
-  } catch (e) { if (e.name !== "AbortError") aviso(e.message); }
+  } catch (e) { if (e.name !== "AbortError") { error = true; aviso(e.message); } }
+  const abortado = corte.signal.aborted;
   [resp.pensado, resp.content] = separar();
   const seg = (performance.now() - (primero || t0)) / 1000;
   resp.info = [primero && `primer token ${fmt((primero - t0) / 1000, 2)} s`, usados && seg > 0 && `${fmt(usados / seg, 1)} tok/s`, motivo === "length" && "cortado por máx. tokens"].filter(Boolean).join(" · ");
   if (resp.content || resp.pensado) chat.messages.push(resp);
   corte = null; $("ch-parar").hidden = true; $("ch-enviar").disabled = false; pintarHilo();
+  chat.sistema = $("ch-sistema").value;
   await seguro(async () => { await escribe("chat/guardar", chat); await listaChats(); });
+  if (!abortado && !error && cola.length) { const siguiente = cola.shift(); pintarCola(); chat.messages.push({ role: "user", content: siguiente }); pintarHilo(); await responder(); }
 }
 
 $("ch-exportar").onclick = () => {
@@ -221,6 +236,55 @@ $("ch-exportar").onclick = () => {
   const md = chat.messages.map(m => `## ${IDIOMA.T(m.role === "user" ? "Pregunta" : "Respuesta")}\n\n${textoDe(m)}\n`).join("\n"), a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" })); a.download = `chat_${chat.id || "nuevo"}.md`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 };
+
+async function compactar() {
+  if (corte) return;
+  if (chat.messages.length < 6) return aviso("La conversación es demasiado corta para compactarla (menos de 6 mensajes).");
+  const modelo = modeloCargado();
+  if (!modelo) return aviso("No hay ningún modelo cargado: ve a Modelos y carga uno.");
+  if (!confirm("Se resumirá la conversación y se abrirá un chat nuevo con el resumen. El original se conserva. ¿Seguir?")) return;
+  const messages = chat.messages.slice(0, -2).map(m => ({ role: m.role, content: m.content }))
+    .concat({ role: "user", content: "Resume la conversación anterior en puntos: objetivos, datos, decisiones y lo pendiente. Solo el resumen." });
+  let salida = "", aparte = "", error = false;
+  const separar = () => aparte ? [aparte.trim(), salida.trim()] : partir(salida, false);
+  corte = new AbortController(); $("ch-parar").hidden = false;
+  try {
+    const r = await fetch("/api/ia/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: corte.signal,
+      body: JSON.stringify({ model: modelo, messages, razonar: false, temperature: $("ch-temp").value === "" ? null : +$("ch-temp").value, max_tokens: 1500 }) });
+    if (!r.ok) throw new Error((await r.json()).error);
+    const lector = r.body.getReader(), dec = new TextDecoder(); let resto = "";
+    for (;;) {
+      const { value, done } = await lector.read(); if (done) break;
+      resto += dec.decode(value, { stream: true });
+      const lineas = resto.split("\n"); resto = lineas.pop();
+      for (const l of lineas) {
+        if (!l.startsWith("data:") || l.includes("[DONE]")) continue;
+        const d = JSON.parse(l.slice(5));
+        if (d.error) throw new Error(d.error.message || d.error);
+        const c = d.choices && d.choices[0];
+        if (c && c.delta && c.delta.reasoning_content) aparte += c.delta.reasoning_content;
+        if (c && c.delta && c.delta.content) salida += c.delta.content;
+      }
+    }
+  } catch (e) { if (e.name !== "AbortError") { error = true; aviso(e.message); } }
+  const abortado = corte.signal.aborted;
+  const resumen = separar()[1].trim();
+  corte = null; $("ch-parar").hidden = true;
+  if (abortado) return aviso("Compactación cancelada.");
+  if (error) return;
+  if (!resumen) return aviso("No se ha podido compactar la conversación.");
+  await escribe("chat/guardar", chat);
+  const ultimos = chat.messages.slice(-2);
+  chat = { id: "c" + Date.now(), messages: [
+    { role: "user", content: "Resumen de la conversación anterior:\n\n" + resumen },
+    { role: "assistant", content: "Entendido." },
+    ...ultimos,
+  ] };
+  chat.sistema = $("ch-sistema").value;
+  await escribe("chat/guardar", chat);
+  pintarHilo(); await listaChats();
+}
+$("ch-compactar").onclick = () => compactar();
 
 // ── Plantillas: textos guardados para el chat y para los encargos ──
 let listaPlantillas = [];
@@ -404,6 +468,7 @@ const AJUSTES = [
     XEIRON_THINKING: ["Razonar antes de responder", "Cascade-3 razona siempre, salvo que lo apagues en su ficha"],
     XEIRON_KV_DTYPE: ["Caché de contexto de Muse", "Más pequeña = más contexto en la misma memoria", FORMATOS_KV],
     XEIRON_PREFIJO_RAM_GB: ["Memoria RAM para guardar conversaciones, en GB", "Al volver a una conversación larga no hay que releerla. Muse, y Qwen 27B con la caché a 4 bits; 0 lo apaga"],
+    XEIRON_DESCARGA_MIN: ["Descargar el modelo tras estos minutos sin uso (0 = nunca)", ""],
     XEIRON_DEFAULT_MAX_TOKENS: ["Longitud máxima de cada respuesta", "En tokens, si el programa que pregunta no la indica"],
   }],
   ["Conexión", "Para abrir el servidor a tu red hace falta además la variable de entorno XEIRON_API_KEY.", {
@@ -454,7 +519,7 @@ function campoAjuste(c, [nombre, nota, textos = {}], modelos) {
   let control;
   if (c.tipo === "bool") control = `<input type="checkbox" ${k} ${c.valor ? "checked" : ""}>`;
   else if (c.clave === "XEIRON_AUTO_LOAD" && modelos.length) {
-    const lista = modelos.map(m => [m, m]);
+    const lista = modelos.map(m => [m, m + marcaTexto(m)]);
     if (!modelos.includes(valor)) lista.unshift([valor, valor ? `${valor} (no está en el disco)` : "El de fábrica"]);
     control = `<select ${k}>${opciones(lista)}</select>`;
   } else if (c.tipo === "enum") control = `<select ${k}>${opciones([...(valor && !textos[""] ? [] : [["", textos[""] || "El de fábrica"]]), ...c.opciones.map(o => [o, textos[o] || o])])}</select>`;
@@ -468,6 +533,7 @@ function campoAjuste(c, [nombre, nota, textos = {}], modelos) {
 async function pintarAjustes() {
   const abierto = $("aj-campos").querySelector("details")?.open;
   const [d, m] = await Promise.all([lee("ajustes"), api("/api/modelos").catch(() => ({}))]);
+  apuntarFirmas(m.models || []);
   const modelos = (m.models || []).filter(x => x.type === "llm").map(x => x.model_id);
   const campos = new Map(d.secciones.flatMap(s => s.campos).map(c => [c.clave, c])); originales = {};
   const grupos = AJUSTES.map(([titulo, nota, claves]) => [titulo, nota, Object.entries(claves).filter(([k]) => campos.has(k)).map(([k, info]) => { const c = campos.get(k); campos.delete(k); return campoAjuste(c, info, modelos); })]);
@@ -507,24 +573,20 @@ const ICONOS = {
   chat: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
   tareas: '<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>',
   imagenes: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4 3.5 3 3-2.5 5 4"/>',
-  resumen: '<path d="M4 20V11M9.3 20V5M14.7 20v-7M20 20V8"/>',
-  equipo: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/>',
-  motor: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
-  atencion: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  monitor: '<path d="M4 20V11M9.3 20V5M14.7 20v-7M20 20V8"/>',
   agentes: '<rect x="4.5" y="8" width="15" height="11" rx="2.5"/><path d="M12 8V4M9 13v1.5M15 13v1.5"/>',
   orquestadores: '<circle cx="12" cy="5.5" r="2.5"/><circle cx="5.5" cy="18" r="2.5"/><circle cx="18.5" cy="18" r="2.5"/><path d="M10.8 7.7L6.7 15.8M13.2 7.7l4.1 8.1"/>',
   aprendizaje: '<path d="M4 5.5c3-1.3 6-1 8 .8 2-1.8 5-2.1 8-.8v13c-3-1.3-6-1-8 .8-2-1.8-5-2.1-8-.8zM12 6.3v13"/>',
   benchmark: '<path d="M4.5 18a8.5 8.5 0 1 1 15 0M12 14.5l4-5"/><circle cx="12" cy="14.5" r="1.2"/>',
   estadisticas: '<path d="M12 3.5V12l6 6"/><circle cx="12" cy="12" r="8.5"/>',
-  peticiones: '<path d="M4 7h10M4 12h16M4 17h7"/>',
   modelos: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
   bajar: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>',
   ajustes: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   registros: '<path d="M5 4h14v16H5zM8.5 9l2.5 2.5-2.5 2.5M13 15h3"/>',
 };
 // Menú por grupos. Lo llama panel_monitor.js cuando ya existen todas las vistas
-const GRUPOS = [["", ["inicio"]], ["Usar", ["chat", "tareas", "imagenes"]], ["Vigilar", ["resumen", "equipo", "motor", "atencion"]], ["Agentes", ["agentes", "orquestadores", "aprendizaje"]],
-  ["Medir", ["benchmark", "estadisticas", "peticiones"]], ["Sistema", ["modelos", "bajar", "ajustes", "registros"]]];
+const GRUPOS = [["", ["inicio", "monitor"]], ["Usar", ["chat", "tareas", "imagenes"]], ["Agentes", ["agentes", "orquestadores", "aprendizaje"]],
+  ["Medir", ["estadisticas", "benchmark"]], ["Sistema", ["modelos", "bajar", "ajustes", "registros"]]];
 function ordenar() {
   for (const [titulo, vistas] of GRUPOS) {
     if (titulo) nav.appendChild(el(`<h3>${titulo}</h3>`));

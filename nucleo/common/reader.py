@@ -30,6 +30,7 @@ import torch
 
 from nucleo.common.xeiron_formato import (leer_cabecera, required_features, CARACTERISTICAS_SOPORTADAS,
                                          CLAVE_PUBLICA_OFICIAL)
+from nucleo.common.autenticidad import contenido_sello
 
 
 _CEROS_CENTRO: Dict[str, torch.Tensor] = {}
@@ -173,9 +174,7 @@ class XeironReader:
             raise ValueError("Fallo de integridad SHA-256 en el INDICE (TOC) del contenedor: el indice fue modificado.")
         st = self.path.stat()
         sello = self.path.with_name(self.path.name + ".sha_ok")
-        firma = {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "sha256": self._sha256}
-        if self.version != "3.0":
-            firma["version"] = self.version
+        firma = contenido_sello(st, self._sha256, self.version)
         if os.environ.get("XEIRON_FORZAR_SHA") != "1":
             try:
                 if json.loads(sello.read_text(encoding="utf-8")) == firma:

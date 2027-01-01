@@ -20,6 +20,32 @@ Sistema|System
 Resumen|Overview
 Rendimiento por petición|Per-request performance
 Agentes|Agents
+Clave del fichero: {}|Key in the file: {}
+Clave oficial de XEIRON: {}|Official XEIRON key: {}
+La firma se comprueba al bajarlo|The signature is checked after download
+✔ Verificado: oficial|✔ Verified: official
+Firma oficial|Official signature
+Firmado por otra clave|Signed with another key
+Sin firmar|Unsigned
+Firma no válida o fichero alterado|Invalid signature or altered file
+Sin comprobar|Not checked
+Firma oficial de XEIRON válida sobre el índice del fichero.|Valid official XEIRON signature over the file index.
+Datos del modelo comprobados por SHA-256 en este equipo; desde entonces el fichero no ha cambiado de tamaño ni de fecha.|Model data checked by SHA-256 on this computer; since then the file size and date have not changed.
+Los datos del modelo (los pesos) todavía no se han releído en este equipo: no se puede asegurar que estén intactos.|The model data (the weights) has not been re-read on this computer yet: there is no guarantee it is intact.
+La firma es válida, pero no es de la clave oficial de XEIRON.|The signature is valid, but it is not from the official XEIRON key.
+No es un modelo oficial: úsalo solo si te fías de quien te lo ha dado.|This is not an official model: use it only if you trust whoever gave it to you.
+El fichero no lleva firma: no se puede saber quién lo ha hecho ni si es el que publicó XEIRON.|The file is not signed: there is no way to know who made it or whether it is the one XEIRON published.
+El índice del fichero no coincide con su SHA-256: se ha modificado.|The file index does not match its SHA-256: it has been modified.
+El tamaño del fichero no es el que declara su índice: está incompleto o se ha modificado.|The file size is not the one its index declares: it is incomplete or has been modified.
+La firma no corresponde a este fichero.|The signature does not belong to this file.
+No lo uses: bájalo otra vez de la fuente oficial.|Do not use it: download it again from the official source.
+El fichero va firmado, pero a este Python le falta el paquete «cryptography» para comprobar la firma.|The file is signed, but this Python lacks the “cryptography” package to check the signature.
+No se ha podido comprobar la firma de este fichero.|The signature of this file could not be checked.
+El fichero no está en este equipo.|The file is not on this computer.
+No se ha podido leer la cabecera del fichero ({}).|The file header could not be read ({}).
+Reinicia el servidor para que compruebe la firma de este modelo.|Restart the server so it can check this model's signature.
+Ese modelo no está en el disco de este equipo, así que no se puede comprobar.|That model is not on this computer's disk, so it cannot be checked.
+El fichero que hay ahora en el disco no es el que se usó aquí.|The file now on disk is not the one used here.
 Modelos|Models
 Registros|Logs
 Tareas|Tasks
@@ -58,6 +84,10 @@ Tokens generados|Generated tokens
 VRAM pico al generar (GiB)|Peak VRAM while generating (GiB)
 Peticiones|Requests
 las más recientes primero|most recent first
+Buscar modelo o fin|Search model or finish
+Todas|All
+Terminadas con fallo o cortadas|Ended with failure or cut short
+Ninguna petición coincide.|No request matches.
 Trabajos del agente|Agent jobs
 pulsa una fila para ver el informe|click a row to see the report
 Informe|Report
@@ -66,6 +96,8 @@ Memoria del agente|Agent memory
 Modelos .xeiron|.xeiron models
 Actualizar|Refresh
 Cerrar|Close
+Ver registro|View log
+Reintentar|Retry
 Perfil|Profile
 Al cambiarlo se quitan los ajustes a mano|Changing it clears the manual settings
 Guardar|Save
@@ -82,6 +114,9 @@ Borradores y mucho contexto|Drafts and long context
 Pesado|Heavy
 Revisar y afinar|Reviewing and refining
 Logs recientes (/logs)|Recent logs (/logs)
+Filtrar líneas|Filter lines
+Ajustar líneas|Wrap lines
+Ninguna línea coincide.|No line matches.
 Salidas recientes (/outputs)|Recent outputs (/outputs)
 Eventos del panel|Panel events
 cargas y descargas|loads and unloads
@@ -167,6 +202,7 @@ Informe {}|Report {}
 Tamaño|Size
 Descargar|Unload
 Cargar|Load
+Cargar y chatear|Load and chat
 Con los ajustes de su ficha|With the settings on its card
 No hay modelos .xeiron disponibles.|No .xeiron models available.
 Cargando…|Loading…
@@ -215,11 +251,19 @@ Plantillas…|Templates…
 Guardar lo escrito…|Save current text…
 Borrar una…|Delete one…
 Exportar|Export
+Compactar|Compact
+La conversación es demasiado corta para compactarla (menos de 6 mensajes).|The conversation is too short to compact (fewer than 6 messages).
+Se resumirá la conversación y se abrirá un chat nuevo con el resumen. El original se conserva. ¿Seguir?|The conversation will be summarized and a new chat will open with the summary. The original is kept. Continue?
+Compactación cancelada.|Compaction cancelled.
+No se ha podido compactar la conversación.|The conversation could not be compacted.
 Instrucciones de sistema|System instructions
 Opcional|Optional
 Escribe o arrastra aquí imágenes y ficheros de texto. Intro envía, Mayús+Intro salta de línea.|Type, or drop images and text files here. Enter sends, Shift+Enter adds a new line.
 Parar|Stop
 Enviar|Send
+En cola|Queued
+Quitar|Remove
+Con adjuntos no se puede encolar: espera a que termine la respuesta.|With attachments it cannot be queued: wait for the reply to finish.
 Tú|You
 imagen adjunta|attached image
 Vista previa|Preview
@@ -264,6 +308,15 @@ Proponer una habilidad al terminar|Propose a skill when finished
 Lanzar|Launch
 Pulsa un trabajo|Click a job
 Cancelar|Cancel
+Para medir varios seguidos, márcalos con Ctrl o Mayús.|To measure several in a row, select them with Ctrl or Shift.
+Reanudar lote|Resume batch
+Descartar lote|Discard batch
+Lote a medias: modelos sin medir|Unfinished batch: models not measured
+¿Descartar el lote a medias? Lo ya medido se conserva.|Discard the unfinished batch? What was already measured is kept.
+Crear informe|Create report
+Descargar el informe|Download the report
+todavía no hay pruebas de esta versión con las que hacer el informe|there are no results from this version of the test to build a report from yet
+no hay ningún lote a medias|there is no unfinished batch
 Guardar como habilidad|Save as skill
 Instrucción para continuar el trabajo elegido|Instruction to continue the chosen job
 Continuar|Continue
@@ -829,8 +882,52 @@ bajar modelo|download model
 Prueba rápida|Quick test
 Prueba completa|Full test
 Mide el modelo siempre igual, con el contexto lleno, para poder comparar tarjetas.|It always measures the model the same way, with the context full, so that cards can be compared.
-La rápida prueba 32K sin borrador y con borrador.|The quick test covers 32K without and with the draft model.
-La completa añade 64K y visión, y tarda bastante más.|The full test adds 64K and vision, and takes much longer.
+La rápida llena 32K una vez sin borrador y con borrador, sin imagen y con imagen, y comprueba con preguntas que el modelo contesta bien.|The quick test fills 32K once without and with the draft model, without and with an image, and checks with questions that the model answers correctly.
+La completa repite cada medida, añade 64K y tarda bastante más.|The full test repeats every measurement, adds 64K and takes much longer.
+Medido una sola vez.|Measured only once.
+Para un resultado más seguro, haz la completa.|For a more reliable result, run the full test.
+Ver en directo|Watch live
+Benchmark en directo|Live benchmark
+Ver resultados|See results
+Lo que escribe el modelo|What the model is writing
+Calentamiento|Warm-up
+Describir una imagen|Describe an image
+Texto tras la imagen|Text after the image
+Entender una imagen|Understand an image
+Encontrar un dato|Find a fact
+Unir dos datos lejanos|Combine two distant facts
+Extraer datos a JSON|Extract data to JSON
+Ordenar y quitar repetidos|Sort and remove duplicates
+Cálculo en varios pasos|Multi-step arithmetic
+Lógica|Logic
+Función en Python|Python function
+Seguir cuatro reglas|Follow four rules
+Encontrar errores|Spot the errors
+Usar una herramienta|Use a tool
+Textos largos sin bucles|Long texts without loops
+Contesta bien a todo: no hay señales de que el fichero esté dañado.|It answers everything correctly: there are no signs of a damaged file.
+Fallan varias comprobaciones o escribe texto roto: el fichero puede estar dañado. Comprueba su firma o bájalo otra vez.|Several checks fail or it writes broken text: the file may be damaged. Check its signature or download it again.
+Algún fallo suelto: puede pasar en modelos pequeños o muy comprimidos y no significa que el fichero esté dañado.|An isolated failure: it can happen with small or heavily compressed models and does not mean the file is damaged.
+Correctas|Correct
+correcta|correct
+incorrecta|wrong
+versión anterior|earlier version
+Es de una versión anterior de la prueba: repítela para enviarla|It comes from an earlier version of the test: run it again to send it
+ese resultado es de una versión anterior de la prueba: repítela para enviarla|that result comes from an earlier version of the test: run it again to send it
+leyendo…|reading…
+la petición ha fallado|the request failed
+{n} tokens leídos · {n} escritos · {n} tok/s|{n} tokens read · {n} written · {n} tok/s
+Etapa {n} de {n}|Stage {n} of {n}
+Prueba terminada|Test finished
+Prueba cancelada|Test cancelled
+La prueba ha fallado|The test failed
+No hay ninguna prueba en marcha|No test is running
+cancelando…|cancelling…
+comprobando que contesta bien|checking that it answers correctly
+Escribe ahora|Writing now
+Última lectura|Last read
+Tokens por segundo|Tokens per second
+Comprobaciones|Checks
 Carga el modelo varias veces y al acabar deja lo que tuvieras.|It loads the model several times and, when it finishes, restores what you had.
 No uses la tarjeta mientras tanto.|Do not use the card in the meantime.
 Fichero JSON:|JSON file:
@@ -944,7 +1041,7 @@ no se ha podido parar el servidor: {}|the server could not be stopped: {}
 Al abrir XEIRON|When XEIRON opens
 Encender el modelo al abrir XEIRON con su acceso directo|Turn on the model when XEIRON is opened from its shortcut
 Abrir también el panel al arrancar el servidor a mano|Also open the panel when the server is started by hand
-En ese caso, mostrarlo en el navegador|In that case, show it in the browser
+En ese caso, mostrar su ventana|In that case, show its window
 Crear acceso directo en el escritorio|Create a desktop shortcut
 Acceso directo creado: {}|Shortcut created: {}
 el acceso directo solo se crea en Windows|the shortcut can only be created on Windows
@@ -1028,6 +1125,7 @@ Más no siempre es más rápido: 2 es lo medido|More is not always faster: 2 is 
 Caché de contexto de Muse|Muse context cache
 Más pequeña = más contexto en la misma memoria|Smaller = more context in the same memory
 Memoria RAM para guardar conversaciones, en GB|RAM for saved conversations, in GB
+Descargar el modelo tras estos minutos sin uso (0 = nunca)|Unload the model after this many idle minutes (0 = never)
 Al volver a una conversación larga no hay que releerla. Muse, y Qwen 27B con la caché a 4 bits; 0 lo apaga|Going back to a long conversation needs no re-reading. Muse, and Qwen 27B with the 4-bit cache; 0 turns it off
 Copiar texto que ya está en la conversación|Copy text already in the conversation
 Acelera al repetir o editar un texto. Muse y Qwen 27B, con borrador|Faster when repeating or editing text. Muse and Qwen 27B, with the draft model
@@ -1087,6 +1185,37 @@ Ni siquiera con {} de contexto, visión {} y borrador {}.|Not even with {} of co
 el servidor no contesta|the server is not answering
 no se han podido leer los modelos: {}|the models could not be read: {}
 {} '{}' no es un número|{} '{}' is not a number
+{} % de la tarjeta · Cabe|{}% of the card · Fits
+{} % de la tarjeta · Cabe justo|{}% of the card · Fits tightly
+{} % de la tarjeta · No cabe|{}% of the card · Does not fit
+¿Borrar el modelo {}?|Delete the model {}?
+No se puede deshacer.|This cannot be undone.
+Borrar del disco|Delete from disk
+Lectura del prompt|Prompt reading
+Qué está haciendo|What it is doing
+la petición en curso, o la última|the current request, or the last one
+Tarjeta gráfica y equipo|Graphics card and computer
+memoria, uso, temperatura y consumo|memory, usage, temperature and power
+VRAM de la GPU 0|GPU 0 VRAM
+Memoria (%)|Memory (%)
+{} libres|{} free
+Temperatura leída de {}|Temperature read from {}
+Abre MSI Afterburner para ver la temperatura|Open MSI Afterburner to see the temperature
+El modelo por dentro|Inside the model
+capa por capa; al abrirlo mide tiempos mientras lee un prompt|layer by layer; when open, it times prompt reading
+Se mide con este bloque abierto mientras se lee un prompt.|Measured with this section open while a prompt is being read.
+Manda un prompt con este bloque abierto.|Send a prompt with this section open.
+A qué mira el modelo|What the model looks at
+atención en vivo; abierto frena la generación alrededor de un 10 %|live attention; when open, generation is about 10 % slower
+Deja este bloque abierto y pide algo al modelo desde el chat.|Keep this section open and ask the model something from the chat.
+Totales y día a día|Totals and day by day
+Petición a petición|Request by request
+desde que arrancó el servidor; no depende del periodo|since the server started; does not depend on the period
+Cómo se reparte|How it is distributed
+a qué horas, a qué velocidad y cómo acaban|at what times, at what speed and how they end
+encargos, herramientas y órdenes|jobs, tools and commands
+Ver todo en el Monitor|See everything in the Monitor
+Monitor|Monitor
 `;
 const EXACTOS = new Map(), PLANTILLAS = [];
 for (const linea of TEXTOS.trim().split("\n")) {

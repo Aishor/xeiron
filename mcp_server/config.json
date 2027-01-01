@@ -21,7 +21,9 @@
     "XEIRON_KV_TRANSF": true,
     "XEIRON_THINKING": false,
     "XEIRON_GEMM_INT8": true,
-    "XEIRON_FUSION_Q35": true
+    "XEIRON_FUSION_Q35": true,
+    "XEIRON_MONITOR_ATENCION": false,
+    "XEIRON_DESCARGA_MIN": 0
   },
 
   "mcp": {

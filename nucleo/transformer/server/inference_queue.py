@@ -237,6 +237,7 @@ class InferenceQueue:
         self.max_espera = max_espera
         self._razones = _Razonamientos()
         self._cola: Dict[str, list] = {}   # turnos en espera por modelo, en orden de llegada
+        self.ultimo_uso: Dict[str, float] = {}   # model_id -> instante (time.monotonic) de su último turno
 
     def _get_lock(self, model_id: str) -> asyncio.Lock:
         """Obtiene (o crea) el lock de inferencia para un modelo."""
@@ -261,6 +262,7 @@ class InferenceQueue:
 
     async def _esperar_turno(self, model_id: str, lock: asyncio.Lock, heartbeat_s: Optional[float]):
         """Toma el lock. Mientras espera emite un latido con la posicion en la cola cada heartbeat_s segundos."""
+        self.ultimo_uso[model_id] = time.monotonic()
         cola = self._cola.setdefault(model_id, [])
         if not lock.locked() and not cola:
             await lock.acquire()
