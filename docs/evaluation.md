@@ -90,3 +90,23 @@ Images and `index.html` end up in `outputs\Z-Image-Turbo\Tribunal_Batch_NN\`.
 **Krea-2-Turbo:** the same steps with the `krea-2-turbo` scripts, `xeiron/krea2-turbo-xeiron` into `models-export\krea-2-turbo-xeiron` (about 91 GB) and `krea2_turbo-Q4_K_M.gguf`, `-Q6_K.gguf`, `-Q8_0.gguf` from [vantagewithai](https://huggingface.co/vantagewithai/Krea-2-Turbo-GGUF) (about 32 GB) into `models\gguf-Krea-2-Turbo`. On a 16 GB card its unquantized baseline runs with CPU offload.
 
 Times and VRAM depend on your card; the published tables come from an RTX 5090. Small PSNR differences between machines are expected.
+
+## Muse-Glimmer-1.5-30B: fidelity to the original
+
+How far each quantized model moves from the unquantized BF16 model, over 40 windows of 1024 tokens, on two texts. KLD: lower is closer. Same token: how often the most likely next token is the same as with BF16.
+
+| Model | Size (GB) | KLD, text 1 / text 2 | Same token, text 1 / text 2 |
+|---|---|---|---|
+| XEIRON A4-S 1.1.0 | 15.49 | 0.0104 / 0.0262 | 95.0 / 94.3 % |
+| [Nagi v3 Omega](https://github.com/nagisanzenin/nagi-quant) (4.49 bits per weight) | 15.64 | 0.0158 / 0.0348 | 93.9 / 93.0 % |
+| BaseQuant Medium | 15.69 | 0.0155 / 0.0395 | 93.9 / 92.8 % |
+| UD-Q4_K_XL | 15.69 | 0.0431 / 0.0855 | 90.2 / 89.2 % |
+
+Read it with these limits in mind:
+
+- This measures fidelity to the original model only, not quality on tasks and not speed.
+- The A4-S size counts the text weights; the full file, with vision and draft model, is 17.76 GB. The other sizes are GGUF files without vision.
+- A4-S was measured with the XEIRON engine and the GGUF files with llama.cpp.
+- UD-Q4_K_XL is made from Meta's QAT checkpoint, a different starting point.
+
+Measured on 31 December 2026 and 1 January 2027.
