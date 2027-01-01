@@ -249,6 +249,10 @@ The forge is in this repository, so you can rebuild the published variants or tr
 
 Clone this repository into `ComfyUI/custom_nodes/` and install the requirements with ComfyUI's Python. The loader outputs a regular ComfyUI `MODEL` (KSampler, img2img, inpainting, LoRA, Z-Image Fun ControlNet). Tested on an RTX 5070 Ti; LoRA only with a synthetic one, ControlNet only on tiny models on CPU. Steps and workflows: [`Plugin_ComfyUI/README.md`](Plugin_ComfyUI/README.md) (in Spanish).
 
+### llama.cpp (experiment)
+
+If you prefer llama.cpp, [xeiron-llama.cpp](https://github.com/Aishor/xeiron-llama.cpp) (branch `xeiron`) opens `.xeiron` files directly, without conversion: Muse-Glimmer 1.5 only, with GPU, draft model and vision. It is a frozen experiment, **not maintained**, tested on a single RTX 5070 Ti; you have to build it yourself. XEIRON changes there are GPL-3.0, like this repository. How to use it: [docs/xeiron.md](https://github.com/Aishor/xeiron-llama.cpp/blob/xeiron/docs/xeiron.md).
+
 ### Send us your benchmark
 
 1. Install with `setup.bat` (see [Quick start](#quick-start-windows)).
