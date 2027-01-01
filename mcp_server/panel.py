@@ -257,6 +257,9 @@ class Estado:
         self.ultimo = {}                          # última telemetría cruda
         self.error = None
         self.xeiron_ok = False
+        self.cargando: dict | None = None         # la carga pedida desde aquí: {modelo, desde, fin}
+        self.sin_contestar = 0.0                  # desde cuándo acepta conexiones pero no responde (lo bloquea una carga)
+        self.t_bien = 0.0                         # cuándo empezó la última lectura que salió bien
         self.lock = threading.Lock()
         self.pc: dict = {}                        # última lectura del equipo (CPU, RAM, temperaturas...)
         self.minuto: list = []                    # lecturas pendientes de resumir en la base de datos
@@ -284,12 +287,25 @@ class Estado:
         except ValueError as e:
             return {"error": f"Respuesta no JSON: {e}"}
 
+    def carga(self) -> dict | None:
+        """La carga de un modelo en curso. Mientras dura, el servidor no contesta y parecería apagado."""
+        c, ahora = self.cargando, time.time()
+        if c and (not c["fin"] or (self.t_bien < c["fin"] and ahora - c["fin"] < 10)):   # al acabar, hasta leer el estado nuevo
+            return {"modelo": c["modelo"], "desde": c["desde"]}
+        if self.sin_contestar and ahora - self.sin_contestar < 180:                      # la ha pedido otro programa
+            return {"modelo": "", "desde": self.sin_contestar}
+        return None
+
     def sondear(self) -> None:
         """Una lectura de telemetría y del equipo; la añade al historial."""
+        t0 = time.time()
         self.pc = equipo.instantanea()
         tel = self.xeiron("/xeiron/telemetry", timeout=5.0)
+        escucha = "error" in tel and not panel_api.apagado(self.xeiron_url)
         with self.lock:
             self.xeiron_ok = "error" not in tel
+            self.t_bien = t0 if self.xeiron_ok else self.t_bien
+            self.sin_contestar = (self.sin_contestar or t0) if escucha else 0.0
             if not self.xeiron_ok:
                 # Modo independiente: sin XEIRON seguimos monitorizando la GPU localmente
                 self.error = tel["error"]
@@ -445,7 +461,8 @@ class Manejador(BaseHTTPRequestHandler):
             return self._estatico("panel.html", "text/html; charset=utf-8")
         if ruta == "/api/estado":
             with e.lock:
-                return self._json({"xeiron_url": e.xeiron_url, "version": VERSION, "error": e.error, "xeiron_ok": e.xeiron_ok, "telemetria": e.ultimo, "equipo": e.pc,
+                return self._json({"xeiron_url": e.xeiron_url, "version": VERSION, "error": e.error, "xeiron_ok": e.xeiron_ok,
+                                   "cargando": e.carga(), "encendiendo": not e.xeiron_ok and panel_api.servidor_estado()["en_curso"], "telemetria": e.ultimo, "equipo": e.pc,
                                    "historial": list(e.historial), "eventos": list(e.eventos)[::-1],
                                    "ahora": time.time()})
         if ruta == "/api/modelos":
@@ -515,7 +532,13 @@ class Manejador(BaseHTTPRequestHandler):
                 for campo in ("variant", "vision", "ctx", "profile", "draft", "force"):
                     if datos.get(campo) not in (None, ""):
                         cuerpo[campo] = datos[campo]
-            res = e.xeiron(destino, cuerpo, timeout=600.0)
+            if ruta == "/api/cargar":
+                e.cargando = carga = {"modelo": str(modelo), "desde": time.time(), "fin": 0.0}
+            try:
+                res = e.xeiron(destino, cuerpo, timeout=600.0)
+            finally:
+                if ruta == "/api/cargar":
+                    carga["fin"] = time.time()
             estadisticas.registrar("panel: " + ruta[len("/api/"):] + " modelo", "error" not in res, modelo=str(modelo))
             e.eventos.append({"t": time.time(), "accion": destino, "modelo": modelo,
                               "ok": "error" not in res, "detalle": res.get("error", "")})

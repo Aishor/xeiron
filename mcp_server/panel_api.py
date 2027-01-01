@@ -255,7 +255,14 @@ def servidor_parar(_datos: dict | None = None) -> dict:
 
 
 def servidor_estado() -> dict:
-    return dict(_arranque, url=_url_servidor())
+    """en_curso: se está encendiendo, lo haya pedido el panel o un conector MCP (deja una marca mientras espera)."""
+    en_curso = _arranque["en_curso"]
+    if not en_curso:
+        try:
+            en_curso = time.time() - (RAIZ / "logs" / ".autoarranque_mcp").stat().st_mtime < 240
+        except OSError:
+            pass
+    return dict(_arranque, en_curso=en_curso, url=_url_servidor())
 
 
 # ── Ajustes (config.json) ──────────────────────────────────────────────────

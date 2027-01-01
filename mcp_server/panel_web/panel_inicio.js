@@ -53,8 +53,9 @@ async function encender() { await escribe("servidor/arrancar", {}); arranque = {
 function situacion() {
   const e = ultimoEstado; if (!e) return { k: "nada", punto: "", estado: "Conectando…", titulo: "XEIRON", sub: "", hacer: [] };
   const t = e.telemetria || {}, inf = t.inference || {}, m = (t.models || [])[0], id = (t.loaded_models || [])[0] || "";
+  if (e.cargando) return { k: "cargando", punto: "busy", estado: "Cargando", titulo: e.cargando.modelo ? `Cargando ${e.cargando.modelo}…` : "Cargando un modelo…", sub: "Se está poniendo en la tarjeta. Mientras tanto el servidor no contesta; suele tardar menos de un minuto.", hacer: [] };
   if (!e.xeiron_ok) {
-    if (arranque.en_curso) return { k: "arrancando", punto: "busy", estado: "Encendiendo", titulo: "Encendiendo el modelo…", sub: "Se está cargando en la tarjeta. Suele tardar alrededor de un minuto.", hacer: [] };
+    if (arranque.en_curso || e.encendiendo) return { k: "arrancando", punto: "busy", estado: "Encendiendo", titulo: "Encendiendo el modelo…", sub: "Se está cargando en la tarjeta. Suele tardar alrededor de un minuto.", hacer: [] };
     if (instalados === 0) return { k: "vacio", punto: "", estado: "Sin modelos", titulo: "Empieza bajando un modelo", sub: "Elige uno que quepa en tu tarjeta. Se guarda en este equipo y funciona sin conexión.", hacer: ["bajar"] };
     return { k: "apagado" + (arranque.error || ""), punto: "", estado: "Apagado", titulo: "El modelo está apagado", sub: arranque.error || "Enciéndelo para chatear, encargar trabajos o usarlo desde otros programas.", hacer: ["encender", "modelos"] };
   }
@@ -69,7 +70,7 @@ function pintarEstado() {
   if (vista !== "inicio") return;
   $("in-portada").className = "portada panel " + s.punto; pon("in-estado", s.estado); pon("in-sub", s.sub);
   $("in-titulo").toggleAttribute("data-notr", !!s.listo); pon("in-titulo", s.titulo);
-  $("in-progreso").hidden = s.k !== "arrancando"; $("in-pregunta").hidden = !s.listo;
+  $("in-progreso").hidden = s.k !== "arrancando" && s.k !== "cargando"; $("in-pregunta").hidden = !s.listo;
   if (visto !== s.k) {
     visto = s.k;
     $("in-acciones").innerHTML = s.hacer.map((a, i) => `<button data-hacer="${a}" ${i || s.listo ? "" : 'class="pri"'}>${ACCIONES[a][0]}</button>`).join("");

@@ -284,17 +284,17 @@ async function refrescar() {
   try {
     const e = await api("/api/estado"); ultimoEstado = e;
     const t = e.telemetria || {}, inf = t.inference || {}, cargados = t.loaded_models || [], mod = (t.models || [])[0] || {};
-    const apagado = !!e.error, activo = !!inf.active;
+    const ocupado = e.cargando ? "Cargando" : e.encendiendo ? "Encendiendo" : "", apagado = !!e.error, activo = !!inf.active;      // mientras carga un modelo el servidor no contesta: no está apagado
     $("url").textContent = e.xeiron_url;
     const viejo = Date.now() - firmasEn;                     // tras cargar un modelo su marca puede cambiar: se relee antes
     if (viejo > 30000 || (cargados[0] && !FIRMAS.has(cargados[0]) && viejo > 5000)) await leerFirmas();
     for (const n of ["cab-firma", "modelo-firma", "in-firma", "ch-firma"]) ponHTML($(n), marca(cargados[0]));
-    $("estado").textContent = apagado ? "Apagado" : activo ? (inf.active_phase === "prefill" ? "Leyendo prompt" : "Generando") : cargados.length ? "Listo" : "Sin modelo";
-    $("c-estado").className = "value " + (apagado ? "bad" : activo ? "busy" : cargados.length ? "ok" : "");
+    $("estado").textContent = ocupado || (apagado ? "Apagado" : activo ? (inf.active_phase === "prefill" ? "Leyendo prompt" : "Generando") : cargados.length ? "Listo" : "Sin modelo");
+    $("c-estado").className = "value " + (ocupado ? "busy" : apagado ? "bad" : activo ? "busy" : cargados.length ? "ok" : "");
     $("mt-ahora").hidden = apagado;                          // sin servidor serían todo rayas
-    caido(apagado ? "El modelo está apagado: solo se muestran los datos de la tarjeta." : "", true); $("caido").title = e.error || "";
-    $("modelo").textContent = cargados[0] || "—"; $("modelo").title = cargados[0] || "";
-    $("modelo-sub").textContent = mod.variant ? `${mod.variant} · contexto ${corto(mod.ctx)}` : cargados.length ? "cargado" : "ninguno cargado";
+    caido(apagado && !ocupado ? "El modelo está apagado: solo se muestran los datos de la tarjeta." : "", true); $("caido").title = e.error || "";
+    const nombre = (e.cargando && e.cargando.modelo) || cargados[0] || "—"; $("modelo").textContent = nombre;
+    $("modelo-sub").textContent = ocupado ? "puede tardar alrededor de un minuto" : mod.variant ? `${mod.variant} · contexto ${corto(mod.ctx)}` : cargados.length ? "cargado" : "ninguno cargado";
     $("toks").innerHTML = `${fmt(activo && inf.active_tok_s ? inf.active_tok_s : inf.avg_tok_s_last_10, 1)} <small>tok/s</small>`;
     $("toks-sub").textContent = activo && inf.active_tok_s ? "petición en curso" : "media de las 10 últimas";
     $("prefill").innerHTML = `${fmt(inf.avg_prefill_tok_s_last_10)} <small>tok/s</small>`;

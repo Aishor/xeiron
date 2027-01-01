@@ -386,7 +386,9 @@ async def _stream_sse(request_id, created, model, messages, max_tokens, temperat
     if usage:
         p, c = stats.get("prompt_tokens", 0), stats.get("generated_tokens", 0)
         yield _sse({"id": request_id, "object": "chat.completion.chunk", "created": created, "model": model,
-                    "choices": [], "usage": {"prompt_tokens": p, "completion_tokens": c, "total_tokens": p + c}})
+                    "choices": [], "usage": {"prompt_tokens": p, "completion_tokens": c, "total_tokens": p + c},
+                    # medido aquí: el cliente no ve los tokens del razonamiento oculto y, con su reloj, le saldría una velocidad falsa
+                    "xeiron": {"tok_per_sec": round(stats.get("tok_per_sec", 0.0), 1), "ttft_ms": round(stats.get("ttft_ms", 0.0), 1)}})
     yield "data: [DONE]\n\n"
 
 

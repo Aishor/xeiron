@@ -174,6 +174,7 @@ async function enviar() {
     if (imagenes.length || documentos.length) return aviso("Con adjuntos no se puede encolar: espera a que termine la respuesta.");
     cola.push(texto); $("ch-texto").value = ""; pintarCola(); return;
   }
+  if (ultimoEstado && ultimoEstado.cargando) return aviso("El modelo se está cargando: espera a que termine.");
   if (!modeloCargado()) return aviso("No hay ningún modelo cargado: ve a Modelos y carga uno.");
   texto = documentos.map(d => `Fichero ${d.nombre}:\n\`\`\`\n${d.texto}\n\`\`\`\n\n`).join("") + texto;
   const contenido = imagenes.length ? [{ type: "text", text: texto }, ...imagenes.map(i => ({ type: "image_url", image_url: { url: i.url } }))] : texto;
@@ -188,7 +189,7 @@ async function responder() {
   chat.id = chat.id || "c" + Date.now();
   const sistema = $("ch-sistema").value.trim(), pensar = { si: true, no: false }[$("ch-razonar").value];      // sin definir: lo que diga la ficha del modelo
   const messages = (sistema ? [{ role: "system", content: sistema }] : []).concat(chat.messages.map(m => ({ role: m.role, content: m.content })));
-  const resp = { role: "assistant", content: "" }; let salida = "", aparte = "", usados = 0, motivo = "";
+  const resp = { role: "assistant", content: "" }; let salida = "", aparte = "", medido = null, motivo = "";
   const separar = () => aparte ? [aparte.trim(), salida.trim()] : partir(salida, pensar);     // Cascade-3 manda el razonamiento aparte
   const nodo = burbuja(resp), h = $("ch-hilo"); h.appendChild(nodo);
   corte = new AbortController(); $("ch-parar").hidden = false; $("ch-enviar").disabled = false;
@@ -210,7 +211,7 @@ async function responder() {
         if (c && c.delta && c.delta.reasoning_content) { if (!primero) primero = performance.now(); aparte += c.delta.reasoning_content; }
         if (c && c.delta && c.delta.content) { if (!primero) primero = performance.now(); salida += c.delta.content; }
         if (c && c.finish_reason) motivo = c.finish_reason;
-        if (d.usage) usados = d.usage.completion_tokens;
+        if (d.xeiron) medido = d.xeiron;
       }
       if (performance.now() - pintado > 80) {
         pintado = performance.now();
@@ -222,8 +223,8 @@ async function responder() {
   } catch (e) { if (e.name !== "AbortError") { error = true; aviso(e.message); } }
   const abortado = corte.signal.aborted;
   [resp.pensado, resp.content] = separar();
-  const seg = (performance.now() - (primero || t0)) / 1000;
-  resp.info = [primero && `primer token ${fmt((primero - t0) / 1000, 2)} s`, usados && seg > 0 && `${fmt(usados / seg, 1)} tok/s`, motivo === "length" && "cortado por máx. tokens"].filter(Boolean).join(" · ");
+  // La velocidad la da el servidor: aquí no se ven los tokens del razonamiento y dividir por lo que tarda el texto daba cifras imposibles
+  resp.info = [primero && `empieza a los ${fmt((primero - t0) / 1000, 2)} s`, medido && medido.tok_per_sec > 0 && `${fmt(medido.tok_per_sec, 1)} tok/s`, motivo === "length" && "cortado por máx. tokens"].filter(Boolean).join(" · ");
   if (resp.content || resp.pensado) chat.messages.push(resp);
   corte = null; $("ch-parar").hidden = true; $("ch-enviar").disabled = false; pintarHilo();
   chat.sistema = $("ch-sistema").value;

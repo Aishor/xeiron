@@ -281,6 +281,7 @@ No se puede adjuntar {} (solo imágenes de hasta 32 MB, máximo 32).|Cannot atta
 No hay ningún modelo cargado: ve a Modelos y carga uno.|No model is loaded: go to Models and load one.
 Pensando…|Thinking…
 primer token {}|first token {}
+empieza a los {} s|starts after {} s
 cortado por máx. tokens|cut off by max tokens
 Pregunta|Question
 Respuesta|Answer
@@ -1013,6 +1014,12 @@ Ver modelos para bajar|See models to download
 Abrir el chat|Open the chat
 Cambiar de modelo|Change model
 Encendiendo|Starting
+Cargando|Loading
+Cargando {}…|Loading {}…
+Cargando un modelo…|Loading a model…
+El modelo se está cargando: espera a que termine.|The model is loading: wait until it finishes.
+puede tardar alrededor de un minuto|it can take about a minute
+Se está poniendo en la tarjeta. Mientras tanto el servidor no contesta; suele tardar menos de un minuto.|It is being placed on the card. Meanwhile the server does not answer; it usually takes less than a minute.
 Encendiendo el modelo…|Starting the model…
 Se está cargando en la tarjeta. Suele tardar alrededor de un minuto.|It is loading onto the card. It usually takes about a minute.
 Sin modelos|No models
