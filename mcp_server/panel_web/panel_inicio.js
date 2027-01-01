@@ -25,7 +25,7 @@ vistaNueva("inicio", "Inicio", `
 <div class="cards" id="in-medidas">
  <div class="card"><div class="label">Memoria de la tarjeta</div><div class="value" id="in-vram" data-notr>—</div><div class="bar"><i id="in-vram-bar"></i></div></div>
  <div class="card"><div class="label">Tarjeta gráfica</div><div class="value" id="in-gpu" data-notr>—</div><div class="small" id="in-gpu-sub" data-notr></div></div>
- <div class="card"><div class="label">Velocidad de respuesta</div><div class="value" id="in-toks" data-notr>—</div><div class="small">media de las 10 últimas</div></div>
+ <div class="card"><div class="label">Velocidad de respuesta</div><div class="value" id="in-toks" data-notr>—</div><div class="small" id="in-toks-sub"></div></div>
  <div class="card"><div class="label">Peticiones desde el arranque</div><div class="value" id="in-pet" data-notr>—</div><div class="small" id="in-cola"></div></div>
 </div>
 <div class="fila" style="justify-content:flex-end;margin:-4px 0 0"><button data-ir="monitor">Ver todo en el Monitor</button></div>
@@ -80,7 +80,9 @@ function pintarEstado() {
   $("in-vram-bar").style.width = Math.min(100, g.vram_used_pct || 0) + "%";
   $("in-gpu").innerHTML = num(g.temperature_c) ? `${fmt(g.temperature_c)} °C <small>· ${fmt(g.gpu_utilization)} %</small>` : num(g.gpu_utilization) ? `${fmt(g.gpu_utilization)} <small>%</small>` : "—";
   $("in-gpu-sub").textContent = g.name || "";
-  $("in-toks").innerHTML = inf.avg_tok_s_last_10 ? `${fmt(inf.avg_tok_s_last_10, 1)} <small>tok/s</small>` : "—";
+  const vg = (e.velocidades || {}).generacion, ahora = inf.active && inf.active_tokens > 1 ? inf.ahora_tok_s : null, larga = vg && vg.larga.n ? vg.larga : null;
+  $("in-toks").innerHTML = num(ahora) || larga ? `${fmt(num(ahora) ? ahora : larga.valor, 1)} <small>tok/s</small>` : "—";
+  pon("in-toks-sub", num(ahora) ? "ahora mismo" : larga ? `media de las ${larga.n} últimas` : "sin datos todavía");
   $("in-pet").textContent = fmt(inf.total_sessions);
   const cola = t.queued ? Object.values(t.queued).reduce((a, b) => a + b, 0) : 0;
   pon("in-cola", cola ? `${cola} esperando turno` : "nadie esperando");

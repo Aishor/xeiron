@@ -276,6 +276,8 @@ class TelemetryMonitor:
                 "active_tokens": activa.generated_tokens if activa else 0,
                 "active_tok_s": round(activa.tok_per_sec, 1) if activa else 0,
                 "active_phase": fase,
+                "active_ttft_ms": round(activa.ttft_ms, 1) if activa else 0,
+                "active_prefill_tok_s": round(activa.prefill_tok_s, 1) if activa else 0,
                 "active_prompt_tokens": activa.prompt_tokens if activa else 0,
                 "active_reused_tokens": activa.reused_tokens if activa else 0,
                 "active_elapsed_s": round(time.perf_counter() - activa.t_start, 1) if activa else 0,

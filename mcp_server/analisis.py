@@ -101,6 +101,26 @@ def peticiones(desde: float = 0.0) -> list:
     return sorted(res, key=lambda p: p["t"])
 
 
+MIN_LECTURA = 512         # con menos tokens nuevos el tiempo es casi todo fijo y la velocidad de lectura no dice nada
+
+
+def velocidades(modelo: str, cuantas: tuple = (10, 100)) -> dict:
+    """Última petición de un modelo y medias de las últimas 10 y 100. Salen de lo guardado: no se pierden al reiniciar.
+
+    Las medias son tokens totales entre tiempo total: una respuesta de tres palabras no pesa como una de mil."""
+    ps = [p for p in peticiones(time.time() - 90 * 86400) if p["modelo"] == modelo]
+    gen = [(p["generados"], p["generados"] / p["tok_s"]) for p in ps if p["tok_s"] > 0 and p["generados"] > 1]
+    lee = [(p["prompt"] - p["reutilizados"], p["ttft_ms"] / 1000) for p in ps if p["ttft_ms"] > 0 and p["prompt"] - p["reutilizados"] >= MIN_LECTURA]
+    primero = [(p["ttft_ms"] / 1000, 1) for p in ps if p["ttft_ms"] > 0]
+
+    def medias(filas: list) -> dict:
+        def media(n):
+            v = filas[-n:]
+            return {"n": len(v), "valor": round(sum(a for a, _ in v) / sum(b for _, b in v), 3)} if v else {"n": 0, "valor": None}
+        return {"ultima": media(1)["valor"], "corta": media(cuantas[0]), "larga": media(cuantas[1])}
+    return {"modelo": modelo, "generacion": medias(gen), "lectura": medias(lee), "primero": medias(primero)}
+
+
 def percentiles(valores: list) -> dict:
     v = sorted(x for x in valores if x and x > 0)
     if not v:

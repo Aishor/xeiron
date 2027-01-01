@@ -61,7 +61,10 @@ Servidor|Server
 Conectando…|Connecting…
 Modelo|Model
 Generación|Generation
-media de las 10 últimas|average of the last 10
+media de las {n} últimas|average of the last {n}
+Medias de las últimas peticiones de este modelo|Averages over this model's latest requests
+ahora mismo|right now
+esperando el primer token|waiting for the first token
 Primer token|First token
 Tokens desde el arranque|Tokens since startup
 Caché de prefijo|Prefix cache

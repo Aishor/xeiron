@@ -138,6 +138,7 @@ async function monitor() {
     try { m = (await interior(at ? `mirar=1&mapas=1&capa=${$("at-capa").value}&cada=${$("at-cada").value}&desde=${ultimoT}` : mt ? "mirar=1" : "")).modelos[0]; if (!m) fallo = "No hay ningún modelo cargado."; }
     catch (e) { fallo = e.message; }
   }
+  const ya = m && m.trozos.activa && m.trozos.lista.filter(x => x.ms).pop(); leyendoA = ya ? 1000 * ya.n / ya.ms : null;
   $("mo-trozos-caja").hidden = !m; if (m && $("mt-ahora").open) pintarTrozos(m.kv, m.trozos);
   if ($("mt-equipo").open) await equipo(m);
   if (mt) motor(m, fallo);

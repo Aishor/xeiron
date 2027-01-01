@@ -264,6 +264,27 @@ class Estado:
         self.pc: dict = {}                        # última lectura del equipo (CPU, RAM, temperaturas...)
         self.minuto: list = []                    # lecturas pendientes de resumir en la base de datos
         self.t_minuto = time.time()
+        self.velocidades: dict = {}               # última petición y medias del modelo cargado
+        self._clave_vel, self._t_vel = None, 0.0
+        self._marca: tuple | None = None          # (hora, segundos de la petición, tokens) de la lectura anterior
+
+    def _ritmo(self, inf: dict, t: float) -> float:
+        """Velocidad de ahora mismo: tokens entre dos lecturas. La del servidor es la media desde que empezó la petición."""
+        antes, n, lleva = self._marca, inf.get("active_tokens") or 0, inf.get("active_elapsed_s") or 0
+        self._marca = (t, lleva, n) if inf.get("active") and n else None
+        if not self._marca:
+            return 0
+        if antes and lleva > antes[1] and n >= antes[2] and t > antes[0]:
+            return round((n - antes[2]) / (t - antes[0]), 1)
+        return inf.get("active_tok_s") or 0
+
+    def _medias(self, tel: dict) -> None:
+        """Rehace las medias al acabar una petición o cambiar de modelo, y cada 10 s por si el registro iba con retraso."""
+        modelo = (tel.get("loaded_models") or [""])[0]
+        clave = (modelo, (tel.get("inference") or {}).get("total_sessions"))
+        if clave != self._clave_vel or time.time() - self._t_vel > 10:
+            self.velocidades = analisis.velocidades(modelo) if modelo else {}
+            self._clave_vel, self._t_vel = clave, time.time()
 
     def xeiron(self, ruta: str, cuerpo: dict | None = None, timeout: float = 10.0) -> dict:
         """GET (o POST si hay cuerpo) a XEIRON. Devuelve dict o {'error': ...}."""
@@ -301,6 +322,9 @@ class Estado:
         t0 = time.time()
         self.pc = equipo.instantanea()
         tel = self.xeiron("/xeiron/telemetry", timeout=5.0)
+        t_tel = time.monotonic()
+        if "error" not in tel:
+            self._medias(tel)
         escucha = "error" in tel and not panel_api.apagado(self.xeiron_url)
         with self.lock:
             self.xeiron_ok = "error" not in tel
@@ -315,8 +339,9 @@ class Estado:
                 tel = {"gpu": g, "inference": {}, "loaded_models": []}
             else:
                 self.error = None
-            self.ultimo = tel
             gpu, inf = tel.get("gpu", {}), tel.get("inference", {})
+            inf["ahora_tok_s"] = self._ritmo(inf, t_tel)
+            self.ultimo = tel
             pc, segunda = self.pc, (self.pc.get("gpus") or [{}, {}])[1:2] or [{}]
             fila = {"cpu": pc.get("cpu"), "cpu_temp": pc.get("cpu_temp"), "ram_mb": (pc.get("ram") or {}).get("usada_mb"),
                     "gpu_uso": gpu.get("gpu_utilization"), "vram_mb": gpu.get("vram_used_mb"), "gpu_temp": gpu.get("temperature_c"),
@@ -330,7 +355,7 @@ class Estado:
                 "temp": gpu.get("temperature_c"),
                 "power": gpu.get("power_w"),
                 "vram_mb": gpu.get("vram_used_mb"),
-                "tok_s": inf.get("active_tok_s") or 0,
+                "tok_s": inf["ahora_tok_s"],
                 "ram_pct": (pc.get("ram") or {}).get("pct"), "pcie_rx": (pc.get("gpus") or [{}])[0].get("pcie_rx_mb"),
                 "pcie_tx": (pc.get("gpus") or [{}])[0].get("pcie_tx_mb"),
                 **{k: pc.get(k) for k in ("cpu", "cpu_temp", "disco_lee", "disco_escribe", "red_baja", "red_sube")},
@@ -462,7 +487,7 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta == "/api/estado":
             with e.lock:
                 return self._json({"xeiron_url": e.xeiron_url, "version": VERSION, "error": e.error, "xeiron_ok": e.xeiron_ok,
-                                   "cargando": e.carga(), "encendiendo": not e.xeiron_ok and panel_api.servidor_estado()["en_curso"], "telemetria": e.ultimo, "equipo": e.pc,
+                                   "cargando": e.carga(), "encendiendo": not e.xeiron_ok and panel_api.servidor_estado()["en_curso"], "telemetria": e.ultimo, "velocidades": e.velocidades, "equipo": e.pc,
                                    "historial": list(e.historial), "eventos": list(e.eventos)[::-1],
                                    "ahora": time.time()})
         if ruta == "/api/modelos":

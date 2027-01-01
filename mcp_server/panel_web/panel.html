@@ -58,6 +58,8 @@ main{max-width:1600px;width:100%;margin:0 auto;padding:18px 24px;min-width:0}
 .label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.7px}
 .value{font-size:24px;font-weight:600;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.value small{font-size:13px;font-weight:400;color:var(--muted)}
 .small{font-size:12px;color:var(--muted)}
+.ritmo .value{font-size:28px;margin:0}.ritmo>div{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;line-height:1.35}.ritmo>div:empty{display:none}.ritmo b{font-weight:600;font-variant-numeric:tabular-nums}
+.ritmo>div:nth-child(2){color:color-mix(in srgb,var(--ink) 60%,var(--muted))}.ritmo>div:nth-child(2) b{font-size:19px}.ritmo>div:nth-child(3){color:var(--muted)}.ritmo>div:nth-child(3) b{font-size:14px}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted);margin-right:8px}
 .ok .dot{background:var(--good)}.busy .dot{background:var(--warn)}.bad .dot{background:var(--bad)}
 .bar{height:6px;border-radius:3px;background:var(--surface2);margin-top:6px;overflow:hidden}.bar>i{display:block;height:100%;background:var(--s1);width:0}
@@ -109,9 +111,9 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-co
  <div class="panel mando"><div class="mando-estado"><div id="c-estado" class="value"><span class="dot"></span><span id="estado">Conectando…</span></div><div><div id="modelo" data-notr>—</div><div id="modelo-sub" class="small">—</div></div><div id="modelo-firma"></div></div><div id="url" class="small" data-notr></div></div>
  <details class="bloque" id="mt-ahora" open><summary><h2>Qué está haciendo</h2><span class="small">la petición en curso, o la última</span></summary><div class="dentro">
  <div class="cards">
-  <div class="card"><div class="label">Generación</div><div id="toks" class="value">—</div><div id="toks-sub" class="small">media de las 10 últimas</div></div>
-  <div class="card"><div class="label">Lectura del prompt</div><div id="prefill" class="value">—</div><div class="small">media de las 10 últimas</div></div>
-  <div class="card"><div class="label">Primer token</div><div id="ttft" class="value">—</div><div class="small">media de las 10 últimas</div></div>
+  <div class="card"><div class="label">Generación</div><div class="ritmo"><div><span id="toks" class="value">—</span><span id="toks-sub" class="small"></span></div><div id="toks-corta" title="Medias de las últimas peticiones de este modelo"></div><div id="toks-larga" title="Medias de las últimas peticiones de este modelo"></div></div></div>
+  <div class="card"><div class="label">Lectura del prompt</div><div class="ritmo"><div><span id="prefill" class="value">—</span><span id="prefill-sub" class="small"></span></div><div id="prefill-corta" title="Medias de las últimas peticiones de este modelo"></div><div id="prefill-larga" title="Medias de las últimas peticiones de este modelo"></div></div></div>
+  <div class="card"><div class="label">Primer token</div><div class="ritmo"><div><span id="ttft" class="value">—</span><span id="ttft-sub" class="small"></span></div><div id="ttft-corta" title="Medias de las últimas peticiones de este modelo"></div><div id="ttft-larga" title="Medias de las últimas peticiones de este modelo"></div></div></div>
   <div class="card"><div class="label">Borrador</div><div id="mtp" class="value">—</div><div id="mtp-sub" class="small">—</div></div>
   <div class="card"><div class="label">Caché de prefijo</div><div id="cache" class="value">—</div><div id="cache-sub" class="small">—</div></div>
   <div class="card"><div class="label">En espera</div><div id="cola" class="value">—</div><div id="cola-sub" class="small">—</div></div>
@@ -279,7 +281,15 @@ function barras(id, filas, series, pie = ["antiguas", "recientes →"]) {
 }
 
 // ── Estado en vivo: cabecera y primer bloque del Monitor ──
-let ultimoEstado = null;
+let ultimoEstado = null, leyendoA = null;                    // leyendoA: velocidad del último trozo de prompt leído (la pone el Monitor)
+/** Tarjeta con tres cifras, una encima de otra: lo de ahora (o la última petición, si no hay nada en curso), la media corta y la larga. */
+function velocidad(id, v, ahora, cuando, unidad, d) {
+  const hay = num(ahora), valor = hay ? ahora : v && v.ultima;
+  $(id).innerHTML = num(valor) ? `${fmt(valor, d)} <small>${unidad}</small>` : "—";
+  $(id + "-sub").textContent = hay ? cuando : num(valor) ? "última petición" : "sin datos todavía";
+  const media = (m, ver) => ponHTML(m, ver ? `<b>${fmt(ver.valor, d)}</b><span class="small">media de las ${ver.n} últimas</span>` : "");
+  media($(id + "-corta"), v && v.corta.n ? v.corta : null); media($(id + "-larga"), v && v.larga.n > v.corta.n ? v.larga : null);
+}
 async function refrescar() {
   try {
     const e = await api("/api/estado"); ultimoEstado = e;
@@ -295,10 +305,11 @@ async function refrescar() {
     caido(apagado && !ocupado ? "El modelo está apagado: solo se muestran los datos de la tarjeta." : "", true); $("caido").title = e.error || "";
     const nombre = (e.cargando && e.cargando.modelo) || cargados[0] || "—"; $("modelo").textContent = nombre;
     $("modelo-sub").textContent = ocupado ? "puede tardar alrededor de un minuto" : mod.variant ? `${mod.variant} · contexto ${corto(mod.ctx)}` : cargados.length ? "cargado" : "ninguno cargado";
-    $("toks").innerHTML = `${fmt(activo && inf.active_tok_s ? inf.active_tok_s : inf.avg_tok_s_last_10, 1)} <small>tok/s</small>`;
-    $("toks-sub").textContent = activo && inf.active_tok_s ? "petición en curso" : "media de las 10 últimas";
-    $("prefill").innerHTML = `${fmt(inf.avg_prefill_tok_s_last_10)} <small>tok/s</small>`;
-    $("ttft").innerHTML = `${fmt(num(inf.avg_ttft_ms_last_10) ? inf.avg_ttft_ms_last_10 / 1000 : null, 2)} <small>s</small>`;
+    const vel = e.velocidades || {}, leyendo = activo && inf.active_phase === "prefill", nuevos = (inf.active_prompt_tokens || 0) - (inf.active_reused_tokens || 0);
+    if (!leyendo) leyendoA = null;
+    velocidad("toks", vel.generacion, activo && !leyendo && inf.active_tokens > 1 ? inf.ahora_tok_s : null, "ahora mismo", "tok/s", 1);
+    velocidad("prefill", vel.lectura, leyendo ? leyendoA : activo && nuevos >= 512 && inf.active_prefill_tok_s ? inf.active_prefill_tok_s : null, leyendo ? "ahora mismo" : "petición en curso", "tok/s", 0);
+    velocidad("ttft", vel.primero, leyendo ? inf.active_elapsed_s : activo && inf.active_ttft_ms ? inf.active_ttft_ms / 1000 : null, leyendo ? "esperando el primer token" : "petición en curso", "s", 2);
     $("tokens").textContent = corto(inf.total_generated_tokens);
     $("tokens-sub").textContent = `generados · ${corto(inf.total_prompt_tokens)} de prompt · ${fmt(inf.total_sessions)} peticiones`;
     const reus = inf.total_prompt_tokens ? 100 * inf.total_reused_tokens / inf.total_prompt_tokens : null;
