@@ -397,7 +397,7 @@ def instalar() -> bool:
         if getattr(capa, "es_enr", False) and capa.is_initialized and (capa.verificando or T == 1):
             pos = capa.pos_ext if capa.verificando else capa.cumulative_length.reshape(1).to(torch.int64)
             capa.escribir(key_states, value_states, pos)
-            o = capa.atender(query_states, pos, self.scaling)
+            o = capa.atender(query_states, pos, self.scaling, anc=getattr(capa, "anc", None) if capa.verificando else None)
             if not capa.verificando:
                 capa.cumulative_length.add_(1)
             return self.o_proj(mul_sigmoid_fusionado(o.reshape(*input_shape, -1), gate_raw)), None
@@ -406,12 +406,14 @@ def instalar() -> bool:
             from nucleo.transformer.Code_Triton.atencion_multi import atencion_multi
             if getattr(capa, "es_cuant", False):
                 capa.escribir(key_states, value_states)
-                o = atencion_multi(query_states[0].transpose(0, 1), capa.k_q, capa.v_q, capa.pos_ext.to(torch.int32), self.scaling, k_s=capa.k_s, v_s=capa.v_s)
+                o = atencion_multi(query_states[0].transpose(0, 1), capa.k_q, capa.v_q, capa.pos_ext.to(torch.int32), self.scaling, k_s=capa.k_s, v_s=capa.v_s,
+                                   anc=getattr(capa, "anc", None), prof=getattr(capa, "prof", None))
                 return self.o_proj(mul_sigmoid_fusionado(o.reshape(*input_shape, -1), gate_raw)), None
             k_c, v_c = cache.update(key_states, value_states, self.layer_idx)
             anillo = getattr(capa, "anillo", False)
             o = atencion_multi(query_states[0].transpose(0, 1), k_c, v_c, capa.pos_ext.to(torch.int32), self.scaling,
-                               ring=anillo, ventana=int(capa.ventana) if anillo else 0)
+                               ring=anillo, ventana=int(capa.ventana) if anillo else 0,
+                               anc=getattr(capa, "anc", None), prof=getattr(capa, "prof", None))
             return self.o_proj(mul_sigmoid_fusionado(o.reshape(*input_shape, -1), gate_raw)), None
         # Decode con la cache global en int8 o int4: el kernel la lee directamente. Por update() se descuantizaba la cache ENTERA a bf16 en
         # cada token (A4-S a 100K: 32,7 tok/s y ~200 MiB mas en el grafo).

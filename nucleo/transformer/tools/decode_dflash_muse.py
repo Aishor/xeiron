@@ -26,6 +26,7 @@ from types import SimpleNamespace
 import torch
 import torch.nn.functional as F
 
+from nucleo.transformer.tools.arbol_aceptar import caminar, caminar_temperatura, compactar
 from nucleo.transformer.tools.cache_anillo import CapaAnillo, CapaGlobalPos
 from nucleo.transformer.tools.cache_kv_cuant import CapaGlobalPosCuant
 from nucleo.transformer.tools.control_borrador import ControlBorrador
@@ -90,6 +91,7 @@ class BorradorDFlash:
         self.topk, self.gs = d["selector_top_k"], d["conv_group_size"]
         self.mult, self.tope = float(d.get("output_multiplier", 1.0)), d.get("final_logit_softcapping")
         assert d["block_size"] == BLOQUE
+        self.arbol = False                                  # XEIRON_DFLASH_ARBOL: proponer() devuelve un arbol (buffers tok, prof, padre, anc)
         self.R = self.V + 2 * BLOQUE
         self.inv = 1.0 / (c["rope_parameters"]["rope_theta"] ** (torch.arange(0, self.hd, 2, device=dev).float() / self.hd))
         self.k = torch.zeros(self.L, self.Hkv, self.R, self.hd, dtype=BF, device=dev)
@@ -187,6 +189,15 @@ class BorradorDFlash:
             lg = torch.tanh(lg / self.tope) * self.tope
         u, cand = lg.topk(self.topk, -1)
         z = lin["candidate_selector.hidden_projection"](h).float()
+        if self.arbol:
+            from nucleo.transformer.Code_Cpp import arbol
+            tok, prof, padre, anc = arbol.construir(u, cand, z, w["candidate_selector.predecessor_codebook"],
+                                                    w["candidate_selector.successor_codebook"], ancla, n + 1)
+            self.tok[:n + 1].copy_(tok)
+            self.prof[:n + 1].copy_(prof)
+            self.padre[:n + 1].copy_(padre)
+            self.anc[:n + 1].copy_(anc)
+            return tok[1:].to(torch.long)
         suc = w["candidate_selector.successor_codebook"][cand].float()                       # [15, topk, rango]
         pre, ant, camino = w["candidate_selector.predecessor_codebook"], ancla.view(1), []
         for j in range(n):
@@ -247,6 +258,15 @@ class DecodificadorDFlashMuse(DecodificadorGrafo):
         self.ent = torch.zeros(1, BLOQUE, D, dtype=BF, device=self.dev)
         self.prop = torch.zeros(BLOQUE - 1, dtype=torch.long, device=self.dev)
         self._est, self._modo = {}, None
+        # arbol de candidatos: las filas de la verificacion son nodos; en cadena prof[t]=t y anc[t]=(2<<t)-1
+        self.arbol = os.environ.get("XEIRON_DFLASH_ARBOL", "1") != "0"    # XEIRON_DFLASH_ARBOL=0: cadena
+        if self.arbol:
+            b = self.borr
+            b.arbol = True
+            b.tok, b.prof, b.padre, b.anc = (torch.zeros(BLOQUE, dtype=torch.int32, device=self.dev) for _ in range(4))
+            self._en_cadena()
+            for c in self.cache.layers:
+                c.anc, c.prof = b.anc, b.prof
         ult = self.borr.ids[-1]
         for i in self.borr.ids:
             base.layers[i].register_forward_hook(lambda _m, _a, y, i=i: self._gancho(i, y, i == ult))
@@ -258,6 +278,13 @@ class DecodificadorDFlashMuse(DecodificadorGrafo):
         self.uso = {t: 0 for t in self.tams}
         self.copiar = os.environ.get("XEIRON_REPETICION", "1") == "1"     # prompt lookup: rondas que copian de la conversacion (repeticion.py)
         self.copias = self.copiados = 0             # rondas de copia y tokens que confirmaron
+
+    def _en_cadena(self):
+        """Buffers del arbol en forma de cadena (rondas de copia, pausa y captura): la verificacion de siempre."""
+        t = torch.arange(BLOQUE, dtype=torch.int32, device=self.dev)
+        self.borr.prof.copy_(t)
+        self.borr.padre.copy_(t - 1)
+        self.borr.anc.copy_((2 << t) - 1)
 
     # ---- estados intermedios del modelo grande ----
     def _gancho(self, i, y, ultimo):
@@ -296,7 +323,8 @@ class DecodificadorDFlashMuse(DecodificadorGrafo):
         self.prop[:T - 1].copy_(self.borr.proponer(self.F, self.f0, self.ancla_emb, self.ancla, self.pos, T - 1))
 
     def _paso_verificar(self, T):
-        out = self.m(inputs_embeds=self.ent[:, :T], cache=self.cache, position_ids=(self.pos + torch.arange(T, device=self.dev)).view(1, T),
+        prof = self.borr.prof[:T] if self.arbol else torch.arange(T, device=self.dev)
+        out = self.m(inputs_embeds=self.ent[:, :T], cache=self.cache, position_ids=(self.pos + prof).view(1, T),
                      attention_mask={"full_attention": None, "sliding_attention": None}, use_cache=True, logits_to_keep=T)
         return out.logits[0], out.logits[0].argmax(-1)
 
@@ -422,6 +450,8 @@ class DecodificadorDFlashMuse(DecodificadorGrafo):
                 if self.control and not self.control.usar_borrador():
                     if not en_f0:                   # filas aceptadas de la ultima ronda, antes de que el paso suelto pise F
                         ini, en_f0 = self._guardar_estados(pend, ini, p), True
+                    if self.arbol:
+                        self._en_cadena()
                     self.ent[:, :1].copy_(self._embeber([z]), non_blocking=True)
                     self.g_ver[1].replay()
                     pend.append(self.F[:1].clone())
@@ -443,6 +473,8 @@ class DecodificadorDFlashMuse(DecodificadorGrafo):
                     if not en_f0:
                         ini = self._guardar_estados(pend, ini, p)
                     self.prop[:T - 1].copy_(torch.tensor(d), non_blocking=True)
+                    if self.arbol:
+                        self._en_cadena()
                 else:
                     if pend:
                         if not en_f0:               # lo que dejo en F la ultima ronda de copia
@@ -457,7 +489,19 @@ class DecodificadorDFlashMuse(DecodificadorGrafo):
                 self.ent[:, :T].copy_(self._embeber([z] + d), non_blocking=True)
                 self.g_ver[T].replay()
                 lgs, arg = self.sal[T]
-                if temperature <= 0:
+                if self.arbol and not copia:
+                    padre = self.borr.padre[:T].tolist()
+                    toks = [z] + d
+                    if temperature <= 0:
+                        camino, z = caminar(arg, toks, padre)
+                    else:
+                        camino, z = caminar_temperatura(probs_filtradas(lgs, temperature, top_p, top_k), toks, padre)
+                    k = len(camino) - 1
+                    d = [toks[m] for m in camino[1:]]             # la rama aceptada, ya como cadena
+                    if camino != list(range(k + 1)):
+                        compactar(self.cache.layers, camino, p)
+                        self.F[:k + 1] = self.F[torch.tensor(camino, device=self.dev)]
+                elif temperature <= 0:
                     a = arg.tolist()
                     k = 0
                     while k < T - 1 and d[k] == a[k]:

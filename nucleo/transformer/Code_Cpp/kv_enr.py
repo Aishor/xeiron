@@ -149,17 +149,21 @@ class CapaGlobalEnr(StaticLayer):
         self.cumulative_length.add_(key_states.shape[2])
         return self.expandir(int(self.cumulative_length))
 
-    def atender(self, q: torch.Tensor, pos: torch.Tensor, escala: float) -> torch.Tensor:
+    def atender(self, q: torch.Tensor, pos: torch.Tensor, escala: float, anc: torch.Tensor = None) -> torch.Tensor:
         _, Hq, T, D = q.shape
         H, dev = self.num_heads, q.device
         if T > 16 or D != HD or Hq != H * G:
             raise NotImplementedError(f"cache KV con enrejado: consultas {tuple(q.shape)}")
+        if anc is None:                                   # cadena: anc[t] = (1 << (t + 1)) - 1, como hoy
+            anc = (2 << torch.arange(T, dtype=torch.int32, device=dev)) - 1      # sin listas de Python: se llama dentro del grafo
+        else:
+            anc = anc.contiguous()
         S = min(-(-self.L // PP), max(1, POR_SM * _sm(dev) // (H * -(-T // 8))))
         qa, qs = torch.empty(H, T, 4, 32, 4, dtype=torch.int32, device=dev), torch.empty(H, T, G, dtype=torch.float32, device=dev)
         po, pml = torch.empty(H, T, S, G, HD, dtype=torch.float32, device=dev), torch.empty(H, T, S, G, 2, dtype=torch.float32, device=dev)
         o = torch.empty(T, Hq, HD, dtype=torch.bfloat16, device=dev)
         _lanza("kv_enr_consultas", self.bits, (H * T, 1, 1), 128, q.contiguous(), self.tq, qa, qs, H, T)
-        _lanza("kv_enr_atencion", self.bits, (S, H, -(-T // 8)), 256, qa, qs, self.kc, self.vc, self.cab, _tabla(dev, self.bits), po, pml, pos, ESCALA_TABLA[self.bits], float(escala), T, self.L)
+        _lanza("kv_enr_atencion", self.bits, (S, H, -(-T // 8)), 256, qa, qs, self.kc, self.vc, self.cab, _tabla(dev, self.bits), po, pml, pos, ESCALA_TABLA[self.bits], float(escala), T, self.L, anc)
         _lanza("kv_enr_reducir", self.bits, (H * T, 1, 1), 128, po, pml, self.iv, self.mv, o, H, T, S)
         return o
 

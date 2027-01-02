@@ -34,6 +34,7 @@ typedef signed char int8_t;
 typedef unsigned short uint16_t;
 typedef unsigned int uint32_t;
 typedef long long int64_t;
+typedef int int32_t;
 
 #define INF __int_as_float(0x7f800000)
 #define HD 128                  // dimension de la cabeza
@@ -364,7 +365,7 @@ __device__ __forceinline__ void mma_f16(uint32_t (&d)[2], const uint32_t (&a)[4]
 // Parciales: po [NKV, T, S, 16, 128] (sin dividir por la suma) y pml [NKV, T, S, 16, 2] (maximo, suma). grid (S, NKV, (T + 7) / 8), 256 hilos.
 extern "C" __global__ void __launch_bounds__(256) kv_enr_atencion(const uint4* __restrict__ qa, const float* __restrict__ qs, const uint8_t* __restrict__ kc,
     const uint8_t* __restrict__ vc, const uint16_t* __restrict__ cab, const int8_t* __restrict__ tabla, float* __restrict__ po, float* __restrict__ pml,
-    const int64_t* __restrict__ pos, float s_tab, float escala, int T, int L)
+    const int64_t* __restrict__ pos, float s_tab, float escala, int T, int L, const int32_t* __restrict__ anc)
 {
     __shared__ __align__(16) uint16_t lut[4096];
     __shared__ __align__(16) uint8_t ck[PP][NB], cv[PP][NB];
@@ -376,6 +377,7 @@ extern "C" __global__ void __launch_bounds__(256) kv_enr_atencion(const uint4* _
     const int s = blockIdx.x, S = gridDim.x, h = blockIdx.y, t = blockIdx.z * 8 + warp;
     const bool vale = t < T;
     const int64_t p0 = pos[0], n = p0 + T;
+    const int32_t anc_t = vale ? anc[t] : 0;              // bit m puesto si el nodo m esta en el camino raiz..t (cadena: (1 << (t + 1)) - 1)
     for (int i = tid; i < 512; i += 256) reinterpret_cast<uint4*>(lut)[i] = __ldg(reinterpret_cast<const uint4*>(tabla) + i);
     const size_t fila = ((size_t) h * T + t);
     uint4 A[4];
@@ -455,11 +457,14 @@ extern "C" __global__ void __launch_bounds__(256) kv_enr_atencion(const uint4* _
                 }
                 P[j][0] *= e0; P[j][1] *= e0; P[j][2] *= e1; P[j][3] *= e1;
             }
-            if (ini + PP > p0 + t + 1) {                  // ultimo trozo: la consulta t solo ve hasta p0 + t
+            if (ini + PP > p0) {                          // trozo que toca el bloque: la consulta t solo ve p < p0 o los nodos de su camino
                 #pragma unroll
                 for (int j = 0; j < 8; ++j)
                     #pragma unroll
-                    for (int i = 0; i < 4; ++i) if (ini + 8 * j + 2 * c + (i & 1) > p0 + t) P[j][i] = -INF;
+                    for (int i = 0; i < 4; ++i) {
+                        const int64_t p = ini + 8 * j + 2 * c + (i & 1);
+                        if (p >= p0 && ((anc_t >> (p - p0)) & 1) == 0) P[j][i] = -INF;
+                    }
             }
             // --- softmax en linea ---
             float m[2] = {-INF, -INF}, l[2] = {0.f, 0.f}, a[2];
