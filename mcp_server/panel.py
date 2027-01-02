@@ -464,7 +464,7 @@ class Manejador(BaseHTTPRequestHandler):
     def do_GET(self):
         e = self.estado
         ruta = self.path.split("?")[0]
-        if ruta in ("/idioma.js", "/panel_ia.js", "/panel_monitor.js", "/panel_modelos.js", "/panel_vivo.js", "/panel_inicio.js"):
+        if ruta in ("/idioma.js", "/panel_ia.js", "/panel_monitor.js", "/panel_modelos.js", "/panel_vivo.js", "/panel_inicio.js", "/panel_ayuda.js"):
             return self._estatico(ruta[1:], "text/javascript; charset=utf-8")
         if ruta in _IMAGENES:
             return self._estatico(*_IMAGENES[ruta])
