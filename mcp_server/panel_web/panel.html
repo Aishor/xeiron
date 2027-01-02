@@ -78,6 +78,7 @@ table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:ta
 th{color:var(--muted);font-weight:500;font-size:11px;text-transform:uppercase;position:sticky;top:0;background:var(--surface)}
 td.mono{font-family:var(--mono);font-size:12px}td.largo{white-space:normal;min-width:260px}
 .tag{font-size:11px;border-radius:5px;padding:2px 7px;background:var(--surface2)}
+#modelo-activo{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px}#modelo-activo:empty{display:none}#modelo-activo .tag{font-size:12px;padding:3px 9px}#modelo-activo .no{color:var(--muted);background:none;border:1px solid var(--line)}#modelo-activo .no::before{content:"○ "}
 .tag.on::before{content:"● ";color:var(--good)}.tag.err::before{content:"▲ ";color:var(--bad)}.tag.av::before{content:"◆ ";color:var(--warn)}
 .firma{display:inline-block;cursor:pointer;white-space:nowrap;border:1px solid var(--line);font-weight:400;letter-spacing:0;text-transform:none;vertical-align:middle}.firma:hover{border-color:var(--s1)}.firma.on{color:var(--good)}.firma.on::before{content:none}
 #modelo-firma:empty,#in-firma:empty,#cab-firma:empty{display:none}#cab-firma{margin-left:8px;flex:none}#in-firma{margin:0 0 12px}#firma-info p{margin:10px 0;overflow-wrap:anywhere}
@@ -108,7 +109,7 @@ footer{margin-top:14px;font-size:12px;color:var(--muted);display:flex;justify-co
 <div id="caido" class="notice" hidden><span id="caido-texto"></span><button id="caido-encender">Encender</button></div>
 
 <div class="vista" id="v-monitor">
- <div class="panel mando"><div class="mando-estado"><div id="c-estado" class="value"><span class="dot"></span><span id="estado">Conectando…</span></div><div><div id="modelo" data-notr>—</div><div id="modelo-sub" class="small">—</div></div><div id="modelo-firma"></div></div><div id="url" class="small" data-notr></div></div>
+ <div class="panel mando"><div class="mando-estado"><div id="c-estado" class="value"><span class="dot"></span><span id="estado">Conectando…</span></div><div><div id="modelo" data-notr>—</div><div id="modelo-sub" class="small">—</div></div><div id="modelo-firma"></div></div><div id="url" class="small" data-notr></div><div id="modelo-activo"></div></div>
  <details class="bloque" id="mt-ahora" open><summary><h2>Qué está haciendo</h2><span class="small">la petición en curso, o la última</span></summary><div class="dentro">
  <div class="cards">
   <div class="card"><div class="label">Generación</div><div class="ritmo"><div><span id="toks" class="value">—</span><span id="toks-sub" class="small"></span></div><div id="toks-corta" title="Medias de las últimas peticiones de este modelo"></div><div id="toks-larga" title="Medias de las últimas peticiones de este modelo"></div></div></div>
@@ -281,6 +282,22 @@ function barras(id, filas, series, pie = ["antiguas", "recientes →"]) {
 }
 
 // ── Estado en vivo: cabecera y primer bloque del Monitor ──
+/** Etiquetas con lo que tiene en uso el modelo cargado: punto verde, activo; círculo vacío, apagado. Lo que ese modelo no tiene no sale. */
+function activas(a) {
+  if (!a) return "";
+  const t = [], pon = (v, si, no, ayuda) => { if (v !== undefined) t.push(`<span class="tag ${v ? "on" : "no"}" title="${ayuda}">${v ? si : no}</span>`); };
+  pon(a.kv, `Caché K/V ${esc(a.kv)}`, "", "Formato en que se guarda el contexto. bf16 es sin comprimir; los demás ocupan menos memoria.");
+  pon(a.draft, a.draft === "mtp" ? "Borrador MTP" : "Borrador DFlash-2", "Sin borrador", "Propone varios tokens de golpe y el modelo los comprueba: responde más rápido.");
+  pon(a.tree, "Árbol de candidatos", "Sin árbol", "El borrador propone varios caminos a la vez en lugar de uno solo.");
+  pon(a.copy, "Copia de texto", "Sin copia de texto", "Si la respuesta repite algo que ya está en la conversación, lo copia en bloque.");
+  pon(a.vision === undefined ? undefined : a.vision !== "off", a.vision === "residente" ? "Visión fija" : "Visión a demanda", "Sin visión", "A demanda: solo ocupa la tarjeta mientras lee una imagen. Fija: está siempre cargada.");
+  pon(a.thinking, "Razona", "Sin razonamiento", "Lo que hace si el programa que pregunta no dice nada.");
+  pon(a.prefix, "Reutiliza el prompt", "Sin reutilizar el prompt", "No vuelve a leer la parte de la conversación que ya había leído.");
+  pon(a.chats, "Chats en RAM", "Sin chats en RAM", "Guarda otras conversaciones en la RAM para volver a ellas sin releerlas.");
+  pon(a.int8, "Lectura INT8", "Lectura bf16", "Modo de cálculo al leer el prompt. INT8 es más rápido.");
+  pon(a.tensor, "Tensor cores", "Sin tensor cores", "Usa los tensor cores de la tarjeta al comprobar el borrador.");
+  return t.join("");
+}
 let ultimoEstado = null, leyendoA = null;                    // leyendoA: velocidad del último trozo de prompt leído (la pone el Monitor)
 /** Tarjeta con tres cifras, una encima de otra: lo de ahora (o la última petición, si no hay nada en curso), la media corta y la larga. */
 function velocidad(id, v, ahora, cuando, unidad, d) {
@@ -304,7 +321,8 @@ async function refrescar() {
     $("mt-ahora").hidden = apagado;                          // sin servidor serían todo rayas
     caido(apagado && !ocupado ? "El modelo está apagado: solo se muestran los datos de la tarjeta." : "", true); $("caido").title = e.error || "";
     const nombre = (e.cargando && e.cargando.modelo) || cargados[0] || "—"; $("modelo").textContent = nombre;
-    $("modelo-sub").textContent = ocupado ? "puede tardar alrededor de un minuto" : mod.variant ? `${mod.variant} · contexto ${corto(mod.ctx)}` : cargados.length ? "cargado" : "ninguno cargado";
+    $("modelo-sub").textContent = ocupado ? "puede tardar alrededor de un minuto" : mod.active ? `contexto ${corto(mod.ctx)}` : mod.variant ? `${mod.variant} · contexto ${corto(mod.ctx)}` : cargados.length ? "cargado" : "ninguno cargado";
+    ponHTML($("modelo-activo"), ocupado || apagado ? "" : activas(mod.active));
     const vel = e.velocidades || {}, leyendo = activo && inf.active_phase === "prefill", nuevos = (inf.active_prompt_tokens || 0) - (inf.active_reused_tokens || 0);
     if (!leyendo) leyendoA = null;
     velocidad("toks", vel.generacion, activo && !leyendo && inf.active_tokens > 1 ? inf.ahora_tok_s : null, "ahora mismo", "tok/s", 1);

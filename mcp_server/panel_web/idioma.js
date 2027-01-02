@@ -63,6 +63,36 @@ Modelo|Model
 Generación|Generation
 media de las {n} últimas|average of the last {n}
 Medias de las últimas peticiones de este modelo|Averages over this model's latest requests
+Caché K/V {}|K/V cache {}
+Formato en que se guarda el contexto. bf16 es sin comprimir; los demás ocupan menos memoria.|Format used to store the context. bf16 is uncompressed; the others take less memory.
+Borrador DFlash-2|DFlash-2 draft model
+Borrador MTP|MTP draft model
+Propone varios tokens de golpe y el modelo los comprueba: responde más rápido.|Proposes several tokens at once and the model checks them: faster answers.
+Árbol de candidatos|Candidate tree
+Sin árbol|No candidate tree
+El borrador propone varios caminos a la vez en lugar de uno solo.|The draft model proposes several paths at once instead of just one.
+Copia de texto|Text copying
+Sin copia de texto|No text copying
+Si la respuesta repite algo que ya está en la conversación, lo copia en bloque.|If the answer repeats something already in the conversation, it is copied in one go.
+Visión fija|Vision always loaded
+Visión a demanda|Vision on demand
+Sin visión|No vision
+A demanda: solo ocupa la tarjeta mientras lee una imagen. Fija: está siempre cargada.|On demand: it only takes up the card while reading an image. Always loaded: it stays there.
+Razona|Thinking
+Sin razonamiento|No thinking
+Lo que hace si el programa que pregunta no dice nada.|What it does when the client does not say.
+Reutiliza el prompt|Prompt reuse
+Sin reutilizar el prompt|No prompt reuse
+No vuelve a leer la parte de la conversación que ya había leído.|It does not reread the part of the conversation it has already read.
+Chats en RAM|Chats in RAM
+Sin chats en RAM|No chats in RAM
+Guarda otras conversaciones en la RAM para volver a ellas sin releerlas.|Keeps other conversations in RAM so it can return to them without rereading.
+Lectura INT8|INT8 reading
+Lectura bf16|bf16 reading
+Modo de cálculo al leer el prompt. INT8 es más rápido.|Compute mode used to read the prompt. INT8 is faster.
+Tensor cores|Tensor cores
+Sin tensor cores|No tensor cores
+Usa los tensor cores de la tarjeta al comprobar el borrador.|Uses the card's tensor cores when checking the draft.
 ahora mismo|right now
 esperando el primer token|waiting for the first token
 Primer token|First token

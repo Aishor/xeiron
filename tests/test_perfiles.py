@@ -401,6 +401,22 @@ def test_telemetria_de_chats_y_copia():
     assert not {"copy", "chats"} & set(api_xeiron._detalle_cargado("m", N(decoder=N(_prefijo=N(stats={})))))      # motor anterior
 
 
+def test_telemetria_dice_lo_que_esta_activo(monkeypatch):
+    from types import SimpleNamespace as N
+    monkeypatch.setattr(api_xeiron, "_manager", None)
+    kv = lambda f: N(kv=lambda: {"capas": [{"tipo": "ventana", "formato": "bfloat16"}, {"tipo": "global", "formato": f}]})
+    dec = N(copiar=True, copias=0, copiados=0, arbol=False, _prefijo=N(stats={}, archivo=None))
+    a = api_xeiron._detalle_cargado("m", N(decoder=dec, variante="dflash", vision_modo="demanda", vigilante=kv("enr5")))["active"]
+    assert (a["draft"], a["tree"], a["copy"], a["kv"], a["vision"], a["prefix"], a["chats"]) == ("dflash", False, True, "enr5", "demanda", True, False)
+    a = api_xeiron._detalle_cargado("m", N(decoder=N(_prefijo=None, arbol=True), variante="normal", vigilante=kv("bfloat16")))["active"]
+    assert a["draft"] is False and a["kv"] == "bf16" and "tree" not in a and a["vision"] == "off"      # sin borrador no hay árbol que enseñar
+
+    def falla():
+        raise RuntimeError("x")
+    d = api_xeiron._detalle_cargado("m", N(decoder=dec, variante="dflash", vigilante=N(kv=falla)))
+    assert "active" not in d and "RuntimeError" in d["active_error"] and d["variant"] == "dflash"      # el resto de la telemetría sigue
+
+
 def test_modelo_que_este_entorno_no_sabe_abrir():
     from types import SimpleNamespace as N
     raro = N(model_id="r", capacidades=N(arquitectura="arquitectura_inventada"))

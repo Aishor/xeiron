@@ -19,6 +19,7 @@ Expone funcionalidad que no existe en las APIs OpenAI/Ollama:
 from __future__ import annotations
 
 import json
+import sys
 import time
 from typing import Any, Dict, Optional, List
 
@@ -28,7 +29,7 @@ from pydantic import BaseModel
 
 from nucleo.common import autenticidad
 from nucleo.transformer.server import perfiles
-from nucleo.transformer.server.model_manager import defecto_de
+from nucleo.transformer.server.model_manager import ajustes_de_respuesta, defecto_de
 
 router = APIRouter(prefix="/xeiron", tags=["xeiron"])
 
@@ -280,11 +281,44 @@ async def get_telemetry():
     return stats
 
 
+def _activo(model_id, cargado) -> dict:
+    """Lo que está en uso de verdad en el modelo cargado, mirado en el propio decodificador y no en los ajustes pedidos.
+    Lo que ese modelo no tiene no aparece; False es que lo tiene y está apagado."""
+    dec, variante = getattr(cargado, "decoder", None), getattr(cargado, "variante", None) or ""
+    r = {"draft": "dflash" if variante.startswith("dflash") else "mtp" if "mtp" in variante else False, "vision": getattr(cargado, "vision_modo", "off")}
+    vig = getattr(cargado, "vigilante", None)
+    if vig is not None:
+        formatos = [c["formato"] for c in vig.kv()["capas"] if c["tipo"] == "global" and c["formato"]]
+        if formatos:
+            r["kv"] = {"bfloat16": "bf16"}.get(formatos[0], formatos[0])
+    if r["draft"] and hasattr(dec, "arbol"):
+        r["tree"] = bool(dec.arbol)
+    if r["draft"] and hasattr(dec, "copiar"):
+        r["copy"] = bool(dec.copiar)
+    if dec is not None:
+        prefijo = getattr(dec, "_prefijo", None)
+        r["prefix"], r["chats"] = prefijo is not None, getattr(prefijo, "archivo", None) is not None
+    dq = sys.modules.get("nucleo.transformer.Code_Triton.dequantizer")          # solo si ya está importado: la telemetría no carga nada
+    gd = sys.modules.get("nucleo.transformer.Code_Cpp.gemv_int8_dispatch")
+    if dq is not None:
+        r["int8"] = bool(getattr(dq, "_GEMM_INT8", False))
+    if gd is not None:
+        r["tensor"] = any(k[-1] == "tensor" for k in list(getattr(gd, "_GRIDS", ())))
+    info = getattr(cargado, "info", None)
+    if info is not None and _manager is not None:
+        r["thinking"] = (ajustes_de_respuesta(_manager, model_id).get("razonamiento") or defecto_de(info, _manager.config)["razonamiento"]) == "si"
+    return r
+
+
 def _detalle_cargado(model_id, cargado) -> dict:
     """Variante, contexto y contadores propios del decodificador (MTP y cache de prefijo), si los tiene."""
     d = {"model_id": model_id, "variant": getattr(cargado, "variante", None), "ctx": getattr(cargado, "ctx", None),
          "vision": getattr(cargado, "vision_modo", "off"),
          "vram_mb": getattr(cargado, "vram_mb", None), "loaded_at": getattr(cargado, "loaded_at", None)}
+    try:
+        d["active"] = _activo(model_id, cargado)
+    except Exception as e:                                       # es informativo: no puede dejar al panel sin telemetría
+        d["active_error"] = f"{type(e).__name__}: {e}"
     decoder = getattr(cargado, "decoder", None)
     mtp = getattr(decoder, "stats", None)
     if isinstance(mtp, dict) and mtp.get("ciclos"):
