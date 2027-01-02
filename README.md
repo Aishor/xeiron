@@ -38,7 +38,7 @@ Tools to **use** models on your own machine, and to build them. Each one has its
 | **Qwen3.8-27B with MTP and vision** | the 27B model in four `.xeiron` files, each with text, an MTP layer for faster generation and a vision tower to read images; you pick MTP and vision when you load the model | [Qwen3.8-27B](docs/qwen3.8-27b.md) |
 | **MCP server** | let an AI agent such as Claude Code call your local models as tools (14 tools: chat, delegate a task on files, load models, telemetry, agents...) | [MCP, agent and panel](docs/mcp-agent-panel.md) |
 | **Local coding agent** | a small agent on your local model that reads, edits and tests code in one folder, with persistent memory | [MCP, agent and panel](docs/mcp-agent-panel.md#the-local-agent) |
-| **Monitoring panel** | web page with GPU, VRAM, tokens per second and loaded models | [MCP, agent and panel](docs/mcp-agent-panel.md#the-monitoring-panel) |
+| **Monitoring panel** | web page with GPU, VRAM, tokens per second, loaded models and what each one has switched on | [MCP, agent and panel](docs/mcp-agent-panel.md#the-monitoring-panel) |
 | **Text encoders** | Qwen3-4B and Qwen3-VL-4B in `.xeiron`, the language models that feed Z-Image-Turbo and Krea-2-Turbo; they can also be run on their own | [Text encoders](docs/text-encoders.md) |
 
 All of this was tried on one RTX 5070 Ti (16 GB) under Windows; the pages say exactly what was measured and what was not.
@@ -61,6 +61,17 @@ The size of a file is not all the VRAM it needs. Which ones fit a 16 GB card, an
 
 - **XEIRON** is the architecture: the quantization scheme, the bit allocation and the inference engine (Triton kernels and int8 GEMM on tensor cores).
 - **`.xeiron`** is the file format that holds the quantized weights.
+
+### New since 1.1.0
+
+These are on the `main` branch: you get them with `git clone` or `git pull`.
+
+- **Candidate tree in the Muse-Glimmer draft:** the model now checks several possible continuations at once instead of one. Muse A3-L wrote 9.6 % more tokens/s with 32K of context full (RTX 5070 Ti, greedy, copying on). It is on by default; `XEIRON_DFLASH_ARBOL=0` turns it off.
+- **The Monitor shows what is in use** in the loaded model: K/V cache format, draft, candidate tree, text copying, vision, reasoning and more, as labels.
+- **Hover explanations** on the panel's figures, buttons and options, in English and Spanish.
+- **Speed at a glance:** the last request and the averages of the last 10 and 100.
+- **Benchmark v2** with a live screen and an HTML report, and the signature status of every `.xeiron` file in the panel.
+- **Muse-Glimmer fidelity to the original,** measured against other quantizations: [table](docs/evaluation.md#muse-glimmer-15-30b-fidelity-to-the-original).
 
 ### New in 1.1.0
 
